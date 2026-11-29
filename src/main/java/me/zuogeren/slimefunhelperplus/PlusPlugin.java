@@ -11,6 +11,7 @@ import me.zuogeren.slimefunhelperplus.module.carbon.CarbonModule;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
 import me.zuogeren.slimefunhelperplus.module.friendwine.FriendWine;
+import me.zuogeren.slimefunhelperplus.module.hotbar.HotbarModule;
 import me.zuogeren.slimefunhelperplus.module.locator.LocatorTrackModule;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.settings.PluginSettingsModule;
@@ -68,6 +69,8 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Render", LocatorTrackModule::new);
         // 朋友的酒：纯渲染层效果，同样挂 Render 组
         registerInto(context, "Render", FriendWine::new);
+        // 扩展快捷栏：多栏展示 + 滚轮切栏换手，挂 Inv 组
+        registerInto(context, "Inv", HotbarModule::new);
         // 新界面：壳子和配置都是插件自己的，但注册成模块才能在列表里看到 / 开关
         registerInto(context, "Tasks", NewClickGui::new);
         // 插件统一设置：管理跨模块公共配置（如模块命名语言）

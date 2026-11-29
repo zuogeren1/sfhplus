@@ -48,6 +48,12 @@ public final class PluginModuleNames {
                     "FriendWine",
                     "朋友的酒"),
             new ModuleNameSpec(
+                    "Hotbar",
+                    "module-toggle.hotbar.enable",
+                    "hotbar.enable",
+                    "Hotbar",
+                    "扩展快捷栏"),
+            new ModuleNameSpec(
                     "LocatorTrack",
                     "module-toggle.locator-bar.enable",
                     "locator-bar.enable",

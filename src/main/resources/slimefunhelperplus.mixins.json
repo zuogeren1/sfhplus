@@ -11,7 +11,8 @@
 		"ModuleSettingsToggleMessageMixin",
 		"SlimefunHelperCommandToggleMixin",
 		"AttrKeyValueDropdownMixin",
-		"InputConstantsKeyGuardMixin"
+		"InputConstantsKeyGuardMixin",
+		"HotbarHudMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
