@@ -380,7 +380,7 @@ public class FontPickerPage extends GenericScreen {
         if (my >= searchTop() && my < bodyTop()) {
             return false;
         }
-        if (my < bodyTop() || my >= bodyBottom() || button != 0) {
+        if (my < bodyTop() || my >= bodyBottom() || !EfWidget.isLeftClick(button)) {
             return false;
         }
         buildRows();

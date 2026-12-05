@@ -510,12 +510,12 @@ public class ModelRouletteScreen extends GenericScreen {
     }
 
     private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
-        if (button == 1) {
+        if (EfWidget.isRightClick(button)) {
             // 右键是「关掉整个轮盘」，子轮盘里也一样，所以不走会先退一级的 onClose
             super.onClose();
             return true;
         }
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         updateHover(mouseX, mouseY);

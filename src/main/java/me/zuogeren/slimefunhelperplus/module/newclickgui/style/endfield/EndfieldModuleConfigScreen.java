@@ -1538,7 +1538,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     /** 位置行的一击：行尾切 type，两行滑杆各管一格。 */
     private boolean hitWidgetPos(
             WrapperConfigRef<?> wrapper, WidgetPos pos, int mouseX, int mouseY, int button, int rowY) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         int right = controlRight();
@@ -1558,7 +1558,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     private boolean hitLabelVec(
             WrapperConfigRef<?> wrapper, int count, double x, double y2, double z,
             int mouseX, int mouseY, int button, int rowY) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         int right = controlRight();
@@ -1577,7 +1577,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     /** GUI 设置行的一击：只有入口块接，点开 GUI 设置详细页。 */
     private boolean hitGuiSetting(WrapperConfigRef<?> wrapper, int mouseX, int mouseY, int button, int rowY) {
         Box chip = guiSettingChip(rowY);
-        if (button != 0 || !inBox(chip.x(), chip.y(), chip.w(), chip.h(), mouseX, mouseY)) {
+        if (!EfWidget.isLeftClick(button) || !inBox(chip.x(), chip.y(), chip.w(), chip.h(), mouseX, mouseY)) {
             return false;
         }
         openGuiSettingEditor(wrapper);
@@ -1623,7 +1623,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     /** 物品模板行的一击：值框改 id，行尾按钮开物品编辑屏。 */
     private boolean hitItemTemplate(
             WrapperConfigRef<?> wrapper, ItemStackTemplate template, int mouseX, int mouseY, int button, int rowY) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         int btnX = controlRight() - 13;
@@ -1644,7 +1644,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     /** 注册表正则行的一击：值框编辑正则，行尾按钮打开实时匹配的注册表预览屏。 */
     private boolean hitRegistryRegex(
             WrapperConfigRef<?> wrapper, int mouseX, int mouseY, int button, int rowY) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         int btnX = controlRight() - 13;
@@ -1683,7 +1683,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         String label = count + " 项   ▾";
         int width = Ef.textWidth(label) + 10;
         int x = controlRight() - width;
-        if (button != 0 || !inBox(x, rowY + 3, width, 12, mouseX, mouseY)) {
+        if (!EfWidget.isLeftClick(button) || !inBox(x, rowY + 3, width, 12, mouseX, mouseY)) {
             return false;
         }
         Object raw = wrapper.ref().getValue();
@@ -1728,7 +1728,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     private boolean hitEntrySet(
             WrapperConfigRef<?> wrapper, EntrySet<?> set, int mouseX, int mouseY, int button, int rowY) {
         Box chip = entrySetChip(set, rowY);
-        if (button != 0 || !inBox(chip.x(), chip.y(), chip.w(), chip.h(), mouseX, mouseY)) {
+        if (!EfWidget.isLeftClick(button) || !inBox(chip.x(), chip.y(), chip.w(), chip.h(), mouseX, mouseY)) {
             return false;
         }
         listPanel = wrapper;
@@ -2416,7 +2416,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
                         return true;
                     }
                 }
-                if (button == 0) {
+                if (EfWidget.isLeftClick(button)) {
                     toggleListEntry(listRowAt(box, mx, my));
                 }
                 return true;
@@ -2456,7 +2456,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             String state = on ? "启用" : "停用";
             int stateW = Ef.textWidth(state) + 8;
             int stateX = winX + winW - 8 - stateW;
-            if (mx >= stateX && mx <= stateX + stateW) {
+            if (EfWidget.isLeftClick(button) && mx >= stateX && mx <= stateX + stateW) {
                 bindFlag.toggle();
                 return true;
             }
@@ -2469,7 +2469,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         if (toolHeight() > 0 && clickTool(mx, my, button)) {
             return true;
         }
-        if (button == 0) {
+        if (EfWidget.isLeftClick(button)) {
             for (ActionRow row : actionRows) {
                 if (my < row.y || my >= row.y + row.height) {
                     continue;
@@ -2493,7 +2493,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             // 重置图标在正文最右一格；计数块右对齐到 controlRight()，两者会重叠 2px。
             // 计数块优先：它才是这一行的主控件，落在它上面的点击不该变成重置。
             int resetX = contentLeft + contentWidth - 14;
-            if (row.ref().ref().hasDefaultValue()
+            if (EfWidget.isLeftClick(button)
+                    && row.ref().ref().hasDefaultValue()
                     && mx >= resetX
                     && mx <= resetX + 14
                     && my >= row.y
@@ -2565,7 +2566,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
 
         if (ref instanceof FlagRef flag) {
             // 开关只吃行尾那一段：右边更远的地方没有控件，别让留白里的点击也算到它头上
-            if (mouseX >= right - 24 && mouseX <= right) {
+            if (EfWidget.isLeftClick(button) && mouseX >= right - 24 && mouseX <= right) {
                 flag.set(!flag.get());
                 return true;
             }
@@ -2577,7 +2578,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         if (ref.getValue() instanceof OptionalPrimitive<?> optional) {
             Object inner = optional.getValue();
             if (mouseY < rowY + ROW_H) {
-                if (mouseX >= right - 24 && mouseX <= right) {
+                if (EfWidget.isLeftClick(button) && mouseX >= right - 24 && mouseX <= right) {
                     setValue(ref, optional.withPresent(!optional.isPresent()));
                     return true;
                 }
@@ -2590,18 +2591,19 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
                     return hitNumber(wrapper, OPTIONAL_PART, innerRight, mouseX, button, rowY,
                             formatNumber(current), current);
                 }
-                if ((inner instanceof Enum<?> || inner instanceof WrapEnum<?>) && button == 0) {
+                if ((inner instanceof Enum<?> || inner instanceof WrapEnum<?>) && EfWidget.isLeftClick(button)) {
                     openDropdown(wrapper, OPTIONAL_PART, rowY);
                     return true;
                 }
-                if (inner instanceof Boolean flag && button == 0 && mouseX >= innerRight - 24 && mouseX <= innerRight) {
+                if (inner instanceof Boolean flag && EfWidget.isLeftClick(button)
+                        && mouseX >= innerRight - 24 && mouseX <= innerRight) {
                     RecordFieldOps.writeOptionalBoolean(ref, !flag);
                     return true;
                 }
                 if (inner instanceof TextColor) {
                     return hitColorBox(wrapper, innerRight, mouseX, mouseY, button, rowY);
                 }
-                if (inner instanceof CharSequence s && button == 0) {
+                if (inner instanceof CharSequence s && EfWidget.isLeftClick(button)) {
                     Box field = optionalTextBox(rowY, innerRight);
                     if (!inBox(field.x(), field.y(), field.w(), field.h(), mouseX, mouseY)) {
                         return false;
@@ -2634,7 +2636,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
                     return hitNumber(wrapper, OPTIONAL_RECORD_BASE + subIndex, right, mouseX, button, rowY,
                             formatNumber(current), current);
                 }
-                if (subPart instanceof Enum<?> && button == 0) {
+                if (subPart instanceof Enum<?> && EfWidget.isLeftClick(button)) {
                     openDropdown(wrapper, OPTIONAL_RECORD_BASE + subIndex, rowY);
                     return true;
                 }
@@ -2642,7 +2644,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             }
             boolean[] optBools = booleanParts(inner);
             if (optBools != null && subIndex >= 0 && subIndex < optBools.length) {
-                if (button == 0 && mouseX >= right - 24 && mouseX <= right) {
+                if (EfWidget.isLeftClick(button) && mouseX >= right - 24 && mouseX <= right) {
                     RecordFieldOps.writeOptionalRecordPart(ref, subIndex, !optBools[subIndex]);
                     return true;
                 }
@@ -2666,7 +2668,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
                 double current = number.doubleValue();
                 return hitNumber(wrapper, index, right, mouseX, button, rowY, formatNumber(current), current);
             }
-            if (part instanceof Enum<?> && button == 0) {
+            if (part instanceof Enum<?> && EfWidget.isLeftClick(button)) {
                 openDropdown(wrapper, index, rowY);
                 return true;
             }
@@ -2675,7 +2677,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         boolean[] bools = booleanParts(ref.getValue());
         if (bools != null) {
             // 开关只吃行尾那一段：与单值开关同一块命中区，留白里的点击不算
-            if (button != 0 || mouseX < right - 24 || mouseX > right) {
+            if (!EfWidget.isLeftClick(button) || mouseX < right - 24 || mouseX > right) {
                 return false;
             }
             int index = Math.max(0, Math.min(bools.length - 1, (mouseY - rowY) / ROW_H));
@@ -2683,17 +2685,23 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             return true;
         }
         if (ref instanceof EnumRef<?> || ref.getValue() instanceof StringEnum) {
+            if (!EfWidget.isLeftClick(button)) {
+                return false;
+            }
             openDropdown(wrapper, -1, rowY);
             return true;
         }
         if (ref instanceof KeyBindRef bindRef) {
-            if (button == 1) {
+            if (EfWidget.isRightClick(button)) {
                 bindRef.setValue(new MultiKeyBind());
                 keyTarget = null;
-            } else {
-                keyTarget = wrapper;
+                return true;
             }
-            return true;
+            if (EfWidget.isLeftClick(button)) {
+                keyTarget = wrapper;
+                return true;
+            }
+            return false;
         }
         if (ref.getValue() instanceof Regex) {
             return hitText(wrapper, mouseX, mouseY, button, rowY);
@@ -2753,7 +2761,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         }
         if (ref instanceof StringRef) {
             // 有候选值的：点右端箭头开候选，点其余位置开编辑（值框本身可手输）
-            if (!stringChoicesOf(wrapper).isEmpty()) {
+            if (!stringChoicesOf(wrapper).isEmpty() && EfWidget.isLeftClick(button)) {
                 Box field = textValueBox(rowY);
                 if (inBox(field.x(), field.y(), field.w(), field.h(), mouseX, mouseY)
                         && mouseX >= field.x() + field.w() - ARROW_W) {
@@ -2769,7 +2777,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     /** 格式化串的命中：两个按钮各管一件事，值区位置开编辑。 */
     private boolean hitStringFormat(
             WrapperConfigRef<?> wrapper, StringFormat format, int mouseX, int mouseY, int button, int rowY) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         StringFormatGeometry geo = stringFormatGeometry(rowY, format);
@@ -2828,11 +2836,14 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             double current) {
         int trackW = sliderWidth();
         int trackX = right - TEXT_W - 8 - trackW;
-        if (button == 1) {
+        if (EfWidget.isRightClick(button)) {
             double magnitude = Math.abs(current);
             double step = magnitude >= 10 ? 1 : (magnitude >= 1 ? 0.5 : 0.1);
             applyValue(wrapper, part, current - step);
             return true;
+        }
+        if (!EfWidget.isLeftClick(button)) {
+            return false;
         }
         if (mouseX >= trackX - 3 && mouseX <= trackX + trackW + 3) {
             dragRef = wrapper;
@@ -2867,7 +2878,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     /** RGB / RGBA / 可选颜色共用色块与 #RRGGBB 编辑命中。 */
     private boolean hitColorBox(
             WrapperConfigRef<?> wrapper, int anchorRight, int mouseX, int mouseY, int button, int rowY) {
-        if (button != 0 || mouseY < rowY + FIELD_TOP || mouseY >= rowY + FIELD_TOP + FIELD_H) {
+        if (!EfWidget.isLeftClick(button) || mouseY < rowY + FIELD_TOP || mouseY >= rowY + FIELD_TOP + FIELD_H) {
             return false;
         }
         EndfieldWidgets.ColorGeometry box = EndfieldWidgets.colorGeometry(anchorRight);
@@ -2891,7 +2902,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     /** 带透明度颜色行命中：色块/hex 走 {@link #hitColorBox}，最右 A:0..255 槽开不透明度输入。 */
     private boolean hitRgba(
             WrapperConfigRef<?> wrapper, WrapRGBA rgba, int mouseX, int mouseY, int button, int rowY) {
-        if (button != 0 || mouseY < rowY + FIELD_TOP || mouseY >= rowY + FIELD_TOP + FIELD_H) {
+        if (!EfWidget.isLeftClick(button) || mouseY < rowY + FIELD_TOP || mouseY >= rowY + FIELD_TOP + FIELD_H) {
             return false;
         }
         EndfieldWidgets.RgbaGeometry geo = EndfieldWidgets.rgbaGeometry(controlRight());
@@ -2909,7 +2920,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
 
     /** 文本行的命中：只有值区那一块接左键，点开交给 {@link FieldEditor} 在 tick 建框。 */
     private boolean hitText(WrapperConfigRef<?> wrapper, int mouseX, int mouseY, int button, int rowY) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         Box field = textValueBox(rowY);

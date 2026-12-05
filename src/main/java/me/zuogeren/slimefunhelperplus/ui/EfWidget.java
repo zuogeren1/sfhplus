@@ -1,5 +1,6 @@
 package me.zuogeren.slimefunhelperplus.ui;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.matl114.gui.basic.DrawableWidget;
 import me.matl114.versioned.api.VDrawContext;
 
@@ -47,6 +48,16 @@ public class EfWidget extends DrawableWidget {
 
     public static EfWidget of(int x, int y, int dx, int dy, Painter painter) {
         return new EfWidget(x, y, dx, dy, painter);
+    }
+
+    /** 26.3 起切到 SDL 后左/右键编号不再是 0/1，统一按 Mojang InputConstants 判定。 */
+    public static boolean isLeftClick(int button) {
+        return button == InputConstants.MOUSE_BUTTON_LEFT;
+    }
+
+    /** 同 {@link #isLeftClick(int)}，兼容 GLFW(1) 与 SDL(3) 的右键编号。 */
+    public static boolean isRightClick(int button) {
+        return button == InputConstants.MOUSE_BUTTON_RIGHT;
     }
 
     public EfWidget click(Clicker clicker) {

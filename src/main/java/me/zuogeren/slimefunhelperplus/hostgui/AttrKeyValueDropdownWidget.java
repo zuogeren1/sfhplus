@@ -1,5 +1,6 @@
 package me.zuogeren.slimefunhelperplus.hostgui;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import java.util.List;
 import me.matl114.gui.basic.ButtonAction;
 import me.matl114.gui.basic.DrawableWidget;
@@ -88,7 +89,7 @@ public final class AttrKeyValueDropdownWidget {
             exec.setInputHandler(new InputHandler.ScrollerHandler() {
                 @Override
                 public boolean onAction(ExecutableWidget widget, double mouseX, double mouseY, int button, Type type) {
-                    if (type != Type.MOUSE_CLICK || button != 0) {
+                    if (type != Type.MOUSE_CLICK || button != InputConstants.MOUSE_BUTTON_LEFT) {
                         return false;
                     }
                     // 坐标已经由 SubScreenWidget 平移过，这里直接按行高换算

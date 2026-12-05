@@ -774,15 +774,18 @@ public class BaritonePage extends GenericScreen {
         Entry entry = row.entry();
         if (defaults.containsKey(entry.name())) {
             // 行尾图标与右键都能恢复默认：图标是看得见的入口，右键是配置页一直有的手势
-            boolean icon = button == 0
+            boolean icon = EfWidget.isLeftClick(button)
                     && mouseX >= contentRight() - 15
                     && mouseX <= contentRight() - 1
                     && mouseY >= row.y()
                     && mouseY < row.y() + 12;
-            if (icon || button == 1) {
+            if (icon || EfWidget.isRightClick(button)) {
                 write(entry, defaults.get(entry.name()));
                 return true;
             }
+        }
+        if (!EfWidget.isLeftClick(button)) {
+            return false;
         }
         Object value = valueOf(entry);
         if (value instanceof Boolean flag) {
@@ -797,13 +800,13 @@ public class BaritonePage extends GenericScreen {
             double[] bounds = range(entry, current, integral(value));
             int fx = fieldX();
             // 数值槽与滑轨的命中区不重叠：槽从右端 TEXT_W 起，滑轨到它左边 8px 为止
-            if (button == 0 && mouseX >= fx && mouseX <= fx + TEXT_W) {
+            if (mouseX >= fx && mouseX <= fx + TEXT_W) {
                 openField(row, entry, value, current);
                 return true;
             }
             int width = sliderWidth();
             int left = controlRight() - TEXT_W - 8 - width;
-            if (button == 0 && mouseX >= left - 3 && mouseX <= left + width + 3) {
+            if (mouseX >= left - 3 && mouseX <= left + width + 3) {
                 dragEntry = entry;
                 dragTrackX = left;
                 dragTrackW = width;
@@ -815,14 +818,11 @@ public class BaritonePage extends GenericScreen {
             return false;
         }
         if (value instanceof Enum<?>) {
-            if (button == 0) {
-                dropdown = entry;
-                dropW = Math.min(180, Math.max(120, contentWidth / 3));
-                dropX = controlRight() - dropW;
-                dropY = row.y() + ROW_H;
-                return true;
-            }
-            return false;
+            dropdown = entry;
+            dropW = Math.min(180, Math.max(120, contentWidth / 3));
+            dropX = controlRight() - dropW;
+            dropY = row.y() + ROW_H;
+            return true;
         }
         if (value instanceof WrapColor color) {
             return hitColor(row, entry, color, mouseX, mouseY, button);
@@ -830,7 +830,7 @@ public class BaritonePage extends GenericScreen {
         if (value instanceof EntrySet<?> set) {
             String label = set.set().size() + " 项   ▾";
             int width = Ef.textWidth(label) + 10;
-            if (button == 0 && mouseX >= controlRight() - width && mouseX <= controlRight()
+            if (mouseX >= controlRight() - width && mouseX <= controlRight()
                     && mouseY >= row.y() + 3 && mouseY < row.y() + 15) {
                 openEntrySet(entry, set);
                 return true;
@@ -840,7 +840,7 @@ public class BaritonePage extends GenericScreen {
         if (value instanceof PrimitiveMap<?, ?> map) {
             String label = map.toPrimitiveMap().size() + " 项   ▾";
             int width = Ef.textWidth(label) + 10;
-            if (button == 0 && mouseX >= controlRight() - width && mouseX <= controlRight()
+            if (mouseX >= controlRight() - width && mouseX <= controlRight()
                     && mouseY >= row.y() + 3 && mouseY < row.y() + 15) {
                 openPrimitiveMap(entry);
                 return true;
@@ -849,7 +849,7 @@ public class BaritonePage extends GenericScreen {
         }
         if (value instanceof CharSequence text) {
             int fx = fieldX();
-            if (button == 0 && mouseX >= fx && mouseX <= fx + TEXT_W) {
+            if (mouseX >= fx && mouseX <= fx + TEXT_W) {
                 openTextField(row, entry, text.toString());
                 return true;
             }
@@ -873,7 +873,7 @@ public class BaritonePage extends GenericScreen {
      * 颜色命中：色块开调色盘，十六进制槽按 {@link EndfieldWidgets#colorGeometry} 开就地输入。
      */
     private boolean hitColor(Row row, Entry entry, WrapColor current, int mouseX, int mouseY, int button) {
-        if (button != 0 || mouseY < row.y() + FieldEditor.FIELD_TOP
+        if (!EfWidget.isLeftClick(button) || mouseY < row.y() + FieldEditor.FIELD_TOP
                 || mouseY >= row.y() + FieldEditor.FIELD_TOP + FieldEditor.FIELD_H) {
             return false;
         }

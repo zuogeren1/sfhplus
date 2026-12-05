@@ -884,7 +884,7 @@ public class ModelPickerScreen extends GenericScreen {
     }
 
     private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         int mx = (int) Math.floor(mouseX) - panelX;

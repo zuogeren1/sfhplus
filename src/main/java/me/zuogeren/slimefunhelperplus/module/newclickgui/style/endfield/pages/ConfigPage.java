@@ -2004,7 +2004,7 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (mx >= winX && mx < winX + railW) {
-            return button == 0 && clickRail(mx, my);
+            return EfWidget.isLeftClick(button) && clickRail(mx, my);
         }
         return clickItems(mx, my, button);
     }
@@ -2052,7 +2052,7 @@ public class ConfigPage extends GenericScreen {
 
     /** 下拉里的一击：落在候选行上才写回，面板空白处只收面板。 */
     private boolean clickDropdown(int mx, int my, int button) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         Line line = lineOfKey(dropdownKey);
@@ -2209,7 +2209,7 @@ public class ConfigPage extends GenericScreen {
     /** 位置行的一击：行尾切 type，两行数值槽各管一格。 */
     @SuppressWarnings({"rawtypes", "unchecked"})
     private boolean applyWidgetPos(Ref<?> ref, WidgetPos pos, int rowY, int mx, int my, int button) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         int right = itemsRight();
@@ -2256,7 +2256,7 @@ public class ConfigPage extends GenericScreen {
     @SuppressWarnings({"rawtypes", "unchecked"})
     private boolean applyLabelVec(
             Ref<?> ref, int rowY, int mx, int my, int button, int count, double x, double y2, double z) {
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         int right = itemsRight();
@@ -2358,7 +2358,7 @@ public class ConfigPage extends GenericScreen {
 
     /** RGB / RGBA / 可选颜色共用的色块与十六进制点击命中。 */
     private boolean hitColorBox(Item item, int anchorRight, int mx, int my, int button, int rowY) {
-        if (button != 0 || my < rowY + FieldEditor.FIELD_TOP || my >= rowY + FieldEditor.FIELD_TOP + FieldEditor.FIELD_H) {
+        if (!EfWidget.isLeftClick(button) || my < rowY + FieldEditor.FIELD_TOP || my >= rowY + FieldEditor.FIELD_TOP + FieldEditor.FIELD_H) {
             return false;
         }
         Ref<?> ref = item.ref();
@@ -2377,7 +2377,7 @@ public class ConfigPage extends GenericScreen {
     }
 
     private boolean hitRgba(Item item, WrapRGBA rgba, int right, int mx, int my, int button, int rowY) {
-        if (button != 0 || my < rowY + FieldEditor.FIELD_TOP || my >= rowY + FieldEditor.FIELD_TOP + FieldEditor.FIELD_H) {
+        if (!EfWidget.isLeftClick(button) || my < rowY + FieldEditor.FIELD_TOP || my >= rowY + FieldEditor.FIELD_TOP + FieldEditor.FIELD_H) {
             return false;
         }
         EndfieldWidgets.RgbaGeometry geo = EndfieldWidgets.rgbaGeometry(right);
@@ -2396,11 +2396,14 @@ public class ConfigPage extends GenericScreen {
         if (ref == null) {
             return false;
         }
-        if (button == 1) {
+        if (EfWidget.isRightClick(button)) {
             if (ref.hasDefaultValue()) {
                 ref.resetValue();
                 return true;
             }
+            return false;
+        }
+        if (!EfWidget.isLeftClick(button)) {
             return false;
         }
         int right = itemsRight();
@@ -2440,7 +2443,7 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (textValueRow(ref)) {
-            if (button == 0 && inValueSlot(item, rowY, mx, my)) {
+            if (inValueSlot(item, rowY, mx, my)) {
                 openTextValueEditor(item, rowY);
                 return true;
             }
@@ -2449,7 +2452,7 @@ public class ConfigPage extends GenericScreen {
         if (countRow(ref)) {
             String label = countOf(ref) + " 项   ▾";
             int width = Ef.textWidth(label) + 10;
-            if (button == 0 && mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
+            if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
                 openCountEditor(ref, itemPath(ref));
                 return true;
             }
@@ -2457,7 +2460,7 @@ public class ConfigPage extends GenericScreen {
         }
         if (booleanParts(ref.getValue()) != null) {
             // 开关只吃行尾那一段：与单值开关同一块命中区，留白里的点击不算
-            if (button != 0 || mx < right - 24 || mx > right) {
+            if (mx < right - 24 || mx > right) {
                 return false;
             }
             boolean[] bools = booleanParts(ref.getValue());
@@ -2469,9 +2472,6 @@ public class ConfigPage extends GenericScreen {
             return applyWidgetPos(ref, pos, rowY, mx, my, button);
         }
         if (ref.getValue() instanceof GuiSetting) {
-            if (button != 0) {
-                return false;
-            }
             int width = Ef.textWidth(GUI_SETTING_CHIP) + 10;
             if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
                 openGuiSetting(ref);
@@ -2480,9 +2480,6 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (ref.getValue() instanceof StringEnum choice) {
-            if (button != 0) {
-                return false;
-            }
             String text = choice.value() + " ▾";
             int width = Ef.textWidth(text) + 10;
             if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
@@ -2492,9 +2489,6 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (ref.getValue() instanceof EntityTypeEntrySet set) {
-            if (button != 0) {
-                return false;
-            }
             String label = set.set().size() + " 项   ▾";
             int width = Ef.textWidth(label) + 10;
             if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
@@ -2504,9 +2498,6 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (ref.getValue() instanceof ItemStackTemplate template) {
-            if (button != 0) {
-                return false;
-            }
             int btnX = right - BTN;
             if (mx >= btnX && mx < btnX + BTN && my >= rowY + 2 && my < rowY + 2 + BTN) {
                 HostEditors.openItemStackEditor(template.itemStack(), edited -> {
@@ -2524,9 +2515,6 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (ref.getValue() instanceof RegistryRegex<?> || ref.getValue() instanceof WeakRegistryRegex<?>) {
-            if (button != 0) {
-                return false;
-            }
             int btnX = right - BTN;
             if (mx >= btnX && mx < btnX + BTN && my >= rowY + 2 && my < rowY + 2 + BTN) {
                 HostEditors.openRegistryRegexPreview(ref, item.path(), NewClickGui.popupFactory(settings));
@@ -2541,9 +2529,6 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (ref.getValue() instanceof StringFormat format) {
-            if (button != 0) {
-                return false;
-            }
             int cursor = right;
             int editX = -1;
             int argX = -1;
@@ -2571,9 +2556,6 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (ref instanceof StringRef && !StringChoicesRegistry.ofPath(item.path()).isEmpty()) {
-            if (button != 0) {
-                return false;
-            }
             Rect slot = valueSlot(item, rowY);
             if (inRect(slot, mx, my)) {
                 if (mx >= slot.x() + slot.w() - ARROW_W) {
@@ -2599,14 +2581,14 @@ public class ConfigPage extends GenericScreen {
             int index = Math.max(0, Math.min(parts.length - 1, (my - rowY) / ROW_H));
             Object part = parts[index];
             if (part instanceof Number number) {
-                if (button == 0 && mx >= right - VALUE_W && mx <= right && my >= rowY + index * ROW_H + 3
+                if (mx >= right - VALUE_W && mx <= right && my >= rowY + index * ROW_H + 3
                         && my < rowY + index * ROW_H + 15) {
                     openRecordEditor(ref, index, rowY, number.doubleValue());
                     return true;
                 }
                 return false;
             }
-            if (part instanceof ConfigEnum && button == 0) {
+            if (part instanceof ConfigEnum) {
                 dropdownKey = recordKey(ref, index);
                 dropdownPart = index;
                 return true;
@@ -2616,7 +2598,7 @@ public class ConfigPage extends GenericScreen {
         if (ref.getValue() instanceof EntrySet<?> set) {
             String label = set.set().size() + " 项   ▾";
             int width = Ef.textWidth(label) + 10;
-            if (button == 0 && mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
+            if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
                 openEntrySet(ref, set);
                 return true;
             }
@@ -2655,7 +2637,7 @@ public class ConfigPage extends GenericScreen {
                     return false;
                 }
                 if (inner instanceof Boolean flag) {
-                    if (button == 0 && mx >= innerRight - 24 && mx <= innerRight) {
+                    if (mx >= innerRight - 24 && mx <= innerRight) {
                         RecordFieldOps.writeOptionalBoolean(ref, !flag);
                         return true;
                     }
@@ -2666,7 +2648,7 @@ public class ConfigPage extends GenericScreen {
                 }
                 if (inner instanceof CharSequence text) {
                     Rect slot = optionalTextSlot(innerRight, rowY);
-                    if (button == 0 && inRect(slot, mx, my)) {
+                    if (inRect(slot, mx, my)) {
                         editor.open(this, editorKey(item), slot.x(), slot.y(), slot.w(),
                                 text.toString(), false, 1024,
                                 draft -> RecordFieldOps.writeOptionalString(ref, draft.trim()));
@@ -2685,13 +2667,13 @@ public class ConfigPage extends GenericScreen {
                 int partY = rowY + (subIndex + 1) * ROW_H;
                 Object subPart = optParts[subIndex];
                 if (subPart instanceof Number number) {
-                    if (button == 0 && mx >= right - VALUE_W && mx <= right && my >= partY + 3 && my < partY + 15) {
+                    if (mx >= right - VALUE_W && mx <= right && my >= partY + 3 && my < partY + 15) {
                         openOptionalRecordEditor(ref, subIndex, rowY, number.doubleValue());
                         return true;
                     }
                     return false;
                 }
-                if (subPart instanceof ConfigEnum && button == 0) {
+                if (subPart instanceof ConfigEnum) {
                     int partIdx = OPTIONAL_RECORD_BASE + subIndex;
                     dropdownKey = recordKey(ref, partIdx);
                     dropdownPart = partIdx;
@@ -2702,7 +2684,7 @@ public class ConfigPage extends GenericScreen {
             }
             boolean[] optBools = booleanParts(inner);
             if (optBools != null && subIndex >= 0 && subIndex < optBools.length) {
-                if (button == 0 && mx >= right - 24 && mx <= right) {
+                if (mx >= right - 24 && mx <= right) {
                     RecordFieldOps.writeOptionalRecordPart(ref, subIndex, !optBools[subIndex]);
                     return true;
                 }
@@ -2712,9 +2694,7 @@ public class ConfigPage extends GenericScreen {
         if (ref instanceof KeyBindRef bindRef) {
             int width = Ef.textWidth(keyText(bindRef)) + 12;
             if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
-                if (button == 0) {
-                    keyTarget = item.path();
-                }
+                keyTarget = item.path();
                 return true;
             }
             return false;

@@ -5,6 +5,7 @@ import java.util.function.IntConsumer;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.ValueCodec;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
+import me.zuogeren.slimefunhelperplus.ui.EfWidget;
 
 /**
  * 终末地风格页面共用的内嵌调色盘浮层。
@@ -124,7 +125,7 @@ public final class EndfieldColorPalette {
         if (!box.contains(mouseX, mouseY)) {
             return false;
         }
-        if (button != 0) {
+        if (!EfWidget.isLeftClick(button)) {
             return true;
         }
         float[] hsb = hsbOf(currentRgb);

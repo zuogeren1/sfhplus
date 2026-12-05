@@ -438,6 +438,9 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     }
 
     private boolean clickBar(EfWidget self, double mouseX, double mouseY, int button) {
+        if (!EfWidget.isLeftClick(button)) {
+            return false;
+        }
         int mx = (int) (mouseX - self.x());
         int my = (int) (mouseY - self.y());
         String hit = tabBar.click(0, 0, self.getTextureWidth(), "Module", light(), mx, my);
@@ -525,6 +528,9 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     }
 
     private boolean clickRail(EfWidget self, double mouseX, double mouseY, int button) {
+        if (!EfWidget.isLeftClick(button)) {
+            return false;
+        }
         int w = self.getTextureWidth();
         int mx = (int) (mouseX - self.x());
         int my = (int) (mouseY - self.y());
@@ -750,10 +756,13 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             return false;
         }
         BaseModule module = modules.get(index);
-        if (button == 1) {
+        if (EfWidget.isRightClick(button)) {
             selected = module;
             openConfig(module);
             return true;
+        }
+        if (!EfWidget.isLeftClick(button)) {
+            return false;
         }
         // 悬停时整行右移，行尾块跟着走，命中框也要跟着挪
         int chipLeft = chipX(self.getTextureWidth(), module) + ROW_SHIFT;
@@ -906,7 +915,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     }
 
     private boolean clickDetail(EfWidget self, double mouseX, double mouseY, int button) {
-        if (selected == null || button != 0) {
+        if (selected == null || !EfWidget.isLeftClick(button)) {
             return false;
         }
         int my = (int) (mouseY - self.y());
