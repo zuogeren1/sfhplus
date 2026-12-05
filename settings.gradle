@@ -1,5 +1,5 @@
-// SlimeFunHelper+（宿主插件，不是独立 mod）的独立多版本构建。
-// 结构与仓库根 settings.gradle 同构，只是版本工程放在 plugin/versions/<mc版本>/。
+// SlimeFunHelper+（独立多版本插件工程，依赖官方 SlimefunHelper-Backport 作为前置）。
+// 版本工程放在 versions/<mc版本>/，启用的构建版本列表见 settings.json。
 pluginManagement {
 	repositories {
 		maven {

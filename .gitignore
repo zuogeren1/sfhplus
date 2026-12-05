@@ -31,3 +31,6 @@ replay_*.log
 
 # AI agent 规则（本地文件，不进版本库）
 AGENTS.md
+
+# 官方前置宿主 jar（本地下载放置）
+host-jars/

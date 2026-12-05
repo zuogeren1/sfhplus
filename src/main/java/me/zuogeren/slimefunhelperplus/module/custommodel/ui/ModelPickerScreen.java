@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.Set;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
@@ -204,7 +203,7 @@ public class ModelPickerScreen extends GenericScreen {
         if (minecraft == null) {
             return;
         }
-        if (ClientUtils.getScreen() instanceof ModelPickerScreen) {
+        if (HostScreens.current(minecraft) instanceof ModelPickerScreen) {
             return;
         }
         HostScreens.open(new ModelPickerScreen());
@@ -232,13 +231,6 @@ public class ModelPickerScreen extends GenericScreen {
         cardAnimations.clear();
         super.removed();
     }
-
-    /**
-     * 世界留在背后：选模型时能看见角色本身，比糊一层菜单底更有用。
-     * 压暗交给 {@link #paint} 里那层 VEIL，这里整块不画。
-     */
-    @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {}
 
     @Override
     protected void refreshWidgets() {

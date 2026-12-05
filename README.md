@@ -1,8 +1,8 @@
 # SlimeFunHelper+
 
-[SlimeFunHelper-26.x](https://github.com/zuogeren1/SlimefunHelper-26.x) 的官方客户端扩展插件（`mod_id`: `slimefunhelper-plus`）。
+面向官方 [SlimefunHelper-Backport](https://github.com/SlimefunHelperDev/SlimefunHelper-Backport) 的客户端扩展插件（`mod_id`: `slimefunhelper-plus`）。
 
-> **注意**：本插件**不是独立模组**，必须与宿主 `SlimeFunHelper` 一起放在客户端的 `mods/` 目录中使用；它是纯客户端插件，**请勿放进服务端**。
+> **注意**：本插件**不是独立模组**，必须与前置 Mod `SlimefunHelper`（官方 `1.2.2.2` 及以上）一起放在客户端的 `mods/` 目录中使用；它是纯客户端插件，**请勿放进服务端**。
 
 ---
 
@@ -10,9 +10,9 @@
 
 | 项目 | 要求 / 说明 |
 | --- | --- |
-| Minecraft | `26.1.2` / `26.2` / `26.3`（按游戏版本选择对应 jar） |
+| Minecraft | `26.1`（兼容 `26.1` ~ `26.1.x`） / `26.3`（`26.2` 暂待官方支持后恢复构建） |
 | 运行环境 | Fabric Client（`Fabric Loader >= 0.19.5`，`Java >= 25`，需安装 `Fabric API`） |
-| 必装前置 | `SlimeFunHelper` 宿主（`0.3.0` 需搭配宿主 `1.2.2.1` 及以上） |
+| 必装前置 | 官方 [SlimefunHelper-Backport](https://github.com/SlimefunHelperDev/SlimefunHelper-Backport)（`1.2.2.2` 及以上） |
 | 可选联动 | `conflux-map`（兼容 `0.1.16` ~ `0.1.18`，未安装时地图联动部分自动跳过） |
 
 ---
@@ -20,10 +20,9 @@
 ## 安装与上手
 
 1. 从 [Releases](https://github.com/zuogeren1/sfhplus/releases) 下载对应 Minecraft 版本的插件 jar：
-   - `SlimeFunHelper+-26.1.2-<版本>.jar`
-   - `SlimeFunHelper+-26.2-<版本>.jar`
-   - `SlimeFunHelper+-26.3-<版本>.jar`
-2. 与同 MC 版本的 `SlimeFunHelper` 宿主 jar、`Fabric API` 一起放进客户端 `mods/` 目录。
+   - `SlimeFunHelper+-26.1-<版本>.jar`（适配 `26.1`）
+   - `SlimeFunHelper+-26.3-<版本>.jar`（适配 `26.3`）
+2. 与同 MC 版本的官方 `SlimefunHelper` jar、`Fabric API` 一起放进客户端 `mods/` 目录。
 3. **升级插件版本时请删除旧版 `SlimeFunHelper+*.jar`**，避免 Fabric Loader 因重复 `mod_id` 报错。
 4. 进入游戏后，插件模块会自动并入宿主模块列表（同时聚合展示在 `SlimeFunHelper+` 分组下）：
    - 可在宿主 ClickGui 或自绘 `NewClickGui` 中查看并配置所有模块；
@@ -59,26 +58,23 @@
 ## 反馈与开发构建
 
 - 涉及本插件功能的问题或建议，请直接在本仓库提交 Issue，**不要向原版 `SlimeFunHelper` 作者反馈插件分支的问题**。
-- **源码构建位置**：本仓库没有独立的 Gradle Wrapper，必须作为 `plugin/` 目录放到宿主仓库 [`SlimefunHelper-26.x`](https://github.com/zuogeren1/SlimefunHelper-26.x) 下，由宿主 `settings.gradle` 通过复合构建接入；单独 clone 本仓库无法编译。
+- **独立源码构建**：本仓库已具备独立的 Gradle Wrapper；在构建前，请将从官方 [SlimefunHelper-Backport Releases](https://github.com/SlimefunHelperDev/SlimefunHelper-Backport/releases) 下载的对应宿主 jar 放入 `host-jars/` 目录（与各 `versions/<mc>/gradle.properties` 中的 `host_jar` 一致，或用 `-Phost_jar=...` 指定）。
 
 ```text
-SlimefunHelper-26.x/
-├── build/release/  ← 宿主三版本 jar（插件编译期依赖）
-├── src/            ← 宿主源码
-└── plugin/         ← 本仓库
+sfhplus/
+├── host-jars/      ← 官方 SlimefunHelper-Backport jar（编译期前置依赖）
+├── src/            ← 插件主源码（root = 26.3）
+└── versions/       ← 各版本配置（当前启用 26.1、26.3；26.2 暂保留暂不编）
 ```
 
-在宿主仓库根目录执行（需配置 JDK 25）：
+在仓库根目录执行（需配置 JDK 25）：
 
 ```bash
-# 三版本编译检查
-./gradlew -p plugin :26.2:compileJava :26.1.2:compileJava :26.3:compileJava --console=plain
+# 编译启用版本（26.3 与 26.1）
+./gradlew :26.3:compileJava :26.1:compileJava --console=plain
 
-# 三版本打包并汇总到 plugin/build/libs/
-./gradlew -p plugin :26.2:build :26.1.2:build :26.3:build --console=plain
-
-# 启动宿主客户端联动调试（会自动构建并同步最新插件 jar 到宿主 run/26.2/mods）
-./gradlew :26.2:runClient --console=plain
+# 打包并汇总到 build/libs/
+./gradlew buildAndGather --console=plain
 ```
 
 > 请勿对插件内的 `.java` 源码执行任何自动格式化器，否则会破坏多版本预处理器（`//#if` / `//$$`）注释标记。

@@ -318,9 +318,9 @@ public final class MolangVariables {
     /** 正在挥动；26.3 只认渲染状态里的 {@code currentSwing}。 */
     private static boolean isSwingingNow(LocalPlayer p) {
         //#if MC >= 260300
-        //$$ return avatar != null && avatar.currentSwing != null;
+        return avatar != null && avatar.currentSwing != null;
         //#else
-        return p.swinging;
+        //$$ return p.swinging;
         //#endif
     }
 
@@ -450,26 +450,26 @@ public final class MolangVariables {
                 case "ysm.arrow_count" -> p.getArrowCount();
                 case "ysm.stinger_count" -> p.getStingerCount();
                 //#if MC >= 260300
-                //$$ // 26.3 把 swinging/swingTime/attackAnim 收进了 ArmedEntityRenderState：
-                //$$ // currentSwing（hand + durationTicks）与 swingAnimation（0..1 进度）。
-                //$$ // attackAnim 直接对应 swingAnimation；swingTime（已过 tick）用「进度 × 总时长」还原。
-                //$$ case "ysm.swinging" -> avatar != null && avatar.currentSwing != null ? 1.0F : 0.0F;
-                //$$ case "ysm.swing_time" -> avatar == null || avatar.currentSwing == null ? 0.0F
-                //$$         : avatar.swingAnimation * avatar.currentSwing.durationTicks();
-                //$$ case "ysm.attack_time" -> avatar == null ? 0.0F : avatar.swingAnimation;
+                // 26.3 把 swinging/swingTime/attackAnim 收进了 ArmedEntityRenderState：
+                // currentSwing（hand + durationTicks）与 swingAnimation（0..1 进度）。
+                // attackAnim 直接对应 swingAnimation；swingTime（已过 tick）用「进度 × 总时长」还原。
+                case "ysm.swinging" -> avatar != null && avatar.currentSwing != null ? 1.0F : 0.0F;
+                case "ysm.swing_time" -> avatar == null || avatar.currentSwing == null ? 0.0F
+                        : avatar.swingAnimation * avatar.currentSwing.durationTicks();
+                case "ysm.attack_time" -> avatar == null ? 0.0F : avatar.swingAnimation;
                 //#else
-                case "ysm.swinging" -> p.swinging ? 1.0F : 0.0F;
-                case "ysm.swing_time" -> p.swingTime;
-                case "ysm.attack_time" -> p.attackAnim;
+                //$$ case "ysm.swinging" -> p.swinging ? 1.0F : 0.0F;
+                //$$ case "ysm.swing_time" -> p.swingTime;
+                //$$ case "ysm.attack_time" -> p.attackAnim;
                 //#endif
                 case "ysm.mainhand_charged_crossbow" -> p.getMainHandItem().is(Items.CROSSBOW) ? 1.0F : 0.0F;
                 case "ysm.offhand_charged_crossbow" -> p.getOffhandItem().is(Items.CROSSBOW) ? 1.0F : 0.0F;
                 // 挥动的那只手（0=主手，1=副手）。原来读的是「正在使用的手」，语义不对。
                 //#if MC >= 260300
-                //$$ case "ysm.swinging_arm" -> avatar != null && avatar.currentSwing != null
-                //$$         && avatar.currentSwing.hand() == InteractionHand.OFF_HAND ? 1.0F : 0.0F;
+                case "ysm.swinging_arm" -> avatar != null && avatar.currentSwing != null
+                        && avatar.currentSwing.hand() == InteractionHand.OFF_HAND ? 1.0F : 0.0F;
                 //#else
-                case "ysm.swinging_arm" -> p.swingingArm == InteractionHand.OFF_HAND ? 1.0F : 0.0F;
+                //$$ case "ysm.swinging_arm" -> p.swingingArm == InteractionHand.OFF_HAND ? 1.0F : 0.0F;
                 //#endif
                 // 视线角度进表达式前先取负（YSM/SPM/OSM 的 AnimatableEntity 都是
                 // headPitch = -rawHeadPitch、netHeadYaw = -clamp(wrapDegrees(...), ±85)）：
@@ -527,9 +527,9 @@ public final class MolangVariables {
                 case "query.is_riding" -> p.isPassenger() ? 1.0F : 0.0F;
                 case "query.is_using_item" -> p.isUsingItem() ? 1.0F : 0.0F;
                 //#if MC >= 260300
-                //$$ case "query.is_swinging" -> avatar != null && avatar.currentSwing != null ? 1.0F : 0.0F;
+                case "query.is_swinging" -> avatar != null && avatar.currentSwing != null ? 1.0F : 0.0F;
                 //#else
-                case "query.is_swinging" -> p.swinging ? 1.0F : 0.0F;
+                //$$ case "query.is_swinging" -> p.swinging ? 1.0F : 0.0F;
                 //#endif
                 case "query.is_first_person" -> Minecraft.getInstance().options.getCameraType().isFirstPerson() ? 1.0F : 0.0F;
                 // 身体朝向（度）：x 是俯仰（正 = 低头）、y 是身体偏航。
@@ -669,19 +669,19 @@ public final class MolangVariables {
 
     private static boolean attackingMain(LocalPlayer p) {
         //#if MC >= 260300
-        //$$ return avatar != null && avatar.currentSwing != null
-        //$$         && avatar.currentSwing.hand() == InteractionHand.MAIN_HAND;
+        return avatar != null && avatar.currentSwing != null
+                && avatar.currentSwing.hand() == InteractionHand.MAIN_HAND;
         //#else
-        return p.swinging && p.swingingArm == InteractionHand.MAIN_HAND;
+        //$$ return p.swinging && p.swingingArm == InteractionHand.MAIN_HAND;
         //#endif
     }
 
     private static float swingTicks(LocalPlayer p) {
         //#if MC >= 260300
-        //$$ return avatar == null || avatar.currentSwing == null ? 0.0F
-        //$$         : avatar.swingAnimation * avatar.currentSwing.durationTicks();
+        return avatar == null || avatar.currentSwing == null ? 0.0F
+                : avatar.swingAnimation * avatar.currentSwing.durationTicks();
         //#else
-        return p.swingTime;
+        //$$ return p.swingTime;
         //#endif
     }
 

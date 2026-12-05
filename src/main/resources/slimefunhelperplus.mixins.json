@@ -12,7 +12,9 @@
 		"SlimefunHelperCommandToggleMixin",
 		"AttrKeyValueDropdownMixin",
 		"InputConstantsKeyGuardMixin",
-		"HotbarHudMixin"
+		"HotbarHudMixin",
+		"NameListLocatorMixin",
+		"ConfigManagerAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1

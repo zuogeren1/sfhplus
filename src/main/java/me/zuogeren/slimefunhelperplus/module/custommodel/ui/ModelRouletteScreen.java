@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.Set;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
@@ -152,18 +151,11 @@ public class ModelRouletteScreen extends GenericScreen {
         if (minecraft == null || minecraft.player == null) {
             return;
         }
-        if (ClientUtils.getScreen() instanceof ModelRouletteScreen) {
+        if (HostScreens.current(minecraft) instanceof ModelRouletteScreen) {
             return;
         }
         HostScreens.open(new ModelRouletteScreen());
     }
-
-    /**
-     * 世界留在背后：轮盘要在选动作时看得见角色。
-     * 默认的模糊 + 菜单底会把模型糊掉，所以这一层整块不画，只留 {@link RouletteTheme#VEIL} 的压暗。
-     */
-    @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {}
 
     @Override
     protected void init0() {

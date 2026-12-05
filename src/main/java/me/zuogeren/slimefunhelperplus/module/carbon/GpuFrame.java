@@ -6,13 +6,13 @@
 package me.zuogeren.slimefunhelperplus.module.carbon;
 
 //#if MC >= 260300
-//$$ import com.mojang.renderpearl.api.textures.FilterMode;
-//$$ import com.mojang.renderpearl.backend.opengl.GlSampler;
-//$$ import com.mojang.renderpearl.backend.opengl.GlTexture;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.backend.opengl.GlSampler;
+import com.mojang.renderpearl.backend.opengl.GlTexture;
 //#else
-import com.mojang.blaze3d.opengl.GlSampler;
-import com.mojang.blaze3d.opengl.GlTexture;
-import com.mojang.blaze3d.textures.FilterMode;
+//$$ import com.mojang.blaze3d.opengl.GlSampler;
+//$$ import com.mojang.blaze3d.opengl.GlTexture;
+//$$ import com.mojang.blaze3d.textures.FilterMode;
 //#endif
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
@@ -104,11 +104,11 @@ final class GpuFrame implements AutoCloseable {
         // 出图点在所有 RenderPass 之外，呈现的就是主目标本身；此时 output*Override 若还留着值，
         // 那是上一个 pass 的残留，跟着它走会画进一张不参与呈现的纹理（表现为「画了但看不见」）。
         //#if MC >= 260300
-        //$$ var color = renderTarget.getColorTexture();
-        //$$ var depth = renderTarget.getDepthTexture();
-        //#else
         var color = renderTarget.getColorTexture();
         var depth = renderTarget.getDepthTexture();
+        //#else
+        //$$ var color = renderTarget.getColorTexture();
+        //$$ var depth = renderTarget.getDepthTexture();
         //#endif
         if (!attach) {
             status = GL_FRAMEBUFFER_COMPLETE;

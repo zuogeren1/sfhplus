@@ -7,10 +7,10 @@ package me.zuogeren.slimefunhelperplus.module.carbon.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 //#if MC >= 260300
-//$$ import net.minecraft.client.resources.model.geometry.ItemQuads;
+import net.minecraft.client.resources.model.geometry.ItemQuads;
 //#else
-import java.util.List;
-import net.minecraft.client.resources.model.geometry.BakedQuad;
+//$$ import java.util.List;
+//$$ import net.minecraft.client.resources.model.geometry.BakedQuad;
 //#endif
 import me.zuogeren.slimefunhelperplus.module.carbon.CarbonRenderer;
 import net.minecraft.client.renderer.SubmitNodeStorage;
@@ -33,28 +33,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class CarbonSubmitCaptureMixin {
 
     //#if MC >= 260300
-    //$$ @Inject(
-    //$$         method = "submitItem(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/world/item/ItemDisplayContext;III[ILnet/minecraft/client/resources/model/geometry/ItemQuads;Lnet/minecraft/client/renderer/item/ItemStackRenderState$FoilType;)V",
-    //$$         at = @At("HEAD"),
-    //$$         cancellable = true,
-    //$$         require = 0)
-    //$$ private void carbon$captureItem(
-    //$$         PoseStack pose,
-    //$$         ItemDisplayContext context,
-    //$$         int light,
-    //$$         int overlay,
-    //$$         int outline,
-    //$$         int[] tints,
-    //$$         ItemQuads quads,
-    //$$         ItemStackRenderState.FoilType foil,
-    //$$         CallbackInfo callback) {
-    //$$     if (CarbonRenderer.captureItem(pose, context, light, overlay, outline, tints, quads, foil)) {
-    //$$         callback.cancel();
-    //$$     }
-    //$$ }
-    //#else
     @Inject(
-            method = "submitItem(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/world/item/ItemDisplayContext;III[ILjava/util/List;Lnet/minecraft/client/renderer/item/ItemStackRenderState$FoilType;)V",
+            method = "submitItem(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/world/item/ItemDisplayContext;III[ILnet/minecraft/client/resources/model/geometry/ItemQuads;Lnet/minecraft/client/renderer/item/ItemStackRenderState$FoilType;)V",
             at = @At("HEAD"),
             cancellable = true,
             require = 0)
@@ -65,12 +45,32 @@ public abstract class CarbonSubmitCaptureMixin {
             int overlay,
             int outline,
             int[] tints,
-            List<BakedQuad> quads,
+            ItemQuads quads,
             ItemStackRenderState.FoilType foil,
             CallbackInfo callback) {
         if (CarbonRenderer.captureItem(pose, context, light, overlay, outline, tints, quads, foil)) {
             callback.cancel();
         }
     }
+    //#else
+    //$$ @Inject(
+    //$$         method = "submitItem(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/world/item/ItemDisplayContext;III[ILjava/util/List;Lnet/minecraft/client/renderer/item/ItemStackRenderState$FoilType;)V",
+    //$$         at = @At("HEAD"),
+    //$$         cancellable = true,
+    //$$         require = 0)
+    //$$ private void carbon$captureItem(
+    //$$         PoseStack pose,
+    //$$         ItemDisplayContext context,
+    //$$         int light,
+    //$$         int overlay,
+    //$$         int outline,
+    //$$         int[] tints,
+    //$$         List<BakedQuad> quads,
+    //$$         ItemStackRenderState.FoilType foil,
+    //$$         CallbackInfo callback) {
+    //$$     if (CarbonRenderer.captureItem(pose, context, light, overlay, outline, tints, quads, foil)) {
+    //$$         callback.cancel();
+    //$$     }
+    //$$ }
     //#endif
 }

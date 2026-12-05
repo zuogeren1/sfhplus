@@ -43,6 +43,10 @@ import me.matl114.utils.config.AttrKeyValue;
 import me.matl114.utils.config.BaseAttrKeyValue;
 import me.matl114.utils.config.ValueAccessor;
 import me.matl114.utils.config.WrapperFactory;
+import me.zuogeren.slimefunhelperplus.mixin.ConfigManagerAccessor;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
+import oshi.util.tuples.Triplet;
 import me.matl114.utils.config.kv.TypeConvertAttrKeyValue;
 import me.matl114.utils.config.kv.WrapperAttrKeyValue;
 import net.minecraft.client.gui.screens.Screen;
@@ -88,7 +92,17 @@ public final class HostEditors {
     public static void openEntityTypeSet(
             EntityTypeEntrySet set, Consumer<EntityTypeEntrySet> onConfirm, ElementFactory factory) {
         try {
-            HostScreens.open(new EntityTypeEntrySetScreen(set, onConfirm, factory));
+            Triplet<Set<MobCategory>, Set<EntityType<?>>, Set<EntityType<?>>> initial =
+                    new Triplet<>(set.groups(), set.additional(), set.excluded());
+            HostScreens.open(new EntityTypeEntrySetScreen(
+                    initial,
+                    updated -> {
+                        if (updated != null && onConfirm != null) {
+                            onConfirm.accept(new EntityTypeEntrySet(
+                                    updated.getA(), updated.getB(), updated.getC()));
+                        }
+                    },
+                    factory));
         } catch (Throwable e) {
             Debug.info("[SFH+] 实体集合编辑屏打开失败: " + e);
         }
@@ -358,7 +372,7 @@ public final class HostEditors {
     /** 打开宿主配置快照保存/读取界面。 */
     public static void openSnapshot(ConfigManager manager, ElementFactory factory, boolean saving) {
         if (manager != null) {
-            manager.openSnapshotScreen(factory, saving);
+            ((ConfigManagerAccessor) manager).sfhplus$openSnapshotScreen(factory, saving);
         }
     }
 

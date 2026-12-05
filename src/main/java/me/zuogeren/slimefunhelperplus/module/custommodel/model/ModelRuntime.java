@@ -3345,18 +3345,18 @@ public final class ModelRuntime {
      */
     private static boolean isSwinging(AvatarRenderState avatar, LocalPlayer player) {
         //#if MC >= 260300
-        //$$ return avatar != null && avatar.currentSwing != null;
+        return avatar != null && avatar.currentSwing != null;
         //#else
-        return player != null && player.swinging;
+        //$$ return player != null && player.swinging;
         //#endif
     }
 
     /** 正在挥动的那只手；26.3 从 {@code currentSwing.hand()} 取，之前从实体字段取。 */
     private static InteractionHand swingHand(AvatarRenderState avatar, LocalPlayer player) {
         //#if MC >= 260300
-        //$$ return avatar != null && avatar.currentSwing != null ? avatar.currentSwing.hand() : InteractionHand.MAIN_HAND;
+        return avatar != null && avatar.currentSwing != null ? avatar.currentSwing.hand() : InteractionHand.MAIN_HAND;
         //#else
-        return player != null ? player.swingingArm : InteractionHand.MAIN_HAND;
+        //$$ return player != null ? player.swingingArm : InteractionHand.MAIN_HAND;
         //#endif
     }
 
@@ -3369,21 +3369,21 @@ public final class ModelRuntime {
      */
     private boolean isNewSwing(AvatarRenderState avatar, float swingTick) {
         //#if MC >= 260300
-        //$$ Object current = avatar == null ? null : avatar.currentSwing;
-        //$$ boolean fresh = current != lastSwingMarker;
-        //$$ lastSwingMarker = current;
-        //$$ return fresh;
+        Object current = avatar == null ? null : avatar.currentSwing;
+        boolean fresh = current != lastSwingMarker;
+        lastSwingMarker = current;
+        return fresh;
         //#else
-        return swingTick < lastSwingTick;
+        //$$ return swingTick < lastSwingTick;
         //#endif
     }
 
     /** 挥动进度（tick）。26.3 只有 {@code currentSwing.durationTicks()}，26.2 及以前是实体字段。 */
     private static float swingProgress(AvatarRenderState avatar, LocalPlayer player) {
         //#if MC >= 260300
-        //$$ return avatar == null || avatar.currentSwing == null ? 0.0F : avatar.currentSwing.durationTicks();
+        return avatar == null || avatar.currentSwing == null ? 0.0F : avatar.currentSwing.durationTicks();
         //#else
-        return player == null ? 0.0F : player.swingTime;
+        //$$ return player == null ? 0.0F : player.swingTime;
         //#endif
     }
 

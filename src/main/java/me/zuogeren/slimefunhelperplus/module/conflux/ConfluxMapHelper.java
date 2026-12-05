@@ -25,7 +25,9 @@ import me.matl114.managers.config.Config;
 import me.matl114.managers.config.DoubleRef;
 import me.matl114.managers.config.FlagRef;
 import me.matl114.managers.config.NBTRef;
-import me.matl114.plugins.api.PluginHosts;
+import me.matl114.hacks.ChatTasks;
+import me.matl114.hacks.modules.move.TravellingControl;
+import me.matl114.hacks.utils.CommonUtils;
 import me.matl114.utils.ChatUtils;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.module.conflux.LoadedChunkEdgeCache;
@@ -336,7 +338,7 @@ public class ConfluxMapHelper extends BaseModule {
             return;
         }
         try {
-            loadedChunkEdges.update(PluginHosts.context().world().chunks(false));
+            loadedChunkEdges.update(CommonUtils.chunks(false));
         } catch (Throwable ignored) {
             // 换世界的那一瞬间区块存储可能已经在换引用：跳过这一次即可，下一 tick 会重来
         }
@@ -498,7 +500,8 @@ public class ConfluxMapHelper extends BaseModule {
      */
     public Vec3 currentTravelTarget() {
         try {
-            return PluginHosts.context().travel().currentFlyingTarget();
+            TravellingControl.TravelInfo task = TravellingControl.travelTask;
+            return task == null ? null : task.getCurrentFlyingTarget();
         } catch (Throwable ignored) {
             return null;
         }
@@ -539,7 +542,7 @@ public class ConfluxMapHelper extends BaseModule {
                     "message.module.conflux-map-helper.right-click-command.travel",
                     Component.translatable("message.module.conflux-map-helper.right-click-command.pos")));
             event.context.add(new ConfluxMenuContext(travelName, (clicked) -> {
-                PluginHosts.context().chat().say("/!!travel to " + formatPosition(clicked), false);
+                ChatTasks.sayMessage("/!!travel to " + formatPosition(clicked), false);
             }));
         }
         if (enableRightClickCommand.get()) {
@@ -548,7 +551,7 @@ public class ConfluxMapHelper extends BaseModule {
                         "message.module.conflux-map-helper.right-click-command.command", format.formatText(formatMap)));
                 event.context.add(new ConfluxMenuContext(name, (clicked) -> {
                     String formatted = format.format(map);
-                    PluginHosts.context().chat().say(formatted, false);
+                    ChatTasks.sayMessage(formatted, false);
                 }));
             }
             for (var format : rightClickSuggest.get().list()) {
@@ -576,7 +579,7 @@ public class ConfluxMapHelper extends BaseModule {
     public void addCustomWidgets(
             Consumer<DrawableWidget> acceptor, int dx, int dy, int dblank, ElementFactory factory) {
         super.addCustomWidgets(acceptor, dx, dy, dblank, factory);
-        acceptor.accept(createTitle(
+        acceptor.accept(factory.createTitle(
                 ConfluxMapHooks.getInstance().isEnabled()
                         ? "widget.conflux-map-helper.conflux-map-enable"
                         : "widget.conflux-map-helper.conflux-map-not-support",

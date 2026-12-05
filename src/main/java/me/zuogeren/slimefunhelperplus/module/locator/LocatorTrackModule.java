@@ -31,7 +31,7 @@ import net.minecraft.world.level.Level;
  * 作为额外行挂到宿主的名单（{@code NameList}）里。
  *
  * <p>本模块只负责两件事：每 tick 用 {@link LocatorTracker} 采集/解算，以及把结果包装成
- * 宿主 {@link INameTag.RowProvider} 需要的行；列表怎么排版、行高多少、颜色取哪几个，
+ * 宿主 {@link INameTag.PlayerNameTagInfo} 追加到 {@code NameList}；列表怎么排版、行高多少、颜色取哪几个，
  * 全部仍由宿主决定 —— 插件不碰渲染，也不碰宿主的玩家数据。
  *
  * <p>配置与 Conflux 共用插件自己的 {@code config/slimefunhelper-plus/config.yml}
@@ -82,29 +82,31 @@ public class LocatorTrackModule extends BaseModule {
 
     private final LocatorTracker tracker = new LocatorTracker();
 
-    /**
-     * 注册/注销必须是同一个实例：方法引用每次求值都会新建对象，
-     * 直接写 {@code this::provideRows} 两遍会导致注销不掉。
-     */
-    private final INameTag.RowProvider rowProvider = this::provideRows;
+    private static LocatorTrackModule instance;
 
     private int lastDebugTick = -1000;
 
     public LocatorTrackModule() {
         super("LocatorTrack");
+        instance = this;
         bindFlag(enable);
+    }
+
+    public static LocatorTrackModule getInstance() {
+        return instance;
     }
 
     @Override
     public void registerAll() {
         super.registerAll();
         registerListener(Listener.getWorldSwitchPoint(), this::onWorldSwitch);
-        INameTag.registerRowProvider(rowProvider);
     }
 
     @Override
     public void unregisterAll() {
-        INameTag.unregisterRowProvider(rowProvider);
+        if (instance == this) {
+            instance = null;
+        }
         tracker.clear();
         super.unregisterAll();
     }
@@ -126,13 +128,12 @@ public class LocatorTrackModule extends BaseModule {
      * <p>采集放在这里而不是自己的 tick 监听里：名单只有启用时才会重建，
      * 所以「没在看列表就不采数据」是天然的，不用另外判断宿主模块的开关。
      */
-    private List<INameTag.ExtraRow> provideRows(INameTag owner) {
-        if (checkNull() || !enable.get() || !locatorTrack.get()) {
+    public void appendExtraRows(INameTag owner, List<INameTag.PlayerNameTagInfo> out) {
+        if (out == null || checkNull() || !enable.get() || !locatorTrack.get()) {
             tracker.clear();
-            return List.of();
+            return;
         }
         tracker.tick(mc, locatorMinSpan.get(), locatorMinBaseline.get(), locatorMaxAge.get());
-        List<INameTag.ExtraRow> rows = new ArrayList<>();
         for (var entry : tracker.snapshot()) {
             var id = entry.getKey();
             var estimate = entry.getValue();
@@ -159,14 +160,13 @@ public class LocatorTrackModule extends BaseModule {
                 detail.append(Component.literal(" +%ds".formatted(ageTicks / 20))
                         .withColor(owner.infoColor.get().asRGB()));
             }
-            rows.add(new INameTag.ExtraRow(
-                    Component.literal(displayName(id)).withColor(owner.nameColor.get().asRGB()), detail));
+            out.add(new INameTag.PlayerNameTagInfo(
+                    null, Component.literal(displayName(id)).withColor(owner.nameColor.get().asRGB()), null, detail, null));
         }
         if (locatorDebug.get()) {
-            rows.add(new INameTag.ExtraRow(debugLine(owner), null));
+            out.add(new INameTag.PlayerNameTagInfo(null, debugLine(owner), null, null, null));
             debugChat();
         }
-        return rows;
     }
 
     /** 名字解析兜底：tab 列表 → 命名 waypoint → 短 UUID，保证“有数据就一定有行”。 */

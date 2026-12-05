@@ -1,10 +1,11 @@
 package me.zuogeren.slimefunhelperplus.hostgui;
 
 import me.matl114.accessors.gui.ScreenAccess;
-import me.matl114.hacks.utils.ClientUtils;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.screens.Overlay;
 import net.minecraft.client.gui.screens.Screen;
 
 /**
@@ -17,7 +18,31 @@ public final class HostScreens {
 
     /** 当前打开的屏幕。 */
     public static Screen current() {
-        return ClientUtils.getScreen();
+        return current(Minecraft.getInstance());
+    }
+
+    /** 指定客户端实例当前打开的屏幕（兼容 26.2/26.3 的 {@code gui.screen()} 与 26.1 的 {@code mc.screen}）。 */
+    public static Screen current(Minecraft mc) {
+        if (mc == null) {
+            return null;
+        }
+//#if MC >= 260200
+        return mc.gui.screen();
+//#else
+//$$         return mc.screen;
+//#endif
+    }
+
+    /** 当前覆盖层（资源重载黑屏/加载层等）。 */
+    public static Overlay overlay(Minecraft mc) {
+        if (mc == null) {
+            return null;
+        }
+//#if MC >= 260200
+        return mc.gui.overlay();
+//#else
+//$$         return mc.getOverlay();
+//#endif
     }
 
     /** 从当前屏幕打开新屏，并由宿主记录来路以便关闭返回。 */

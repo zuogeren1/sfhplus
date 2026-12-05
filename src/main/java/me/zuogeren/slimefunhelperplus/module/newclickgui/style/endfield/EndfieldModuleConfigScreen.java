@@ -82,7 +82,6 @@ import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import me.matl114.utils.ItemStackUtils;
 import net.minecraft.world.item.alchemy.Potion;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.network.chat.Component;
@@ -1994,7 +1993,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         if (entry instanceof Item item) {
             // 26.2 的 Item#getName 读的是 ItemStack 上的 ITEM_NAME 组件：空栈没有这个组件，
             // 直接传 EMPTY 会得到空串（名称列整列空白）。组件未绑定时也只能走翻译键。
-            return ItemStackUtils.itemComponentsBound()
+            return BuiltInRegistries.ITEM.wrapAsHolder(Items.AIR).areComponentsBound()
                     ? item.getName(new ItemStack(item)).getString()
                     : Component.translatable(item.getDescriptionId()).getString();
         }

@@ -200,9 +200,9 @@ public final class CarbonRenderer {
      */
     private static java.util.List<BakedQuad> normalize(Object quads) {
         //#if MC >= 260300
-        //$$ if (quads instanceof net.minecraft.client.resources.model.geometry.ItemQuads item) {
-        //$$     return item.all();
-        //$$ }
+        if (quads instanceof net.minecraft.client.resources.model.geometry.ItemQuads item) {
+            return item.all();
+        }
         //#endif
         if (quads instanceof java.util.List<?> list) {
             @SuppressWarnings("unchecked")

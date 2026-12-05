@@ -177,10 +177,10 @@ public final class AttrKeyValueDropdownWidget {
             context.getMatrices().translate(-originX, -originY);
             try {
 //#if MC >= 260300
-//$$                 // 26.3 的 tooltip 多一个「首行后额外留空」开关，26.2 的排版等价于 false
-//$$                 graphics.tooltip(tooltipFont(), lines, (int) point.x, (int) point.y, DefaultTooltipPositioner.INSTANCE, null, false);
+                // 26.3 的 tooltip 多一个「首行后额外留空」开关，26.2 的排版等价于 false
+                graphics.tooltip(tooltipFont(), lines, (int) point.x, (int) point.y, DefaultTooltipPositioner.INSTANCE, null, false);
 //#else
-                graphics.tooltip(tooltipFont(), lines, (int) point.x, (int) point.y, DefaultTooltipPositioner.INSTANCE, null);
+//$$                 graphics.tooltip(tooltipFont(), lines, (int) point.x, (int) point.y, DefaultTooltipPositioner.INSTANCE, null);
 //#endif
             } finally {
                 context.getMatrices().popMatrix();

@@ -15,11 +15,11 @@ import me.matl114.gui.basic.DrawableWidget;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.BaseModule.WrapperConfigRef;
 import me.matl114.hacks.api.ModuleGroup;
-import me.matl114.hacks.api.ViewModuleGroup;
 import me.matl114.hacks.modules.HackModules;
 import me.matl114.hacks.modules.task.ClickGui;
 import me.matl114.managers.config.FlagRef;
 import me.matl114.utils.ChatUtils;
+import me.zuogeren.slimefunhelperplus.PlusPlugin;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.hostgui.HostEditors;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
@@ -133,16 +133,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     // ------------------------------------------------------------------ 数据
 
     private ModuleGroup groupOf(String name) {
-        ModuleGroup group = HackModules.getModuleGroup(name);
-        if (group != null) {
-            return group;
-        }
-        for (ViewModuleGroup view : HackModules.getViewGroups()) {
-            if (view.getName().equals(name)) {
-                return view;
-            }
-        }
-        return null;
+        return HackModules.getModuleGroup(name);
     }
 
     /** 模块清单按分组缓存：每帧重建 160 多个元素的 Stream 会白烧 CPU。 */
@@ -157,10 +148,12 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             for (ModuleGroup moduleGroup : HackModules.main.getModuleGroups().values()) {
                 flat.addAll(moduleGroup.getModules());
             }
-            for (ViewModuleGroup view : HackModules.getViewGroups()) {
-                flat.addAll(view.getModules());
-            }
+            flat.addAll(PlusPlugin.getActivePluginModules());
             list = flat.stream().filter(BaseModule::shouldShowInGui).toList();
+        } else if (PlusPlugin.PLUGIN_VIEW_NAME.equals(name)) {
+            list = PlusPlugin.getActivePluginModules().stream()
+                    .filter(BaseModule::shouldShowInGui)
+                    .toList();
         } else {
             ModuleGroup moduleGroup = groupOf(name);
             list = moduleGroup == null
@@ -177,9 +170,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             List<String> names = new ArrayList<>();
             names.add(ALL_MODULES);
             names.addAll(HackModules.main.getModuleGroups().keySet());
-            for (ViewModuleGroup view : HackModules.getViewGroups()) {
-                names.add(view.getName());
-            }
+            names.add(PlusPlugin.PLUGIN_VIEW_NAME);
             groupNames = names;
         }
         return groupNames;

@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Locale;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
 import me.zuogeren.slimefunhelperplus.module.custommodel.ModelCatalog;
@@ -108,7 +107,7 @@ public class ActionPreviewScreen extends GenericScreen {
         if (minecraft == null) {
             return;
         }
-        if (ClientUtils.getScreen() instanceof ActionPreviewScreen) {
+        if (HostScreens.current(minecraft) instanceof ActionPreviewScreen) {
             return;
         }
         HostScreens.open(new ActionPreviewScreen());
@@ -135,10 +134,6 @@ public class ActionPreviewScreen extends GenericScreen {
     public boolean isPauseScreen() {
         return false;
     }
-
-    /** 世界留在背后：预览动作时要看得见角色本身，压暗交给 {@link #paint} 里那层 VEIL。 */
-    @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {}
 
     @Override
     protected void refreshWidgets() {

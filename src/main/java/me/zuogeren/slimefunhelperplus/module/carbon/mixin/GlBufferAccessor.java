@@ -6,9 +6,9 @@
 package me.zuogeren.slimefunhelperplus.module.carbon.mixin;
 
 //#if MC >= 260300
-//$$ import com.mojang.renderpearl.backend.opengl.GlBuffer;
+import com.mojang.renderpearl.backend.opengl.GlBuffer;
 //#else
-import com.mojang.blaze3d.opengl.GlBuffer;
+//$$ import com.mojang.blaze3d.opengl.GlBuffer;
 //#endif
 import me.zuogeren.slimefunhelperplus.module.carbon.CarbonBufferAccess;
 import org.spongepowered.asm.mixin.Mixin;

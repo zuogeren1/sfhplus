@@ -134,9 +134,17 @@ public class BaritonePage extends GenericScreen {
 
     /** 出厂值不动，读一次就够；老版本 Baritone 没有这个能力时整页不显示重置。 */
     private void readDefaults() {
+        Map<?, ?> byLowerName = readBaritoneSettingsMap();
+        if (byLowerName == null || byLowerName.isEmpty()) {
+            return;
+        }
         for (Entry entry : this.entries) {
             try {
-                Object value = BaritoneHooks.getInstance().getDefaultValue(entry.name());
+                Object setting = byLowerName.get(entry.name().toLowerCase(Locale.ROOT));
+                if (setting == null) {
+                    continue;
+                }
+                Object value = setting.getClass().getField("defaultValue").get(setting);
                 if (value instanceof Map<?, ?> rawMap && valueOf(entry) instanceof PrimitiveMap<?, ?>) {
                     value = wrapBlockMapDefault(rawMap);
                 }
@@ -146,6 +154,20 @@ public class BaritonePage extends GenericScreen {
             } catch (Throwable ignored) {
                 // 这一项没有出厂值：跳过，不影响其它行
             }
+        }
+    }
+
+    private static Map<?, ?> readBaritoneSettingsMap() {
+        try {
+            Class<?> api = Class.forName("baritone.api.BaritoneAPI");
+            Object settings = api.getMethod("getSettings").invoke(null);
+            if (settings == null) {
+                return null;
+            }
+            Object raw = settings.getClass().getField("byLowerName").get(settings);
+            return raw instanceof Map<?, ?> map ? map : null;
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 

@@ -30,39 +30,19 @@ repositories {
 	}
 }
 
-// 宿主 jar：仓库根 build/release/SlimefunHelper-<mc版本>-<宿主 mod_version>.jar；
-// 刚 buildAndGather 完、还没同步到 build/release 时，build/libs 里那份同样新，退而取它。
-// 宿主 mod_version 直接读仓库根 gradle.properties（本工程不重复维护）。
-// 宿主版本号：优先取 -Phost_mod_version，其次读宿主仓库根的 gradle.properties。
-// 插件工程可能被单独 clone 出来（那时 ../ 不是宿主仓库），所以读不到时不能直接抛——
-// 留到编译期由 ensureHostJar 报一条能看懂的话。
-def hostPropsFile = rootProject.file('../gradle.properties')
-def hostProps = new Properties()
-if (hostPropsFile.isFile()) {
-	hostPropsFile.withInputStream { hostProps.load(it) }
-}
-final String hostModVersion = project.findProperty('host_mod_version') ?: hostProps.getProperty('mod_version')
-final String hostJarName = "SlimefunHelper-${project.minecraft_version}-${hostModVersion}.jar"
-final File hostJar = project.hasProperty('host_jar')
-		? rootProject.file(project.property('host_jar'))
-		: {
-			File release = rootProject.file("../build/release/${hostJarName}")
-			return release.isFile() ? release : rootProject.file("../build/libs/${hostJarName}")
-		}()
+// 官方前置宿主 SlimefunHelper-Backport jar：
+// 优先取 -Phost_jar=... 或对应 versions/<mc>/gradle.properties 里的 host_jar，
+// 缺省按 host-jars/SlimefunHelper-v<mc>-1.2.2.2-1.2.2.2.jar 解析；编译期再校验存在性。
+final String configuredHostJar = project.findProperty('host_jar')
+final File hostJar = configuredHostJar != null
+		? rootProject.file(configuredHostJar)
+		: rootProject.file("host-jars/SlimefunHelper-v${project.minecraft_version}-1.2.2.2-1.2.2.2.jar")
 
-// 注意：**不要在这里 throw**。plugin/ 是根工程的复合构建（settings.gradle 的 includeBuild），
-// 根上的任何一次 Gradle 调用都会配置到这里；配置期抛异常会让「先 buildAndGather 出宿主 jar」
-// 这件事本身也跑不起来（版本号刚改时就是死锁）。改为编译期再检查。
 def ensureHostJar = {
-	if (hostModVersion == null) {
-		throw new GradleException("读不到宿主版本号：${hostPropsFile} 不存在。\n" +
-				"插件工程要放在宿主仓库的 plugin/ 目录下构建，" +
-				"或用 -Phost_mod_version=<宿主版本> 显式指定。")
-	}
 	if (!hostJar.isFile()) {
-		throw new GradleException("找不到宿主 jar: ${hostJar}\n" +
-				"请先在仓库根目录构建宿主（./gradlew buildAndGather），" +
-				"或核对仓库根 gradle.properties 里的 mod_version 与 build/release、build/libs 下的文件名。")
+		throw new GradleException("找不到官方宿主 SlimefunHelper jar: ${hostJar}\n" +
+				"请从 https://github.com/SlimefunHelperDev/SlimefunHelper-Backport/releases 下载对应版本放入 host-jars/，\n" +
+				"或在 versions/${project.name}/gradle.properties / -Phost_jar=... 中显式指定路径。")
 	}
 }
 
@@ -107,18 +87,18 @@ tasks.named('compileJava') {
 }
 
 // expand(...) 的实参在**执行期**才被读；闭包里再碰 project 会被配置缓存判为
-// 「引用脚本对象」并让 processResources 失败（和宿主 common.gradle 同一处类型的问题）。
+// 「引用脚本对象」并让 processResources 失败。
 def pluginResourcesVersion = project.mod_version
-def pluginResourcesMinecraftVersion = project.minecraft_version
+def pluginResourcesMinecraftDependency = project.findProperty('minecraft_dependency') ?: project.minecraft_version
 
 processResources {
 	inputs.property "version", pluginResourcesVersion
-	inputs.property "minecraft_version", pluginResourcesMinecraftVersion
+	inputs.property "minecraft_version", pluginResourcesMinecraftDependency
 
 	filesMatching("fabric.mod.json") {
 		expand(
 				"version": pluginResourcesVersion,
-				"minecraft_version": pluginResourcesMinecraftVersion
+				"minecraft_version": pluginResourcesMinecraftDependency
 		)
 	}
 }

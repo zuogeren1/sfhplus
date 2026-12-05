@@ -2,7 +2,8 @@ package me.zuogeren.slimefunhelperplus.config;
 
 import java.nio.file.Path;
 import me.matl114.managers.config.Config;
-import me.matl114.plugins.api.PluginHosts;
+import me.matl114.managers.config.ConfigLoader;
+import me.zuogeren.slimefunhelperplus.PlusPlugin;
 import net.fabricmc.loader.api.FabricLoader;
 
 /**
@@ -22,7 +23,12 @@ public final class PluginConfig {
         if (config == null) {
             Path configDir = FabricLoader.getInstance().getConfigDir();
             PluginConfigMigration.run(configDir);
-            config = PluginHosts.context().config().load(PluginConfigMigration.TARGET_FILE, "sfhelperplus");
+            Config loaded = ConfigLoader.loadExternalConfig(
+                            configDir.resolve(PluginConfigMigration.TARGET_FILE).toFile(), "sfhelperplus")
+                    .markForSave();
+            // 注册进全局配置表，「全配置」页才会出现该插件的分类
+            loaded.registerGlobal(PlusPlugin.getInstance());
+            config = loaded;
         }
         return config;
     }

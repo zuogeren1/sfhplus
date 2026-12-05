@@ -275,10 +275,10 @@ final class GpuItemBatch implements AutoCloseable {
         }
 
         //#if MC >= 260300
-        //$$ @Override
-        //$$ public VertexConsumer setUv3(float u, float v) {
-        //$$     return this;
-        //$$ }
+        @Override
+        public VertexConsumer setUv3(float u, float v) {
+            return this;
+        }
         //#endif
 
         @Override

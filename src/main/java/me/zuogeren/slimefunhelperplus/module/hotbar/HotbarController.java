@@ -13,7 +13,7 @@ import me.matl114.hacks.InvTasks;
 import me.matl114.hacks.MovTasks;
 import me.matl114.hacks.modules.combat.AutoTotem;
 import me.matl114.hacks.modules.inv.InvExtra;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ScrollWheelHandler;
 import net.minecraft.client.player.LocalPlayer;
@@ -202,7 +202,7 @@ public final class HotbarController {
         if (!isInGameContext()) {
             return;
         }
-        if (ClientUtils.getScreen(mc) != null || ClientUtils.getOverlay() != null) {
+        if (HostScreens.current(mc) != null || HostScreens.overlay(mc) != null) {
             return;
         }
         if (mc.player.isSpectator()) {
@@ -267,7 +267,7 @@ public final class HotbarController {
         if (!module.isActive() || !isInGameContext() || mc.player.isSpectator()) {
             return;
         }
-        if (ClientUtils.getScreen(mc) != null || ClientUtils.getOverlay() != null) {
+        if (HostScreens.current(mc) != null || HostScreens.overlay(mc) != null) {
             return;
         }
         boolean wantAction = mc.options.keyAttack.isDown() || mc.options.keyUse.isDown();
@@ -303,7 +303,7 @@ public final class HotbarController {
         if (!module.isActive() || !isInGameContext() || mc.player.isSpectator()) {
             return false;
         }
-        if (ClientUtils.getScreen(mc) != null || ClientUtils.getOverlay() != null) {
+        if (HostScreens.current(mc) != null || HostScreens.overlay(mc) != null) {
             return false;
         }
         List<HotbarRowType> ordered = scrollOrderedRows();
@@ -620,7 +620,8 @@ public final class HotbarController {
     private static int getAutoTotemForcedSlot() {
         AutoTotem autoTotem = CombatTasks.getAutoTotem();
         if (autoTotem != null && autoTotem.enable.get() && autoTotem.mainHandTotem.get()) {
-            int slot = autoTotem.forcedHotbarSlot.get();
+            var forced = autoTotem.forcedHotbarSlot.get();
+            int slot = forced == null ? -1 : forced.orElse(-1);
             if (slot >= 0 && slot < SLOTS_PER_BAR) {
                 return slot;
             }
@@ -632,7 +633,7 @@ public final class HotbarController {
         if (!isInGameContext() || mc.player.isSpectator()) {
             return false;
         }
-        if (ClientUtils.getScreen(mc) != null || ClientUtils.getOverlay() != null) {
+        if (HostScreens.current(mc) != null || HostScreens.overlay(mc) != null) {
             return false;
         }
         // 玩家正在进食/拉弓/举盾，或宿主幽灵手正在该 tick 内临时换手时延后处理，防止抢槽位

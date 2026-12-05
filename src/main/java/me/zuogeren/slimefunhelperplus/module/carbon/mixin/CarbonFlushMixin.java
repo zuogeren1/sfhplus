@@ -7,13 +7,13 @@ package me.zuogeren.slimefunhelperplus.module.carbon.mixin;
 
 import me.zuogeren.slimefunhelperplus.module.carbon.CarbonRenderer;
 //#if MC >= 260300
-//$$ import net.minecraft.client.renderer.state.OptionsRenderState;
-//$$ import net.minecraft.client.renderer.state.level.CameraRenderState;
-//$$ import net.minecraft.client.renderer.state.level.PlayerRenderState;
-//$$ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-//#else
-import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.renderer.state.OptionsRenderState;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.state.level.PlayerRenderState;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+//#else
+//$$ import net.minecraft.client.DeltaTracker;
+//$$ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 //#endif
 import net.minecraft.client.renderer.GameRenderer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -38,23 +38,23 @@ import org.spongepowered.asm.mixin.injection.Inject;
 public abstract class CarbonFlushMixin {
 
     //#if MC >= 260300
-    //$$ @Inject(
-    //$$         method = "render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V",
-    //$$         at = @At("HEAD"),
-    //$$         require = 0)
-    //$$ private void carbon$flush(
-    //$$         CameraRenderState camera, PlayerRenderState player, OptionsRenderState options, boolean renderHand, CallbackInfo callback) {
-    //$$     CarbonRenderer.flush();
-    //$$ }
-    //#else
     @Inject(
-            method = "renderLevel(Lnet/minecraft/client/DeltaTracker;)V",
-            at = @At(value = "INVOKE",
-                    target = "Lnet/minecraft/client/renderer/Projection;setupPerspective(FFFFF)V",
-                    shift = At.Shift.BEFORE),
+            method = "render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V",
+            at = @At("HEAD"),
             require = 0)
-    private void carbon$flush(DeltaTracker delta, CallbackInfo callback) {
+    private void carbon$flush(
+            CameraRenderState camera, PlayerRenderState player, OptionsRenderState options, boolean renderHand, CallbackInfo callback) {
         CarbonRenderer.flush();
     }
+    //#else
+    //$$ @Inject(
+    //$$         method = "renderLevel(Lnet/minecraft/client/DeltaTracker;)V",
+    //$$         at = @At(value = "INVOKE",
+    //$$                 target = "Lnet/minecraft/client/renderer/Projection;setupPerspective(FFFFF)V",
+    //$$                 shift = At.Shift.BEFORE),
+    //$$         require = 0)
+    //$$ private void carbon$flush(DeltaTracker delta, CallbackInfo callback) {
+    //$$     CarbonRenderer.flush();
+    //$$ }
     //#endif
 }

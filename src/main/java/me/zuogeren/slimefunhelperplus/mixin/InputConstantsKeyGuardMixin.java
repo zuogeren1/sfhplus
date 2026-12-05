@@ -2,11 +2,11 @@ package me.zuogeren.slimefunhelperplus.mixin;
 
 import com.mojang.blaze3d.platform.InputConstants;
 //#if MC >= 260300
-//$$ import java.nio.ByteBuffer;
-//$$ import org.lwjgl.sdl.SDLKeyboard;
-//$$ import org.spongepowered.asm.mixin.injection.At;
-//$$ import org.spongepowered.asm.mixin.injection.Inject;
-//$$ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import java.nio.ByteBuffer;
+import org.lwjgl.sdl.SDLKeyboard;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 //#endif
 import org.spongepowered.asm.mixin.Mixin;
 
@@ -23,12 +23,12 @@ import org.spongepowered.asm.mixin.Mixin;
 public abstract class InputConstantsKeyGuardMixin {
 
     //#if MC >= 260300
-    //$$ @Inject(method = "isKeyDown(I)Z", at = @At("HEAD"), cancellable = true, require = 0)
-    //$$ private static void sfhplus$guardInvalidScancode(int key, CallbackInfoReturnable<Boolean> cir) {
-    //$$     ByteBuffer keyboardState = SDLKeyboard.SDL_GetKeyboardState();
-    //$$     if (keyboardState == null || key < 0 || key >= keyboardState.limit()) {
-    //$$         cir.setReturnValue(false);
-    //$$     }
-    //$$ }
+    @Inject(method = "isKeyDown(I)Z", at = @At("HEAD"), cancellable = true, require = 0)
+    private static void sfhplus$guardInvalidScancode(int key, CallbackInfoReturnable<Boolean> cir) {
+        ByteBuffer keyboardState = SDLKeyboard.SDL_GetKeyboardState();
+        if (keyboardState == null || key < 0 || key >= keyboardState.limit()) {
+            cir.setReturnValue(false);
+        }
+    }
     //#endif
 }

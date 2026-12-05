@@ -499,9 +499,9 @@ public abstract class PlayerModelSubmitMixin {
     private static <S> void submitModel(SubmitNodeCollector collector, net.minecraft.client.model.Model<? super S> model,
             S state, PoseStack poseStack, Identifier texture, int light) {
 //#if MC >= 260300
-//$$         collector.submitModel(model, state, poseStack, texture, light, OverlayTexture.NO_OVERLAY, -1);
+        collector.submitModel(model, state, poseStack, texture, light, OverlayTexture.NO_OVERLAY, -1);
 //#else
-        collector.submitModel(model, state, poseStack, texture, light, OverlayTexture.NO_OVERLAY, -1, null);
+//$$         collector.submitModel(model, state, poseStack, texture, light, OverlayTexture.NO_OVERLAY, -1, null);
 //#endif
     }
 
@@ -657,12 +657,12 @@ public abstract class PlayerModelSubmitMixin {
         }
 
 //#if MC >= 260300
-//$$         /** 26.3 的第三组 uv 是贴片/闪光用的 decal uv，与颜色/overlay 无关，原样转发。 */
-//$$         @Override
-//$$         public VertexConsumer setUv3(float u, float v) {
-//$$             this.delegate.setUv3(u, v);
-//$$             return this;
-//$$         }
+        /** 26.3 的第三组 uv 是贴片/闪光用的 decal uv，与颜色/overlay 无关，原样转发。 */
+        @Override
+        public VertexConsumer setUv3(float u, float v) {
+            this.delegate.setUv3(u, v);
+            return this;
+        }
 //#endif
 
         @Override
