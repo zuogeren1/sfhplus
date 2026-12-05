@@ -55,9 +55,11 @@ dependencies {
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
-	// 宿主插件 API（me.matl114.plugins.api.*、渲染/事件等宿主 ABI）
-	// 只挂编译期：绝不把宿主类打进插件 jar。
+	// 官方宿主 SlimefunHelper jar：
+	// compileOnly 供插件编译使用（绝不打进插件产物）；
+	// localRuntime 供 runClient 开发调试时把宿主本体一并放进 Fabric 运行环境，避免缺前置报错。
 	compileOnly files(hostJar)
+	localRuntime files(hostJar)
 
 	// YSM 模型内嵌贴图的 WebP/AVIF 解码器（纯 Java，无 native）。
 	// 与 SPM 用同一个库（com.github.TartaricAlkaline:ImageStream，jitpack），
@@ -113,6 +115,32 @@ tasks.withType(JavaCompile).configureEach {
 java {
 	sourceCompatibility = JavaVersion.VERSION_25
 	targetCompatibility = JavaVersion.VERSION_25
+}
+
+tasks.named("runClient", JavaExec) {
+	doFirst { ensureHostJar() }
+
+	def isJbr = (System.getProperty("java.vendor", "") + System.getProperty("java.vm.name", ""))
+			.toLowerCase().contains("jetbrains")
+	if (isJbr) {
+		jvmArgs("-XX:+AllowEnhancedClassRedefinition")
+	}
+	jvmArgs("-XX:-OmitStackTraceInFastThrow",
+			"-Dmixin.debug.export=true",
+			"-Xmx6G", "-Xms3G")
+}
+
+// ── 运行配置：按版本拆分到根目录 run/<mc版本>/ ────────────────────────────────
+loom {
+	def devUsername = (project.findProperty("dev_username") ?: "Dev").toString()
+
+	runConfigs.configureEach {
+		ideConfigGenerated = true
+		runDir "../../run/${project.minecraft_version}"
+		if (name == "client") {
+			programArgs("--username", devUsername)
+		}
+	}
 }
 
 // 不加 classifier：普通 jar 就是最终插件产物。
