@@ -523,6 +523,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             case "Inv" -> "背包";
             case "Mine" -> "挖掘";
             case "Model" -> "模型";
+            case "Resource" -> "资源";
             case "Move" -> "移动";
             case "Render" -> "渲染";
             case "Slimefun" -> "粘液";

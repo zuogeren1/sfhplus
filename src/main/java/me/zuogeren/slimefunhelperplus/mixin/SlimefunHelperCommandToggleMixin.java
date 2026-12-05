@@ -1,7 +1,7 @@
 package me.zuogeren.slimefunhelperplus.mixin;
 
 import java.util.stream.Stream;
-import me.matl114.hacks.ChatTasks;
+import me.matl114.hacks.modules.task.BuiltInCommand;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModuleEntry;
 import me.matl114.hacks.api.ModuleGroup;
@@ -18,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** 让 {@code /sfh toggle} 的补全与匹配支持插件 {@code Settings} 的模块命名语言切换。 */
-@Mixin(ChatTasks.SlimefunHelperCommand.class)
+@Mixin(BuiltInCommand.class)
 public class SlimefunHelperCommandToggleMixin {
 
     @Inject(

@@ -1,3 +1,9 @@
+# 📦 UPDATE 0.3.2
+
+- 🛠️ 适配宿主 SlimeFunHelper `1.2.2.2`：
+  - 🐛 修复 `/!!toggle` 命令语言切换与自动补全在宿主 `BuiltInCommand` 重构后失效的问题
+  - ✨ Endfield 风格 ClickGui 补齐宿主新增 `Resource` 分组的中文显示（「资源」）
+
 # 📦 UPDATE 0.3.1
 
 - ✨ 新增 `Hotbar`（`扩展快捷栏`）模块（`Inv` 分组，默认关闭）：在界面中同时显示多条背包快捷栏，可用鼠标滚轮直接选中并拿到手上使用
