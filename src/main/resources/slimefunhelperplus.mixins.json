@@ -7,6 +7,8 @@
 	"client": [
 		"ClickGuiTakeoverMixin",
 		"ClickGuiModuleNameMixin",
+		"ClickGuiPluginGroupMixin",
+		"HackModulesPluginGroupMixin",
 		"ModuleEntryDisplayMixin",
 		"ModuleSettingsToggleMessageMixin",
 		"SlimefunHelperCommandToggleMixin",

@@ -33,6 +33,14 @@ public class PlusPlugin implements SlimefunHelperPlugin {
     public static final String PLUGIN_ID = "slimefunhelper-plus";
     public static final String PLUGIN_VIEW_NAME = "SlimeFunHelper+";
 
+    /** 供宿主 ClickGui 与 HackModules 按名称查找的虚拟聚合分组（复用各模块的真实分组归属，不重复实例化）。 */
+    public static final ModuleGroup PLUGIN_VIEW_GROUP = new ModuleGroup(PLUGIN_VIEW_NAME) {
+        @Override
+        public List<BaseModule> getModules() {
+            return getActivePluginModules();
+        }
+    };
+
     private static volatile PlusPlugin instance;
     private static final Set<BaseModule> PLUGIN_MODULES = Collections.newSetFromMap(new WeakHashMap<>());
     private static final List<BaseModule> ACTIVE_MODULES = new ArrayList<>();
