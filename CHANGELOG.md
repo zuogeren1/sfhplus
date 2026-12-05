@@ -1,3 +1,10 @@
+# 📦 UPDATE 1.0.0
+
+- 🛠️ 正式迁为独立多版本插件并改以官方 [SlimefunHelper-Backport](https://github.com/SlimefunHelperDev/SlimefunHelper-Backport)（`1.2.2.2` 及以上）为前置，提供 Minecraft `26.1` 与 `26.3` 构建（`26.2` 待官方支持后恢复）
+- 🐛 修复在官方宿主 `ClickGui` 中缺少 `SlimeFunHelper+` 聚合分组列的问题
+- 🐛 修复 `ConfluxMapHelper` 随官方宿主运行后设置项与状态提示本地化缺失的问题
+- 🐛 修复 MC `26.3`（SDL）下 `NewClickGui`、自定义模型界面及候选下拉框的鼠标左右键错位与点击失效问题
+
 # 📦 UPDATE 0.3.2
 
 - 🛠️ 适配宿主 SlimeFunHelper `1.2.2.2`：
