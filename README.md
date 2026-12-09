@@ -12,7 +12,7 @@
 | --- | --- |
 | Minecraft | `26.1.2` / `26.2` / `26.3`（按游戏版本选择对应 jar） |
 | 运行环境 | Fabric Client（`Fabric Loader >= 0.19.5`，`Java >= 25`，需安装 `Fabric API`） |
-| 必装前置 | `SlimeFunHelper` 宿主（`0.3.0` 需搭配宿主 `1.2.2.1` 及以上） |
+| 必装前置 | `SlimefunHelper` 宿主（`0.3.3` 需搭配宿主 `1.2.2.4` 及以上；如需配套官方 `SlimefunHelper-Backport`，请查看本仓库 [`official-backport`](https://github.com/zuogeren1/sfhplus/tree/official-backport) 分支） |
 | 可选联动 | `conflux-map`（兼容 `0.1.16` ~ `0.1.18`，未安装时地图联动部分自动跳过） |
 
 ---
@@ -89,8 +89,8 @@ SlimefunHelper-26.x/
 
 ## 许可与第三方声明
 
-- 本项目原创代码与资源采用 [CC0 1.0 Universal](LICENSE) 协议贡献至公有领域（按“现状”提供，不作任何担保）。
-- 本项目可能包含借用或移植自第三方项目的代码与资源，它们保留各自原始许可与版权归属，不因位于本仓库而改为 CC0（完整资产声明见 [`src/main/resources/NOTICE`](src/main/resources/NOTICE)）：
+- 本项目原创代码与资源采用 [GNU General Public License v3.0 或更高版本（GPL-3.0-or-later）](LICENSE) 协议开源（按“现状”提供，不作任何担保）。
+- 本项目可能包含借用或移植自第三方项目的代码与资源，它们保留各自原始许可与版权归属，不因位于本仓库而改为 GPL-3.0（完整资产声明见 [`src/main/resources/NOTICE`](src/main/resources/NOTICE)）：
   - **Carbon**（[CHUJIAN-afk/Carbon](https://github.com/CHUJIAN-afk/Carbon)，Copyright (c) 2026 FirstSight，MIT License）：`CarbonRender` 物品实例化核心与着色器移植自其 `26.1.2-neoforge` 分支。
   - **YesSteveModel / YSM**（Apache License 2.0；内置默认模型动画资产按原项目声明为 CC0）：用作自定义模型缺失动画时的内置默认动作兜底。
   - **YSM 格式读取、加密与 Zstd 解压工具代码**（Copyright (c) 2026 Marciken，MIT License；内含 Apache-2.0 Zstd 派生实现）：各自源码文件头部均保留原始版权与许可声明。
