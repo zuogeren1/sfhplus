@@ -1,3 +1,9 @@
+# 📦 UPDATE 0.3.3
+
+- 🛠️ 适配宿主 `SlimeFunHelper 1.2.2.4`（同步支持 `NewClickGui` 展示与编辑 `AutoTrade` 交易清单、`FireworkExtra` 与新版 `TextFont` 配置项）
+- 🛠️ 补全 `ConfluxMapHelper` 自有中英语言条目，插件语言资源完全自洽
+- ⚖️ 项目开源许可协议变更为 `GPL-3.0-or-later`
+
 # 📦 UPDATE 0.3.2
 
 - 🛠️ 适配宿主 SlimeFunHelper `1.2.2.2`：
