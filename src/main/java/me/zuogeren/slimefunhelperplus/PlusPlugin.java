@@ -15,6 +15,7 @@ import me.zuogeren.slimefunhelperplus.module.hotbar.HotbarModule;
 import me.zuogeren.slimefunhelperplus.module.locator.LocatorTrackModule;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.settings.PluginSettingsModule;
+import me.zuogeren.slimefunhelperplus.module.shophelper.ShopHelperModule;
 import net.fabricmc.loader.api.ModContainer;
 
 /**
@@ -75,6 +76,8 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Tasks", NewClickGui::new);
         // 插件统一设置：管理跨模块公共配置（如模块命名语言）
         registerInto(context, "Tasks", PluginSettingsModule::new);
+        // 商店助手：多商店插件静默快捷出售 / 购买与按服隔离缓存
+        registerInto(context, "Tasks", ShopHelperModule::new);
         // 聚合视图：重载后旧实例已被移除，过滤掉它们，否则这一列会显示一堆点不动的死模块
         context.modules()
                 .registerViewGroup(

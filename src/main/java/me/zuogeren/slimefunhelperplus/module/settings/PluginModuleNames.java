@@ -62,7 +62,13 @@ public final class PluginModuleNames {
             new ModuleNameSpec("ConfluxMapHelper", null, null, "ConfluxMapHelper", "Conflux地图助手"),
             // NewClickGui 没有准确中文译名，中文模式下仍保持英文
             new ModuleNameSpec("NewClickGui", null, null, "NewClickGui", "NewClickGui"),
-            new ModuleNameSpec("Settings", null, null, "Settings", "插件设置"));
+            new ModuleNameSpec("Settings", null, null, "Settings", "插件设置"),
+            new ModuleNameSpec(
+                    "ShopHelper",
+                    "module-toggle.shop-helper.enable",
+                    "shop-helper.enable",
+                    "ShopHelper",
+                    "商店助手"));
 
     private static final Map<String, ModuleNameSpec> BY_MODULE_ID = new LinkedHashMap<>();
     private static final Map<String, ModuleNameSpec> BY_TOGGLE_KEY = new LinkedHashMap<>();
