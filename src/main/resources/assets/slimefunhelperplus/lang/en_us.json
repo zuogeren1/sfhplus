@@ -14,6 +14,8 @@
   "module-toggle.locator-bar.enable": "LocatorTrack",
   "settings.language": "Module Language",
   "settings.language.tooltips": "Switch display language for plugin module names (English / Chinese).\nOnly affects module names (NewClickGui stays in English); descriptions, tooltips and settings stay unchanged.",
+  "settings.vanilla-creative-flight": "Rewrite Host Creative Flight",
+  "settings.vanilla-creative-flight.tooltips": "Replace host Flight CREATIVE mode with vanilla creative flight physics (retains anti-kick and on-ground mining fix).\nWhen host 'Override Fly Speed' is off, flying speed is no longer overwritten, allowing other mods such as Tweakeroo to adjust it.",
   "configenum.sfhplus-module-language.english": "English",
   "configenum.sfhplus-module-language.chinese": "Chinese",
   "friend-wine.enable": "Friend's Wine",

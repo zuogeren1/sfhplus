@@ -12,7 +12,9 @@
 		"SlimefunHelperCommandToggleMixin",
 		"AttrKeyValueDropdownMixin",
 		"InputConstantsKeyGuardMixin",
-		"HotbarHudMixin"
+		"HotbarHudMixin",
+		"AbilitiesFlyingSpeedAccessor",
+		"FlightCreativeRewriteMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

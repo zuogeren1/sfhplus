@@ -12,7 +12,7 @@
 | --- | --- |
 | Minecraft | `26.1.2` / `26.2` / `26.3`（按游戏版本选择对应 jar） |
 | 运行环境 | Fabric Client（`Fabric Loader >= 0.19.5`，`Java >= 25`，需安装 `Fabric API`） |
-| 必装前置 | `SlimefunHelper` 宿主（`0.3.3` 需搭配宿主 `1.2.2.4` 及以上；如需配套官方 `SlimefunHelper-Backport`，请查看本仓库 [`official-backport`](https://github.com/zuogeren1/sfhplus/tree/official-backport) 分支） |
+| 必装前置 | `SlimefunHelper` 宿主（`0.3.4` 需搭配宿主 `1.2.2.4` 及以上；如需配套官方 `SlimefunHelper-Backport`，请查看本仓库 [`official-backport`](https://github.com/zuogeren1/sfhplus/tree/official-backport) 分支） |
 | 可选联动 | `conflux-map`（兼容 `0.1.16` ~ `0.1.18`，未安装时地图联动部分自动跳过） |
 
 ---
@@ -37,7 +37,7 @@
 | 模块 | 所属分组 | 默认状态 | 说明 |
 | --- | --- | --- | --- |
 | `NewClickGui` | `Tasks` | 触发打开 | 全新自绘界面，含模块化开关列表、`ALL` 全局分组、搜索、模块/全局配置页面与多种自绘控件；支持调节背景不透明度、界面动效、字体排版优化，也可开启「接管多人游戏界面的 ClickGui」用多人游戏右上角按钮打开 |
-| `Settings` | `Tasks` | 全局配置 | 集中管理插件统一设置，目前提供「模块语言」（`ENGLISH` / `CHINESE`）切换，在 `NewClickGui`、宿主 `ClickGui`、HUD 列表与 `/sfh toggle` 同步生效 |
+| `Settings` | `Tasks` | 全局配置 | 集中管理插件统一设置，提供「模块语言」（`ENGLISH` / `CHINESE`）切换以及「重写宿主创造飞行」（默认关闭，还原原版创造飞行手感并兼容其他 mod 调速） |
 | `CustomModel` | `Render` | 默认关闭 | 加载本地 `.ysm` 自定义玩家模型替换自身外观（**仅本地自己可见，不向服务端或他人同步**）；内置模型选择页、动作预览与动画轮盘（当前仍在持续打磨中） |
 | `CarbonRender` | `Render` | 默认关闭 | 物品模型 GPU 实例化渲染（移植自 Carbon，以世界掉落物为主）：重复物品几何只上传一次并合并绘制；仅在 OpenGL 3.3 及以上启用，不支持或出错时自动退回原版，关闭后完全交还原版 |
 | `ConfluxMapHelper` | `Survival` | 按需启用 | 与 `conflux-map` 联动的地图增强模块：支持全屏地图右键菜单（自定义指令、自动补全、复制坐标、`/!!travel to`）、已加载区块边界绘制、旅行目标点同步、小地图连续缩放（`0.1` ~ `8`）、全屏地图内聊天输入框，以及将宿主标点显示或同步写入 Conflux 的 `SFH` 路径点分组 |

@@ -14,6 +14,8 @@
   "module-toggle.locator-bar.enable": "LocatorTrack",
   "settings.language": "模块语言",
   "settings.language.tooltips": "切换插件模块显示名称的语言（英文 / 中文）。\n仅切换模块命名（NewClickGui 仍保持英文），介绍、tooltip 与配置项保持中文。",
+  "settings.vanilla-creative-flight": "重写宿主创造飞行",
+  "settings.vanilla-creative-flight.tooltips": "使用原版创造飞行物理重写宿主 Flight 的 CREATIVE 模式（保留防踢与飞行挖掘修复）。\n未开启宿主「覆写飞行速度」时不再强行覆盖飞行速度，允许 Tweakeroo 等其他 mod 自由调节。",
   "configenum.sfhplus-module-language.english": "英文",
   "configenum.sfhplus-module-language.chinese": "中文",
   "friend-wine.enable": "朋友的酒",

@@ -1,3 +1,8 @@
+# 📦 UPDATE 0.3.4
+
+- ✨ `Settings` 新增「重写宿主创造飞行」开关（默认关闭）：开启后将宿主 `Flight` 的 `CREATIVE` 创造飞行模式还原为原版创造飞行手感（保留原有防踢与飞行挖掘修复）
+  - 🛠️ 未开启宿主「覆写飞行速度」时不再每 tick 强行覆盖飞行速度，允许 `Tweakeroo` 等其他 mod 自由调节飞行速度；开启「覆写飞行速度」时仍按宿主设定速度飞行
+
 # 📦 UPDATE 0.3.3
 
 - 🛠️ 适配宿主 `SlimeFunHelper 1.2.2.4`（同步支持 `NewClickGui` 展示与编辑 `AutoTrade` 交易清单、`FireworkExtra` 与新版 `TextFont` 配置项）
