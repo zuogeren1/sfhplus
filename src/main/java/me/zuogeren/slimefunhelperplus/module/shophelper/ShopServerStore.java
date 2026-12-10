@@ -8,15 +8,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import me.matl114.hacks.utils.CommonUtils;
 import me.matl114.utils.Debug;
+import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.item.ItemStack;
 
@@ -139,6 +140,39 @@ public final class ShopServerStore {
         saveProfile(profile);
     }
 
+    /** 按关键词（物品 ID / 粘液 ID / 显示名 / 拼音首字母）在当前服务器缓存里搜索最匹配的商品。 */
+    public synchronized List<ShopServerProfile.CachedShopItem> searchCatalog(
+            ShopServerProfile profile, String rawQuery) {
+        List<ShopServerProfile.CachedShopItem> all =
+                profile == null ? List.of() : new ArrayList<>(profile.catalog.values());
+        String needle = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
+        if (needle.isEmpty()) {
+            return all;
+        }
+        List<ShopServerProfile.CachedShopItem> exact = new ArrayList<>();
+        List<ShopServerProfile.CachedShopItem> partial = new ArrayList<>();
+        for (ShopServerProfile.CachedShopItem item : all) {
+            String itemId = item.itemId == null ? "" : item.itemId.toLowerCase(Locale.ROOT);
+            String shortId = itemId.startsWith("minecraft:") ? itemId.substring(10) : itemId;
+            String sfId = item.slimefunId == null ? "" : item.slimefunId.toLowerCase(Locale.ROOT);
+            String name = item.displayName == null ? "" : item.displayName;
+            String nameLower = name.toLowerCase(Locale.ROOT);
+            if (itemId.equals(needle) || shortId.equals(needle) || (!sfId.isEmpty() && sfId.equals(needle))
+                    || nameLower.equals(needle)) {
+                exact.add(item);
+                continue;
+            }
+            if (itemId.contains(needle)
+                    || sfId.contains(needle)
+                    || HostControls.nameMatch(name, needle)
+                    || (item.shopTitle != null && item.shopTitle.toLowerCase(Locale.ROOT).contains(needle))) {
+                partial.add(item);
+            }
+        }
+        exact.addAll(partial);
+        return exact;
+    }
+
     private static boolean inferSingleShopComplete(ShopServerProfile profile) {
         String singlePrefix = null;
         int maxPage = 0;
@@ -222,6 +256,11 @@ public final class ShopServerStore {
         }
         if (profile.catalog == null) {
             profile.catalog = new LinkedHashMap<>();
+        }
+        for (ShopServerProfile.CachedShopItem item : profile.catalog.values()) {
+            if (item.loreLines == null) {
+                item.loreLines = new ArrayList<>();
+            }
         }
     }
 }

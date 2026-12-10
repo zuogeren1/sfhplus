@@ -3,6 +3,7 @@ package me.zuogeren.slimefunhelperplus.module.shophelper;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
+import me.matl114.managers.Tasks;
 import me.matl114.utils.Debug;
 import me.matl114.utils.commands.commandGroup.AbstractMainCommand;
 import me.matl114.utils.commands.commandGroup.CommandContext;
@@ -12,6 +13,7 @@ import me.matl114.utils.commands.params.ArgumentInputStream;
 import me.matl114.utils.commands.params.ArgumentReader;
 import me.matl114.utils.commands.params.SimpleCommandArgs;
 import me.matl114.utils.commands.params.api.CommandExecution;
+import me.zuogeren.slimefunhelperplus.module.shophelper.ui.ShopCatalogScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
 
@@ -124,6 +126,39 @@ public final class ShopHelperCommand extends AbstractMainCommand {
                         .tabSupplier(() -> Stream.of("status", "clear"))
                         .build())
                 .post(e -> e.executor(CommandContext.run(this::onCache)))
+                .complete();
+
+        main.subBuilder(SubCommand.taskBuilder())
+                .name("scan")
+                .helper("message.command.shophelper.scan.help")
+                .post(e -> e.executor(CommandContext.run(this::onScan)))
+                .complete();
+
+        main.subBuilder(SubCommand.taskBuilder())
+                .name("panel")
+                .helper("message.command.shophelper.panel.help")
+                .post(e -> e.executor(CommandContext.run(this::onOpenPanel)))
+                .complete();
+
+        main.subBuilder(SubCommand.taskBuilder())
+                .name("gui")
+                .helper("message.command.shophelper.panel.help")
+                .post(e -> e.executor(CommandContext.run(this::onOpenPanel)))
+                .complete();
+
+        main.subBuilder(SubCommand.taskBuilder())
+                .name("buy")
+                .helper("message.command.shophelper.buy.help")
+                .arg(SimpleCommandArgs.argumentBuilder()
+                        .name("amount")
+                        .defaultValue("1")
+                        .tabSupplier(() -> Stream.of("1", "8", "64"))
+                        .build())
+                .arg(SimpleCommandArgs.argumentBuilder()
+                        .name("item")
+                        .defaultValue("")
+                        .build())
+                .post(e -> e.executor(this::onBuy))
                 .complete();
     }
 
@@ -305,6 +340,86 @@ public final class ShopHelperCommand extends AbstractMainCommand {
                         + profile.catalog.size()
                         + "§b 项 | 完整性: "
                         + (complete ? "§a已完整（缺少物品将直接报错跳过）" : "§e未完整（未命中时会翻页扫描并补全）"));
+    }
+
+    private void onScan(ArgumentInputStream re) {
+        if (!module.ensureEnabledWithHint()) {
+            return;
+        }
+        module.getEngine().startFullCatalogScan(null);
+    }
+
+    private void onOpenPanel(ArgumentInputStream re) {
+        if (!module.ensureEnabledWithHint()) {
+            return;
+        }
+        // 等聊天栏关闭后的下一 tick 再开面板，避免被 ChatScreen 关窗覆盖
+        Tasks.scheduleDelayed(ShopCatalogScreen::open, 1);
+    }
+
+    private boolean onBuy(CommandExecution context, ArgumentInputStream re, ArgumentReader reader) {
+        if (!module.ensureEnabledWithHint()) {
+            return true;
+        }
+        String amountStr = re.nextArg();
+        int amount;
+        try {
+            amount = Integer.parseInt(amountStr == null ? "" : amountStr.trim());
+        } catch (NumberFormatException e) {
+            Debug.chat("§e[ShopHelper] 用法: !!shophelper buy <数量> [物品名/拼音/ID]（不填物品名则买主手同类）");
+            return true;
+        }
+        if (amount <= 0) {
+            Debug.chat("§e[ShopHelper] 购买数量必须大于 0");
+            return true;
+        }
+
+        String firstQuery = re.nextArg();
+        StringBuilder qb = new StringBuilder(firstQuery == null ? "" : firstQuery);
+        String[] remaining = reader.getRemainingArgs();
+        if (remaining != null) {
+            for (String part : remaining) {
+                if (part != null && !part.isBlank()) {
+                    if (!qb.isEmpty()) {
+                        qb.append(' ');
+                    }
+                    qb.append(part);
+                }
+            }
+        }
+        String query = qb.toString().trim();
+        if (query.isEmpty()) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null || mc.player.getMainHandItem().isEmpty()) {
+                Debug.chat("§e[ShopHelper] 请手持物品或指定物品名（例如 !!sh buy 64 绿宝石）");
+                return true;
+            }
+            module.getEngine().startQuickBuy(mc.player.getMainHandItem(), amount, null);
+            return true;
+        }
+
+        ShopServerStore store = module.getStore();
+        ShopServerProfile profile = store.getCurrentProfile();
+        List<ShopServerProfile.CachedShopItem> matches = store.searchCatalog(profile, query);
+        if (!matches.isEmpty()) {
+            ShopServerProfile.CachedShopItem chosen = matches.get(0);
+            ItemStack sample = ShopItemMatcher.buildSampleFromCache(chosen);
+            if (!sample.isEmpty()) {
+                module.getEngine().startQuickBuy(sample, amount, chosen);
+                return true;
+            }
+        }
+
+        ShopServerProfile.CachedShopItem synthetic = new ShopServerProfile.CachedShopItem();
+        synthetic.itemId = query.contains(":") ? query : "minecraft:" + query;
+        ItemStack parsed = ShopItemMatcher.buildSampleFromCache(synthetic);
+        if (!parsed.isEmpty()) {
+            module.getEngine().startQuickBuy(parsed, amount, null);
+            return true;
+        }
+
+        Debug.chat("§c[ShopHelper] 本地缓存中未找到「" + query + "」，可先打开商店面板扫描或输入英文物品 ID（如 minecraft:emerald）");
+        return true;
     }
 
     private static String resolveRuleInput(String explicitRule) {

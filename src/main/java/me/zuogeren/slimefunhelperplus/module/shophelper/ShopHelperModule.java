@@ -19,6 +19,7 @@ import me.matl114.managers.config.StringRef;
 import me.matl114.managers.input.MultiKeyBind;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
+import me.zuogeren.slimefunhelperplus.module.shophelper.ui.ShopCatalogScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
@@ -55,6 +56,11 @@ public class ShopHelperModule extends BaseModule {
     /** 仅用于触发全静默快捷出售的热键。 */
     public final KeyBindRef quickSellHotkey = hotkey(root.add("quick-sell-hotkey"), new MultiKeyBind())
             .registerHotkey(HotKeyUtils.wrapAsHandler((BooleanSupplier) this::onQuickSellHotkey))
+            .build();
+
+    /** 打开本地缓存商店搜索与快捷交易面板的热键。 */
+    public final KeyBindRef openPanelHotkey = hotkey(root.add("open-panel-hotkey"), new MultiKeyBind())
+            .registerHotkey(HotKeyUtils.wrapAsHandler((BooleanSupplier) this::onOpenPanelHotkey))
             .build();
 
     public final EnumRef<QuickSellMode> quickSellMode = builder(root.add("quick-sell-mode"), QuickSellMode.class)
@@ -137,6 +143,17 @@ public class ShopHelperModule extends BaseModule {
             return false;
         }
         return engine.startQuickSell(quickSellMode.get());
+    }
+
+    private boolean onOpenPanelHotkey() {
+        if (ClientUtils.getScreen() != null) {
+            return false;
+        }
+        if (!ensureEnabledWithHint()) {
+            return false;
+        }
+        ShopCatalogScreen.open();
+        return true;
     }
 
     @Override

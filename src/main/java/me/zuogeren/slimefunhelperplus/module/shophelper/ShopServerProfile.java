@@ -43,6 +43,7 @@ public class ShopServerProfile {
         public int slotIndex = -1;
         public double buyPrice = -1.0D;
         public double sellPrice = -1.0D;
+        public List<String> loreLines = new ArrayList<>();
         public long updatedAtEpochMs = 0L;
     }
 }

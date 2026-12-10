@@ -1,5 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.shophelper.adapter;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -13,6 +14,7 @@ import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 「查看 | 购买 / 出售」风格 54 格翻页商店与二级交易窗适配器。
@@ -35,6 +37,7 @@ public class ViewBuySellShopAdapter implements ShopAdapter {
     private static final int[] TRADE_ROWS = {1, 2, 3};
     private static final int BACK_BARRIER_LEFT = 46;
     private static final int BACK_BARRIER_RIGHT = 52;
+    private static final int BUY_ALL_CHEST_SLOT = 39;
     private static final int SELL_ALL_CHEST_SLOT = 41;
 
     @Override
@@ -105,33 +108,39 @@ public class ViewBuySellShopAdapter implements ShopAdapter {
 
     @Override
     public Optional<ShopClickStep> findOpenTradeClick(AbstractContainerMenu menu, ItemStack sample) {
-        int limit = Math.min(SHOP_ITEM_SLOTS, Math.min(DynamicShopAdapter.getTopSize(menu), menu.slots.size()));
-        for (int i = 0; i < limit; i++) {
-            ItemStack stack = menu.getSlot(i).getItem();
-            if (DynamicShopAdapter.isFillerOrPlaceholder(stack)) {
-                continue;
-            }
-            if (ShopItemMatcher.sameTradeItem(stack, sample)) {
-                return Optional.of(new ShopClickStep(
-                        i, 0, ContainerInput.PICKUP, 0, "打开二级交易窗 slot=" + i));
-            }
-        }
-        return Optional.empty();
+        return findOpenTradeClick(menu, sample, null);
+    }
+
+    @Override
+    public Optional<ShopClickStep> findOpenTradeClick(
+            AbstractContainerMenu menu, ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cached) {
+        return DynamicShopAdapter.findChestTradeItemSlot(menu, sample, cached);
     }
 
     @Override
     public Optional<ShopClickStep> planTradeClick(AbstractContainerMenu menu, boolean sell, int remainingAmount) {
-        return planTradeClickInternal(menu, sell, remainingAmount, -1);
+        return planTradeClickInternal(menu, sell, remainingAmount, -1, false);
     }
 
     @Override
     public Optional<ShopClickStep> planSellClick(
             AbstractContainerMenu menu, int remainingAmount, int inventoryTotal) {
-        return planTradeClickInternal(menu, true, remainingAmount, inventoryTotal);
+        return planTradeClickInternal(menu, true, remainingAmount, inventoryTotal, false);
+    }
+
+    @Override
+    public Optional<ShopClickStep> planBuyClick(
+            AbstractContainerMenu menu, int remainingAmount, int freeCapacity, boolean allowBuyAll) {
+        int effective = freeCapacity > 0 ? Math.min(remainingAmount, freeCapacity) : remainingAmount;
+        return planTradeClickInternal(menu, false, effective, freeCapacity, allowBuyAll);
     }
 
     private Optional<ShopClickStep> planTradeClickInternal(
-            AbstractContainerMenu menu, boolean sell, int remainingAmount, int inventoryTotal) {
+            AbstractContainerMenu menu,
+            boolean sell,
+            int remainingAmount,
+            int capacityOrTotal,
+            boolean allowBuyAll) {
         if (remainingAmount <= 0 || !isTradeWindow("", menu)) {
             return Optional.empty();
         }
@@ -154,19 +163,26 @@ public class ViewBuySellShopAdapter implements ShopAdapter {
                 bestSlot = actionSlot;
             }
         }
-        // 第 5 行第 6 格（slot 41）的箱子为「出售背包全部」：当本次要卖的数量正好涵盖背包所有同类物品，
-        // 且按固定档位需要多次点击才能卖完时，直接点全部出售一次性清仓
+        // 第 5 行左右两个箱子分别对应「全买（买满背包 slot=39）」与「全卖（卖空背包 slot=41）」
+        if (!sell && allowBuyAll && capacityOrTotal > 0 && isActionChestSlot(menu, false)) {
+            return Optional.of(new ShopClickStep(
+                    BUY_ALL_CHEST_SLOT,
+                    0,
+                    ContainerInput.PICKUP,
+                    capacityOrTotal,
+                    "购买全部填满背包 " + capacityOrTotal + " 个 (slot=39)"));
+        }
         if (sell
-                && inventoryTotal > 0
-                && remainingAmount >= inventoryTotal
-                && inventoryTotal > bestAmount
-                && isSellAllChestSlot(menu)) {
+                && capacityOrTotal > 0
+                && remainingAmount >= capacityOrTotal
+                && capacityOrTotal > bestAmount
+                && isActionChestSlot(menu, true)) {
             return Optional.of(new ShopClickStep(
                     SELL_ALL_CHEST_SLOT,
                     0,
                     ContainerInput.PICKUP,
-                    inventoryTotal,
-                    "出售背包全部 " + inventoryTotal + " 个 (slot=41)"));
+                    capacityOrTotal,
+                    "出售背包全部 " + capacityOrTotal + " 个 (slot=41)"));
         }
         if (bestSlot < 0) {
             return Optional.empty();
@@ -179,17 +195,19 @@ public class ViewBuySellShopAdapter implements ShopAdapter {
                 (sell ? "出售 " : "购买 ") + bestAmount + " 个 (slot=" + bestSlot + ")"));
     }
 
-    private static boolean isSellAllChestSlot(AbstractContainerMenu menu) {
-        if (menu.slots.size() <= SELL_ALL_CHEST_SLOT) {
+    private static boolean isActionChestSlot(AbstractContainerMenu menu, boolean sell) {
+        int slot = sell ? SELL_ALL_CHEST_SLOT : BUY_ALL_CHEST_SLOT;
+        if (menu.slots.size() <= slot) {
             return false;
         }
-        ItemStack chest = menu.getSlot(SELL_ALL_CHEST_SLOT).getItem();
+        ItemStack chest = menu.getSlot(slot).getItem();
         if (!chest.is(Items.CHEST)) {
             return false;
         }
-        // 仅当同一页存在至少一个有效红玻璃出售档位时才启用全卖箱子，避免对仅买物品误点
+        int colOffset = sell ? 5 : 3;
         for (int row : TRADE_ROWS) {
-            if (isSellButton(menu.getSlot(row * 9 + 5).getItem())) {
+            ItemStack btn = menu.getSlot(row * 9 + colOffset).getItem();
+            if (sell ? isSellButton(btn) : isBuyButton(btn)) {
                 return true;
             }
         }
@@ -198,12 +216,18 @@ public class ViewBuySellShopAdapter implements ShopAdapter {
 
     @Override
     public boolean isTradingTarget(AbstractContainerMenu menu, ItemStack sample) {
+        return isTradingTarget(menu, sample, null);
+    }
+
+    @Override
+    public boolean isTradingTarget(
+            AbstractContainerMenu menu, ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cached) {
         if (!isTradeWindow("", menu)) {
             return false;
         }
         for (int row : TRADE_ROWS) {
             ItemStack center = menu.getSlot(row * 9 + 4).getItem();
-            if (!center.isEmpty() && ShopItemMatcher.sameTradeItem(center, sample)) {
+            if (!center.isEmpty() && ShopItemMatcher.matchesCachedTarget(center, sample, cached)) {
                 return true;
             }
         }
@@ -254,6 +278,58 @@ public class ViewBuySellShopAdapter implements ShopAdapter {
             return Collections.emptyList();
         }
         return DynamicShopAdapter.extractChestCatalogItems(rawTitle, menu);
+    }
+
+    @Override
+    public Optional<ShopServerProfile.CachedShopItem> extractTradeWindowMetadata(
+            String rawTitle, AbstractContainerMenu menu) {
+        if (!isTradeWindow(rawTitle, menu)) {
+            return Optional.empty();
+        }
+        ItemStack centerSample = ItemStack.EMPTY;
+        for (int row : TRADE_ROWS) {
+            ItemStack candidate = menu.getSlot(row * 9 + 4).getItem();
+            if (!candidate.isEmpty()) {
+                centerSample = candidate;
+                break;
+            }
+        }
+        if (centerSample.isEmpty()) {
+            return Optional.empty();
+        }
+        ShopServerProfile.CachedShopItem meta = new ShopServerProfile.CachedShopItem();
+        meta.cacheKey = ShopItemMatcher.toCacheKey(centerSample);
+        meta.itemId = ShopItemMatcher.getItemId(centerSample);
+        String sfId = ShopItemMatcher.getSlimefunId(centerSample);
+        meta.slimefunId = sfId == null ? "" : sfId;
+        meta.displayName = ShopItemMatcher.stripColor(centerSample.getHoverName().getString()).trim();
+        meta.updatedAtEpochMs = System.currentTimeMillis();
+
+        List<String> collectedLore = new ArrayList<>();
+        for (int row : TRADE_ROWS) {
+            ItemStack center = menu.getSlot(row * 9 + 4).getItem();
+            int tier = center.isEmpty() ? 1 : Math.max(1, center.getCount());
+            ItemStack buyBtn = menu.getSlot(row * 9 + 3).getItem();
+            if (isBuyButton(buyBtn)) {
+                if (meta.buyPrice < 0.0D) {
+                    meta.buyPrice = ShopItemMatcher.parseUnitPriceFromTradeButton(buyBtn, tier);
+                }
+                if (row == 1) {
+                    collectedLore.addAll(ShopItemMatcher.extractLoreLines(buyBtn, 3));
+                }
+            }
+            ItemStack sellBtn = menu.getSlot(row * 9 + 5).getItem();
+            if (isSellButton(sellBtn)) {
+                if (meta.sellPrice < 0.0D) {
+                    meta.sellPrice = ShopItemMatcher.parseUnitPriceFromTradeButton(sellBtn, tier);
+                }
+                if (row == 1) {
+                    collectedLore.addAll(ShopItemMatcher.extractLoreLines(sellBtn, 3));
+                }
+            }
+        }
+        meta.loreLines = collectedLore;
+        return Optional.of(meta);
     }
 
     private static boolean isSellButton(ItemStack stack) {

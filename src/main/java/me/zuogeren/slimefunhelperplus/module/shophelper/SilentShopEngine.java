@@ -36,6 +36,7 @@ import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 全静默黑盒交易引擎与服务器菜单入口录制器。
@@ -53,8 +54,15 @@ public final class SilentShopEngine {
         IDLE,
         OPENING_ENTRY,
         LOCATING_ITEM,
-        TRADING_SELL,
+        TRADING,
         CLOSING
+    }
+
+    private enum TaskMode {
+        SELL,
+        BUY,
+        SCAN_CATALOG,
+        PROBE_PRICE
     }
 
     private enum WaitKind {
@@ -63,14 +71,28 @@ public final class SilentShopEngine {
         IN_PLACE_REFRESH
     }
 
-    private static final class SellTarget {
+    private static final class TradeTarget {
+        final boolean buy;
+        final boolean fillInventory;
         final ItemStack sample;
+        @Nullable final ShopServerProfile.CachedShopItem cachedHint;
         final String label;
         int remainingTarget;
 
-        SellTarget(ItemStack sample, int targetAmount) {
+        TradeTarget(
+                boolean buy,
+                boolean fillInventory,
+                ItemStack sample,
+                @Nullable ShopServerProfile.CachedShopItem cachedHint,
+                int targetAmount) {
+            this.buy = buy;
+            this.fillInventory = fillInventory;
             this.sample = sample.copyWithCount(1);
-            this.label = ShopItemMatcher.displayLabel(sample);
+            this.cachedHint = cachedHint;
+            String baseLabel = cachedHint != null && cachedHint.displayName != null && !cachedHint.displayName.isBlank()
+                    ? cachedHint.displayName
+                    : ShopItemMatcher.displayLabel(sample);
+            this.label = baseLabel;
             this.remainingTarget = targetAmount;
         }
     }
@@ -83,6 +105,7 @@ public final class SilentShopEngine {
 
     // 静默任务状态
     private State state = State.IDLE;
+    private TaskMode taskMode = TaskMode.SELL;
     private WaitKind waitKind = WaitKind.NONE;
     private int waitStartTick = 0;
     private int waitTimeoutTicks = 40;
@@ -97,7 +120,9 @@ public final class SilentShopEngine {
     private String activeScreenTitle = "";
     private boolean silentInterceptEnabled = true;
 
-    private final List<SellTarget> sellQueue = new ArrayList<>();
+    private final List<TradeTarget> tradeQueue = new ArrayList<>();
+    private final Set<String> scanVisitedPages = new HashSet<>();
+    @Nullable private Runnable scanCompleteCallback = null;
     private int currentTargetIndex = 0;
     private int entryStepIndex = 0;
     private boolean triedStartPageSearch = false;
@@ -114,11 +139,12 @@ public final class SilentShopEngine {
 
     // 交易点击回包校验
     private boolean pendingTradeCheck = false;
-    private boolean retriedTradeSellClick = false;
+    private boolean retriedTradeClick = false;
+    private boolean lastTradeWasBuyAll = false;
     private int invCountBeforeTrade = 0;
-    private int totalSoldCount = 0;
-    private int soldItemKinds = 0;
-    private boolean currentKindSoldAny = false;
+    private int totalTradedCount = 0;
+    private int tradedItemKinds = 0;
+    private boolean currentKindTradedAny = false;
     private final List<String> skippedLabels = new ArrayList<>();
 
     // 入口录制状态
@@ -177,8 +203,8 @@ public final class SilentShopEngine {
     }
 
     private void trace(String message) {
-        Debug.info("[ShopHelper][Trace] " + message);
         if (debugTrace) {
+            Debug.info("[ShopHelper][Trace] " + message);
             Debug.chat("§8[SH] §7" + message);
         }
     }
@@ -243,9 +269,125 @@ public final class SilentShopEngine {
         Debug.chat("§a[ShopHelper] 已清除服务器 §f" + profile.serverKey + "§a 的入口配置与录制步骤。");
     }
 
-    // ---------- 启动 / 取消快捷出售 ----------
+    // ---------- 启动 / 取消静默交易与全店扫描 ----------
 
     public boolean startQuickSell(QuickSellMode mode) {
+        if (!canStartSilentTask()) {
+            return false;
+        }
+        List<TradeTarget> targets = collectSellTargets(mode);
+        if (targets.isEmpty()) {
+            Debug.chat("§e[ShopHelper] 背包中没有符合条件（" + modeLabel(mode) + "）的待售物品");
+            return false;
+        }
+        return launchTradeQueue(TaskMode.SELL, targets);
+    }
+
+    public boolean startQuickSellItem(
+            ItemStack sample, int amount, @Nullable ShopServerProfile.CachedShopItem cachedHint) {
+        if (!canStartSilentTask()) {
+            return false;
+        }
+        if (sample == null || sample.isEmpty()) {
+            Debug.chat("§e[ShopHelper] 无法识别要出售的物品");
+            return false;
+        }
+        int owned = countMatchingInLocalInventory(sample, cachedHint);
+        if (owned <= 0) {
+            Debug.chat("§e[ShopHelper] 背包中没有「" + ShopItemMatcher.displayLabel(sample) + "」");
+            return false;
+        }
+        int targetCount = amount <= 0 ? owned : Math.min(amount, owned);
+        return launchTradeQueue(TaskMode.SELL, List.of(new TradeTarget(false, false, sample, cachedHint, targetCount)));
+    }
+
+    public boolean startQuickBuy(
+            ItemStack sample, int amount, @Nullable ShopServerProfile.CachedShopItem cachedHint) {
+        if (!canStartSilentTask()) {
+            return false;
+        }
+        if (sample == null || sample.isEmpty() || amount <= 0) {
+            Debug.chat("§e[ShopHelper] 请指定有效的物品与购买数量（> 0）");
+            return false;
+        }
+        ShopServerProfile.CachedShopItem resolvedHint = cachedHint;
+        if (resolvedHint == null) {
+            resolvedHint = store.getCurrentProfile().catalog.get(ShopItemMatcher.toCacheKey(sample));
+        }
+        int freeCap = countFreeBuyCapacityInLocalInventory(sample, resolvedHint);
+        if (freeCap <= 0) {
+            Debug.chat("§e[ShopHelper] 背包已无空闲格位可购买「" + ShopItemMatcher.displayLabel(sample) + "」");
+            return false;
+        }
+        return launchTradeQueue(
+                TaskMode.BUY, List.of(new TradeTarget(true, false, sample, resolvedHint, amount)));
+    }
+
+    public boolean startQuickBuyFillInventory(
+            ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cachedHint) {
+        if (!canStartSilentTask()) {
+            return false;
+        }
+        if (sample == null || sample.isEmpty()) {
+            return false;
+        }
+        ShopServerProfile.CachedShopItem resolvedHint = cachedHint;
+        if (resolvedHint == null) {
+            resolvedHint = store.getCurrentProfile().catalog.get(ShopItemMatcher.toCacheKey(sample));
+        }
+        int freeCap = countFreeBuyCapacityInLocalInventory(sample, resolvedHint);
+        if (freeCap <= 0) {
+            Debug.chat("§e[ShopHelper] 背包已无空闲格位可买满「" + ShopItemMatcher.displayLabel(sample) + "」");
+            return false;
+        }
+        return launchTradeQueue(
+                TaskMode.BUY, List.of(new TradeTarget(true, true, sample, resolvedHint, freeCap)));
+    }
+
+    public boolean startPriceProbe(
+            ItemStack sample,
+            @Nullable ShopServerProfile.CachedShopItem cachedHint,
+            @Nullable Runnable onComplete) {
+        if (!canStartSilentTask()) {
+            return false;
+        }
+        if (sample == null || sample.isEmpty()) {
+            return false;
+        }
+        ShopServerProfile.CachedShopItem resolvedHint = cachedHint;
+        if (resolvedHint == null) {
+            resolvedHint = store.getCurrentProfile().catalog.get(ShopItemMatcher.toCacheKey(sample));
+        }
+        if (!launchTradeQueue(TaskMode.PROBE_PRICE, List.of(new TradeTarget(true, false, sample, resolvedHint, 1)))) {
+            return false;
+        }
+        this.scanCompleteCallback = onComplete;
+        return true;
+    }
+
+    public boolean startFullCatalogScan(@Nullable Runnable onComplete) {
+        if (!canStartSilentTask()) {
+            return false;
+        }
+        ShopServerProfile profile = store.getCurrentProfile();
+        String cmd = resolveEntryCommand(profile);
+        if (cmd.isBlank()) {
+            Debug.chat("§c[ShopHelper] 未配置商店入口命令，请设置默认入口或使用 !!shophelper entry /shop");
+            return false;
+        }
+        resetTaskState();
+        taskMode = TaskMode.SCAN_CATALOG;
+        scanCompleteCallback = onComplete;
+        adaptiveMinClickTicks = serverCooldowns.getOrDefault(store.currentServerKey(), 0);
+        silentInterceptEnabled = module.silentMode.get();
+        state = State.OPENING_ENTRY;
+        Debug.chat("§b[ShopHelper] 开始" + (silentInterceptEnabled ? "静默" : "可视") + "扫描商店完整目录...");
+        beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
+        sendCommand(cmd);
+        return true;
+    }
+
+    private boolean canStartSilentTask() {
         if (mc.player == null || mc.gameMode == null || mc.getConnection() == null) {
             return false;
         }
@@ -254,20 +396,17 @@ public final class SilentShopEngine {
             return false;
         }
         if (isRunning()) {
-            Debug.chat("§e[ShopHelper] 上一笔静默交易尚未完成（可用 !!shophelper cancel 中止）");
+            Debug.chat("§e[ShopHelper] 上一笔静默任务尚未完成（可用 !!shophelper cancel 中止）");
             return false;
         }
         if (mc.player.containerMenu != mc.player.inventoryMenu) {
-            Debug.chat("§e[ShopHelper] 请先关闭当前打开的箱子界面后再触发静默快捷出售");
+            Debug.chat("§e[ShopHelper] 请先关闭当前打开的箱子界面后再触发静默操作");
             return false;
         }
+        return true;
+    }
 
-        List<SellTarget> targets = collectSellTargets(mode);
-        if (targets.isEmpty()) {
-            Debug.chat("§e[ShopHelper] 背包中没有符合条件（" + modeLabel(mode) + "）的待售物品");
-            return false;
-        }
-
+    private boolean launchTradeQueue(TaskMode mode, List<TradeTarget> targets) {
         ShopServerProfile profile = store.getCurrentProfile();
         String cmd = resolveEntryCommand(profile);
         if (cmd.isBlank()) {
@@ -276,11 +415,14 @@ public final class SilentShopEngine {
         }
 
         String entrySig = ShopServerStore.buildEntrySignature(profile, cmd);
-        List<SellTarget> queuedTargets = new ArrayList<>();
+        List<TradeTarget> queuedTargets = new ArrayList<>();
         List<String> missingFromCache = new ArrayList<>();
         if (store.hasCompleteCatalog(profile, entrySig)) {
-            for (SellTarget target : targets) {
-                if (store.isMissingFromCompleteCatalog(profile, entrySig, target.sample)) {
+            for (TradeTarget target : targets) {
+                boolean missing = target.cachedHint != null
+                        ? !profile.catalog.containsKey(target.cachedHint.cacheKey)
+                        : store.isMissingFromCompleteCatalog(profile, entrySig, target.sample);
+                if (missing) {
                     missingFromCache.add(target.label);
                 } else {
                     queuedTargets.add(target);
@@ -300,11 +442,12 @@ public final class SilentShopEngine {
         }
 
         resetTaskState();
+        taskMode = mode;
         adaptiveMinClickTicks = serverCooldowns.getOrDefault(store.currentServerKey(), 0);
         for (String missing : missingFromCache) {
             skippedLabels.add(missing + "（商店没有该物品，未再翻页）");
         }
-        sellQueue.addAll(queuedTargets);
+        tradeQueue.addAll(queuedTargets);
         silentInterceptEnabled = module.silentMode.get();
         state = State.OPENING_ENTRY;
 
@@ -319,7 +462,14 @@ public final class SilentShopEngine {
         }
         closeSilentContainerIfOpen();
         String suffix = reason == null || reason.isBlank() ? "" : "（" + reason + "）";
-        Debug.chat("§e[ShopHelper] 已中止静默任务" + suffix + "，已售出 " + totalSoldCount + " 个");
+        if (taskMode == TaskMode.PROBE_PRICE) {
+            Debug.chat("§e[ShopHelper] 已中止查价" + suffix);
+        } else if (taskMode == TaskMode.SCAN_CATALOG) {
+            Debug.chat("§e[ShopHelper] 已中止目录扫描" + suffix + "，已扫描 " + scanVisitedPages.size() + " 页");
+        } else {
+            String verb = taskMode == TaskMode.BUY ? "已购入 " : "已售出 ";
+            Debug.chat("§e[ShopHelper] 已中止静默任务" + suffix + "，" + verb + totalTradedCount + " 个");
+        }
         resetTaskState();
     }
 
@@ -471,7 +621,13 @@ public final class SilentShopEngine {
             return;
         }
         if (state != State.CLOSING) {
-            Debug.chat("§e[ShopHelper] 服务端关闭了商店窗口，任务结束（已售出 " + totalSoldCount + " 个）");
+            String verb = taskMode == TaskMode.BUY ? "已购入 " : "已售出 ";
+            Debug.chat(
+                    "§e[ShopHelper] 服务端关闭了商店窗口，任务结束（"
+                            + (taskMode == TaskMode.SCAN_CATALOG
+                                    ? "已扫描 " + scanVisitedPages.size() + " 页"
+                                    : verb + totalTradedCount + " 个")
+                            + "）");
             resetTaskState();
         }
     }
@@ -514,15 +670,19 @@ public final class SilentShopEngine {
         }
 
         if (waitKind == WaitKind.OPEN_AND_CONTENT) {
-            SellTarget activeTarget = currentTarget();
-            if (state == State.TRADING_SELL
+            TradeTarget activeTarget = currentTarget();
+            int currentInvCount = activeTarget != null && mc.player.containerMenu != null
+                    ? countMatchingInMenuPlayerSlots(mc.player.containerMenu, activeTarget)
+                    : 0;
+            boolean inventoryChanged = activeTarget != null
+                    && (activeTarget.buy
+                            ? currentInvCount > invCountBeforeTrade
+                            : currentInvCount < invCountBeforeTrade);
+            if (state == State.TRADING
                     && pendingTradeCheck
                     && sawAnySlotPacket
                     && now - lastSlotPacketTick >= IN_PLACE_QUIET_TICKS
-                    && activeTarget != null
-                    && mc.player.containerMenu != null
-                    && countMatchingInMenuPlayerSlots(mc.player.containerMenu, activeTarget.sample)
-                            < invCountBeforeTrade) {
+                    && inventoryChanged) {
                 waitKind = WaitKind.NONE;
             } else if (now - waitStartTick < waitTimeoutTicks) {
                 return;
@@ -550,7 +710,7 @@ public final class SilentShopEngine {
         switch (state) {
             case OPENING_ENTRY -> tickOpeningEntry();
             case LOCATING_ITEM -> tickLocatingItem();
-            case TRADING_SELL -> tickTradingSell();
+            case TRADING -> tickTrading();
             case CLOSING -> finishTask();
             case IDLE -> {}
         }
@@ -584,35 +744,52 @@ public final class SilentShopEngine {
     }
 
     private void tickLocatingItem() {
-        SellTarget target = currentTarget();
-        if (target == null) {
-            state = State.CLOSING;
-            finishTask();
-            return;
-        }
-
         AbstractContainerMenu menu = mc.player.containerMenu;
         if (menu == null || menu == mc.player.inventoryMenu) {
             abort("商店容器已意外关闭");
             return;
         }
 
-        int inInv = countMatchingInMenuPlayerSlots(menu, target.sample);
-        target.remainingTarget = Math.min(target.remainingTarget, inInv);
-        if (target.remainingTarget <= 0) {
+        ShopAdapter adapter = currentAdapter();
+        ShopScreenKind kind = classifyForNavigation(adapter, activeScreenTitle, menu);
+
+        if (taskMode == TaskMode.SCAN_CATALOG) {
+            tickCatalogScanStep(adapter, menu, kind);
+            return;
+        }
+
+        TradeTarget target = currentTarget();
+        if (target == null) {
+            state = State.CLOSING;
+            finishTask();
+            return;
+        }
+
+        int inInv = countMatchingInMenuPlayerSlots(menu, target);
+        if (!target.buy) {
+            target.remainingTarget = Math.min(target.remainingTarget, inInv);
+            if (target.remainingTarget <= 0) {
+                advanceToNextTarget();
+                return;
+            }
+        } else if (target.remainingTarget <= 0) {
             advanceToNextTarget();
             return;
         }
 
-        ShopAdapter adapter = currentAdapter();
-        ShopScreenKind kind = classifyForNavigation(adapter, activeScreenTitle, menu);
-        trace("locate target=" + target.label + " title=\"" + activeScreenTitle + "\" kind=" + kind + " flip=" + pageFlipCount);
+        trace("locate target=" + target.label + " buy=" + target.buy + " title=\"" + activeScreenTitle + "\" kind=" + kind + " flip=" + pageFlipCount);
 
         if (kind == ShopScreenKind.TRADE_WINDOW) {
-            if (adapter.isTradingTarget(menu, target.sample)) {
+            if (adapter.isTradingTarget(menu, target.sample, target.cachedHint)) {
+                if (taskMode == TaskMode.PROBE_PRICE) {
+                    captureCatalogIfShop(menu, activeScreenTitle);
+                    state = State.CLOSING;
+                    finishTask();
+                    return;
+                }
                 pendingTradeCheck = false;
-                state = State.TRADING_SELL;
-                tickTradingSell();
+                state = State.TRADING;
+                tickTrading();
                 return;
             }
             Optional<ShopClickStep> back = adapter.backClick(menu, kind);
@@ -626,14 +803,18 @@ public final class SilentShopEngine {
         }
 
         if (kind == ShopScreenKind.QUICK_SELL_WINDOW) {
+            if (target.buy) {
+                skipCurrentTarget("当前窗口仅支持快速出售");
+                return;
+            }
             Optional<ShopClickStep> click = adapter.findStartPageQuickSearchClick(menu, target.sample, true);
             if (click.isPresent()) {
-                int before = countMatchingInMenuPlayerSlots(menu, target.sample);
+                int before = countMatchingInMenuPlayerSlots(menu, target);
                 beginWait(WaitKind.IN_PLACE_REFRESH, SEARCH_NO_RESPONSE_TICKS);
                 executeClickStep(menu, click.get());
-                int after = countMatchingInMenuPlayerSlots(menu, target.sample);
+                int after = countMatchingInMenuPlayerSlots(menu, target);
                 if (after < before) {
-                    totalSoldCount += (before - after);
+                    totalTradedCount += (before - after);
                 }
                 return;
             }
@@ -642,7 +823,7 @@ public final class SilentShopEngine {
         }
 
         if (kind == ShopScreenKind.SHOP_PAGE) {
-            Optional<ShopClickStep> direct = adapter.findOpenTradeClick(menu, target.sample);
+            Optional<ShopClickStep> direct = adapter.findOpenTradeClick(menu, target.sample, target.cachedHint);
             if (direct.isPresent()) {
                 pendingOpenTradeClick = true;
                 beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
@@ -663,108 +844,158 @@ public final class SilentShopEngine {
 
             if (!directionInitialized) {
                 directionInitialized = true;
-                scanningBackward = shouldStartScanningBackward(target.sample, activeScreenTitle);
+                scanningBackward = shouldStartScanningBackward(target, activeScreenTitle);
             }
 
-            String fp = shopPageFingerprint(menu);
-            if (firstPageFingerprint == null) {
-                firstPageFingerprint = fp;
-            } else if (pageFlipCount > 0 && fp.equals(lastPageFingerprint)) {
-                // 若服务端存在点击冷却导致翻页包被吞，先降速并重按一次；重试后仍停在原地才确认撞墙
-                if (!retriedCurrentPageWall) {
-                    Optional<ShopClickStep> retryStep = scanningBackward
-                            ? resolvePrevPageClick(adapter, menu)
-                            : resolveNextPageClick(adapter, menu);
-                    if (retryStep.isPresent()) {
-                        bumpAdaptiveCooldown();
-                        if (Tasks.getTick() - lastClickTick < adaptiveMinClickTicks) {
-                            trace("page unchanged after flip, cooling down to "
-                                    + adaptiveMinClickTicks
-                                    + "t before retry");
-                            return;
-                        }
-                        retriedCurrentPageWall = true;
-                        trace("page unchanged after flip, retry with cooldown="
-                                + adaptiveMinClickTicks
-                                + "t step="
-                                + retryStep.get().description());
-                        beginWait(WaitKind.IN_PLACE_REFRESH, SEARCH_NO_RESPONSE_TICKS);
-                        executeClickStep(menu, retryStep.get());
-                        return;
-                    }
-                }
-                // 当前方向确实撞墙停在原地：若尚未掉头过，自动转向反方向扫描（如初始打开在末页时往回翻）
-                if (!reversedFromEnd) {
-                    Optional<ShopClickStep> opposite = scanningBackward
-                            ? resolveNextPageClick(adapter, menu)
-                            : resolvePrevPageClick(adapter, menu);
-                    if (opposite.isPresent() && pageFlipCount < effectiveScanBudget()) {
-                        reversedFromEnd = true;
-                        retriedCurrentPageWall = false;
-                        scanningBackward = !scanningBackward;
-                        lastPageFingerprint = fp;
-                        pageFlipCount++;
-                        trace("hit page wall -> reverse to "
-                                + (scanningBackward ? "prev" : "next")
-                                + " flip="
-                                + pageFlipCount);
-                        beginWait(WaitKind.IN_PLACE_REFRESH, SEARCH_NO_RESPONSE_TICKS);
-                        executeClickStep(menu, opposite.get());
-                        return;
-                    }
-                }
-                trace("page wall repeated at flip=" + pageFlipCount);
+            PageStepOutcome outcome = stepShopPagePagination(adapter, menu);
+            if (outcome == PageStepOutcome.EXHAUSTED_FULL) {
                 onNotFoundInShopPage(adapter, menu, true);
-                return;
-            } else {
-                retriedCurrentPageWall = false;
-                if (!reversedFromEnd && pageFlipCount > 1 && fp.equals(firstPageFingerprint)) {
-                    // 单向循环已绕回起点页，整店均已检查
-                    trace("wrapped full cycle at flip=" + pageFlipCount);
-                    onNotFoundInShopPage(adapter, menu, true);
-                    return;
-                }
+            } else if (outcome == PageStepOutcome.EXHAUSTED_BUDGET) {
+                onNotFoundInShopPage(adapter, menu, false);
             }
-            lastPageFingerprint = fp;
-
-            if (pageFlipCount < effectiveScanBudget()) {
-                Optional<ShopClickStep> step = scanningBackward
-                        ? resolvePrevPageClick(adapter, menu)
-                        : resolveNextPageClick(adapter, menu);
-                if (step.isPresent()) {
-                    pageFlipCount++;
-                    trace("flip("
-                            + (scanningBackward ? "prev" : "next")
-                            + ") -> pageFlipCount="
-                            + pageFlipCount
-                            + " step="
-                            + step.get().description());
-                    beginWait(WaitKind.IN_PLACE_REFRESH, SEARCH_NO_RESPONSE_TICKS);
-                    executeClickStep(menu, step.get());
-                    return;
-                }
-            }
-            onNotFoundInShopPage(adapter, menu, false);
             return;
         }
 
         if (kind == ShopScreenKind.START_PAGE) {
             if (!triedStartPageSearch) {
                 triedStartPageSearch = true;
-                Optional<ShopClickStep> quick = adapter.findStartPageQuickSearchClick(menu, target.sample, true);
+                Optional<ShopClickStep> quick =
+                        adapter.findStartPageQuickSearchClick(menu, target.sample, !target.buy);
                 if (quick.isPresent()) {
                     beginWait(WaitKind.OPEN_AND_CONTENT, SEARCH_NO_RESPONSE_TICKS);
                     executeClickStep(menu, quick.get());
                     return;
                 }
             }
-            // 尝试首页缓存：未来第 2 阶段可在此处直接匹配商店按钮打开对应分店
-            skipCurrentTarget("商店不收购或未开启首页检索");
+            skipCurrentTarget(target.buy ? "商店未售卖或未开启首页检索" : "商店不收购或未开启首页检索");
             return;
         }
 
-        dumpContainerSnapshot("UnknownScreen", menu, activeScreenTitle, false);
+        if (debugTrace || isInspectActive()) {
+            dumpContainerSnapshot("UnknownScreen", menu, activeScreenTitle, false);
+        }
         skipCurrentTarget("无法识别当前商店窗口类型");
+    }
+
+    private enum PageStepOutcome {
+        WAITING_NEXT,
+        EXHAUSTED_FULL,
+        EXHAUSTED_BUDGET
+    }
+
+    private void tickCatalogScanStep(ShopAdapter adapter, AbstractContainerMenu menu, ShopScreenKind kind) {
+        if (kind == ShopScreenKind.TRADE_WINDOW) {
+            Optional<ShopClickStep> back = adapter.backClick(menu, kind);
+            if (back.isPresent()) {
+                beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
+                executeClickStep(menu, back.get());
+                return;
+            }
+            abort("目录扫描时无法退出交易窗");
+            return;
+        }
+        if (kind != ShopScreenKind.SHOP_PAGE) {
+            if (debugTrace || isInspectActive()) {
+                dumpContainerSnapshot("ScanUnexpectedScreen", menu, activeScreenTitle, false);
+            }
+            abort("目录扫描需要处于商品列表页，请先录制入口步骤");
+            return;
+        }
+        captureCatalogIfShop(menu, activeScreenTitle);
+        scanVisitedPages.add(shopPageFingerprint(menu));
+        if (!directionInitialized) {
+            directionInitialized = true;
+            scanningBackward = false;
+        }
+        PageStepOutcome outcome = stepShopPagePagination(adapter, menu);
+        if (outcome == PageStepOutcome.EXHAUSTED_FULL || outcome == PageStepOutcome.EXHAUSTED_BUDGET) {
+            if (outcome == PageStepOutcome.EXHAUSTED_FULL) {
+                ShopServerProfile profile = store.getCurrentProfile();
+                String entrySig = ShopServerStore.buildEntrySignature(profile, resolveEntryCommand(profile));
+                store.markCatalogComplete(profile, entrySig);
+            }
+            state = State.CLOSING;
+            finishTask();
+        }
+    }
+
+    private PageStepOutcome stepShopPagePagination(ShopAdapter adapter, AbstractContainerMenu menu) {
+        String fp = shopPageFingerprint(menu);
+        if (firstPageFingerprint == null) {
+            firstPageFingerprint = fp;
+        } else if (pageFlipCount > 0 && fp.equals(lastPageFingerprint)) {
+            // 若服务端存在点击冷却导致翻页包被吞，先降速并重按一次；重试后仍停在原地才确认撞墙
+            if (!retriedCurrentPageWall) {
+                Optional<ShopClickStep> retryStep = scanningBackward
+                        ? resolvePrevPageClick(adapter, menu)
+                        : resolveNextPageClick(adapter, menu);
+                if (retryStep.isPresent()) {
+                    bumpAdaptiveCooldown();
+                    if (Tasks.getTick() - lastClickTick < adaptiveMinClickTicks) {
+                        trace("page unchanged after flip, cooling down to "
+                                + adaptiveMinClickTicks
+                                + "t before retry");
+                        return PageStepOutcome.WAITING_NEXT;
+                    }
+                    retriedCurrentPageWall = true;
+                    trace("page unchanged after flip, retry with cooldown="
+                            + adaptiveMinClickTicks
+                            + "t step="
+                            + retryStep.get().description());
+                    beginWait(WaitKind.IN_PLACE_REFRESH, SEARCH_NO_RESPONSE_TICKS);
+                    executeClickStep(menu, retryStep.get());
+                    return PageStepOutcome.WAITING_NEXT;
+                }
+            }
+            // 当前方向确实撞墙停在原地：若尚未掉头过，自动转向反方向扫描（如初始打开在末页时往回翻）
+            if (!reversedFromEnd) {
+                Optional<ShopClickStep> opposite = scanningBackward
+                        ? resolveNextPageClick(adapter, menu)
+                        : resolvePrevPageClick(adapter, menu);
+                if (opposite.isPresent() && pageFlipCount < effectiveScanBudget()) {
+                    reversedFromEnd = true;
+                    retriedCurrentPageWall = false;
+                    scanningBackward = !scanningBackward;
+                    lastPageFingerprint = fp;
+                    pageFlipCount++;
+                    trace("hit page wall -> reverse to "
+                            + (scanningBackward ? "prev" : "next")
+                            + " flip="
+                            + pageFlipCount);
+                    beginWait(WaitKind.IN_PLACE_REFRESH, SEARCH_NO_RESPONSE_TICKS);
+                    executeClickStep(menu, opposite.get());
+                    return PageStepOutcome.WAITING_NEXT;
+                }
+            }
+            trace("page wall repeated at flip=" + pageFlipCount);
+            return PageStepOutcome.EXHAUSTED_FULL;
+        } else {
+            retriedCurrentPageWall = false;
+            if (!reversedFromEnd && pageFlipCount > 1 && fp.equals(firstPageFingerprint)) {
+                trace("wrapped full cycle at flip=" + pageFlipCount);
+                return PageStepOutcome.EXHAUSTED_FULL;
+            }
+        }
+        lastPageFingerprint = fp;
+
+        if (pageFlipCount < effectiveScanBudget()) {
+            Optional<ShopClickStep> step = scanningBackward
+                    ? resolvePrevPageClick(adapter, menu)
+                    : resolveNextPageClick(adapter, menu);
+            if (step.isPresent()) {
+                pageFlipCount++;
+                trace("flip("
+                        + (scanningBackward ? "prev" : "next")
+                        + ") -> pageFlipCount="
+                        + pageFlipCount
+                        + " step="
+                        + step.get().description());
+                beginWait(WaitKind.IN_PLACE_REFRESH, SEARCH_NO_RESPONSE_TICKS);
+                executeClickStep(menu, step.get());
+                return PageStepOutcome.WAITING_NEXT;
+            }
+        }
+        return PageStepOutcome.EXHAUSTED_BUDGET;
     }
 
     private void onNotFoundInShopPage(
@@ -779,7 +1010,7 @@ public final class SilentShopEngine {
                 + (pageFlipCount + 1)
                 + " 页未找到"
                 + (cleanTitle.isEmpty() ? "" : "，末页: " + cleanTitle);
-        if (currentTargetIndex + 1 < sellQueue.size()) {
+        if (currentTargetIndex + 1 < tradeQueue.size()) {
             Optional<ShopClickStep> back = adapter.backClick(menu, ShopScreenKind.SHOP_PAGE);
             if (back.isPresent()) {
                 skipCurrentTarget(reason);
@@ -791,8 +1022,8 @@ public final class SilentShopEngine {
         skipCurrentTarget(reason);
     }
 
-    private void tickTradingSell() {
-        SellTarget target = currentTarget();
+    private void tickTrading() {
+        TradeTarget target = currentTarget();
         if (target == null) {
             state = State.CLOSING;
             finishTask();
@@ -804,54 +1035,79 @@ public final class SilentShopEngine {
             return;
         }
 
-        int actualInInv = countMatchingInMenuPlayerSlots(menu, target.sample);
+        int actualInInv = countMatchingInMenuPlayerSlots(menu, target);
         if (pendingTradeCheck) {
             pendingTradeCheck = false;
-            int delta = invCountBeforeTrade - actualInInv;
+            int delta = target.buy
+                    ? (actualInInv - invCountBeforeTrade)
+                    : (invCountBeforeTrade - actualInInv);
             if (delta > 0) {
-                retriedTradeSellClick = false;
-                totalSoldCount += delta;
-                target.remainingTarget = Math.max(0, target.remainingTarget - delta);
-                if (!currentKindSoldAny) {
-                    currentKindSoldAny = true;
-                    soldItemKinds++;
+                retriedTradeClick = false;
+                totalTradedCount += delta;
+                target.remainingTarget = lastTradeWasBuyAll
+                        ? 0
+                        : Math.max(0, target.remainingTarget - delta);
+                lastTradeWasBuyAll = false;
+                if (!currentKindTradedAny) {
+                    currentKindTradedAny = true;
+                    tradedItemKinds++;
                 }
-            } else if (!retriedTradeSellClick) {
-                retriedTradeSellClick = true;
+            } else if (!retriedTradeClick) {
+                retriedTradeClick = true;
+                lastTradeWasBuyAll = false;
                 bumpAdaptiveCooldown();
                 trace("trade click delta=0, retry with cooldown=" + adaptiveMinClickTicks + "t");
                 if (Tasks.getTick() - lastClickTick < adaptiveMinClickTicks) {
                     return;
                 }
             } else {
-                // 点击出售后背包数量未减，通常代表商店满仓/限购/货币或权限限制
-                skipCurrentTarget(currentKindSoldAny ? null : "服务端拒绝继续出售（可能已达限额或商店仅买）");
+                lastTradeWasBuyAll = false;
+                skipCurrentTarget(currentKindTradedAny
+                        ? null
+                        : (target.buy
+                                ? "服务端拒绝继续购买（可能余额不足、背包已满或该物品仅收购）"
+                                : "服务端拒绝继续出售（可能已达限额或商店仅买）"));
                 return;
             }
         }
 
         ShopAdapter adapter = currentAdapter();
         ShopScreenKind kind = classifyForNavigation(adapter, activeScreenTitle, menu);
-        trace("trade target=" + target.label + " title=\"" + activeScreenTitle + "\" kind=" + kind + " inv=" + actualInInv);
+        trace("trade target=" + target.label + " buy=" + target.buy + " title=\"" + activeScreenTitle + "\" kind=" + kind + " inv=" + actualInInv);
         if (kind != ShopScreenKind.TRADE_WINDOW) {
             state = State.LOCATING_ITEM;
             tickLocatingItem();
             return;
         }
 
-        int toSell = Math.min(target.remainingTarget, actualInInv);
-        if (toSell <= 0) {
+        int freeBuyCap = target.buy ? countFreeBuyCapacityInMenuPlayerSlots(menu, target) : 0;
+        if (target.buy && freeBuyCap <= 0) {
+            advanceToNextTarget();
+            return;
+        }
+        int stepAmount = target.buy
+                ? (target.fillInventory ? freeBuyCap : target.remainingTarget)
+                : Math.min(target.remainingTarget, actualInInv);
+        if (stepAmount <= 0) {
             advanceToNextTarget();
             return;
         }
 
-        Optional<ShopClickStep> step = adapter.planSellClick(menu, toSell, actualInInv);
+        boolean allowBuyAll = target.buy && (target.fillInventory || target.remainingTarget > freeBuyCap);
+        Optional<ShopClickStep> step = target.buy
+                ? adapter.planBuyClick(menu, stepAmount, freeBuyCap, allowBuyAll)
+                : adapter.planSellClick(menu, stepAmount, actualInInv);
         if (step.isEmpty()) {
-            dumpContainerSnapshot("NoTradeStep", menu, activeScreenTitle, false);
-            skipCurrentTarget(currentKindSoldAny ? null : "该物品禁止出售或无可匹配数量档位");
+            if (debugTrace || isInspectActive()) {
+                dumpContainerSnapshot("NoTradeStep", menu, activeScreenTitle, false);
+            }
+            skipCurrentTarget(currentKindTradedAny
+                    ? null
+                    : (target.buy ? "该物品禁止购买或无可匹配数量档位" : "该物品禁止出售或无可匹配数量档位"));
             return;
         }
 
+        lastTradeWasBuyAll = target.buy && allowBuyAll && step.get().slotIndex() == 39;
         invCountBeforeTrade = actualInInv;
         pendingTradeCheck = true;
         beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
@@ -865,28 +1121,32 @@ public final class SilentShopEngine {
             abort("等待商店入口打开超时，请检查入口命令或录制步骤");
             return;
         }
-        if (state == State.TRADING_SELL && pendingTradeCheck) {
-            // 交易失败时 DynamicShop 可能只发聊天错误不重开窗口
+        if (state == State.TRADING && pendingTradeCheck) {
             pendingTradeCheck = false;
             AbstractContainerMenu menu = mc.player.containerMenu;
-            SellTarget target = currentTarget();
-            int after = target != null && menu != null ? countMatchingInMenuPlayerSlots(menu, target.sample) : 0;
-            int delta = invCountBeforeTrade - after;
+            TradeTarget target = currentTarget();
+            int after = target != null && menu != null ? countMatchingInMenuPlayerSlots(menu, target) : 0;
+            int delta = target == null ? 0 : (target.buy ? (after - invCountBeforeTrade) : (invCountBeforeTrade - after));
             if (delta > 0 && target != null) {
-                retriedTradeSellClick = false;
-                totalSoldCount += delta;
-                target.remainingTarget = Math.max(0, target.remainingTarget - delta);
-                if (!currentKindSoldAny) {
-                    currentKindSoldAny = true;
-                    soldItemKinds++;
+                retriedTradeClick = false;
+                totalTradedCount += delta;
+                target.remainingTarget = lastTradeWasBuyAll
+                        ? 0
+                        : Math.max(0, target.remainingTarget - delta);
+                lastTradeWasBuyAll = false;
+                if (!currentKindTradedAny) {
+                    currentKindTradedAny = true;
+                    tradedItemKinds++;
                 }
-                tickTradingSell();
-            } else if (!retriedTradeSellClick) {
-                retriedTradeSellClick = true;
+                tickTrading();
+            } else if (!retriedTradeClick) {
+                retriedTradeClick = true;
+                lastTradeWasBuyAll = false;
                 bumpAdaptiveCooldown();
                 trace("trade click timed out (delta=0), retry with cooldown=" + adaptiveMinClickTicks + "t");
             } else {
-                skipCurrentTarget(currentKindSoldAny ? null : "出售无响应或被服务端拦截");
+                String fallback = (target != null && target.buy) ? "购买无响应或被服务端拦截" : "出售无响应或被服务端拦截";
+                skipCurrentTarget(currentKindTradedAny ? null : fallback);
             }
             return;
         }
@@ -902,8 +1162,7 @@ public final class SilentShopEngine {
                 skipCurrentTarget("点击商品打开交易窗无响应");
                 return;
             }
-            // StartPage 下层点击后未跳转（如无合适收购商店或服主关闭了检索）
-            skipCurrentTarget("没有商店收购该物品或未开启检索跳转");
+            skipCurrentTarget("没有商店收购或售卖该物品，或未开启检索跳转");
             return;
         }
         if (state == State.LOCATING_ITEM && expired == WaitKind.IN_PLACE_REFRESH) {
@@ -916,7 +1175,7 @@ public final class SilentShopEngine {
     private void advanceToNextTarget() {
         currentTargetIndex++;
         resetItemNavigation();
-        if (currentTargetIndex >= sellQueue.size()) {
+        if (currentTargetIndex >= tradeQueue.size()) {
             state = State.CLOSING;
             finishTask();
             return;
@@ -926,7 +1185,6 @@ public final class SilentShopEngine {
         ShopAdapter adapter = currentAdapter();
         ShopScreenKind kind = adapter.classify(activeScreenTitle, menu);
         if (kind == ShopScreenKind.TRADE_WINDOW) {
-            // 退出交易窗回商店页；再由 LOCATING_ITEM 决定在商店页或返回首页
             Optional<ShopClickStep> back = adapter.backClick(menu, kind);
             if (back.isPresent()) {
                 beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
@@ -936,7 +1194,7 @@ public final class SilentShopEngine {
     }
 
     private void skipCurrentTarget(String reason) {
-        SellTarget target = currentTarget();
+        TradeTarget target = currentTarget();
         if (target != null && reason != null && !reason.isBlank()) {
             skippedLabels.add(target.label + "（" + reason + "）");
         }
@@ -945,16 +1203,51 @@ public final class SilentShopEngine {
 
     private void finishTask() {
         closeSilentContainerIfOpen();
-        StringBuilder msg = new StringBuilder("§a[ShopHelper] 快捷出售完成：共售出 ")
-                .append(soldItemKinds)
-                .append(" 种 / ")
-                .append(totalSoldCount)
-                .append(" 个");
-        if (!skippedLabels.isEmpty()) {
-            msg.append("；跳过 ").append(skippedLabels.size()).append(" 项: ").append(String.join("、", skippedLabels));
+        Runnable callback = scanCompleteCallback;
+        if (taskMode == TaskMode.PROBE_PRICE) {
+            TradeTarget probed = currentTarget();
+            ShopServerProfile.CachedShopItem cached = probed == null
+                    ? null
+                    : store.getCurrentProfile()
+                            .catalog
+                            .get(probed.cachedHint != null
+                                    ? probed.cachedHint.cacheKey
+                                    : ShopItemMatcher.toCacheKey(probed.sample));
+            if (cached != null) {
+                Debug.chat(
+                        "§a[ShopHelper] 已获取「"
+                                + cached.displayName
+                                + "」价格：买 §e$"
+                                + ShopItemMatcher.formatPrice(cached.buyPrice)
+                                + " §a/ 卖 §6$"
+                                + ShopItemMatcher.formatPrice(cached.sellPrice));
+            }
+        } else if (taskMode == TaskMode.SCAN_CATALOG) {
+            ShopServerProfile profile = store.getCurrentProfile();
+            Debug.chat(
+                    "§a[ShopHelper] 商店目录全扫完成：共扫描 §f"
+                            + scanVisitedPages.size()
+                            + "§a 页，当前服务器累计缓存 §f"
+                            + profile.catalog.size()
+                            + "§a 项"
+                            + (profile.catalogComplete ? "（已完整）" : ""));
+        } else {
+            String actionLabel = taskMode == TaskMode.BUY ? "快捷购买完成：共购入 " : "快捷出售完成：共售出 ";
+            StringBuilder msg = new StringBuilder("§a[ShopHelper] ")
+                    .append(actionLabel)
+                    .append(tradedItemKinds)
+                    .append(" 种 / ")
+                    .append(totalTradedCount)
+                    .append(" 个");
+            if (!skippedLabels.isEmpty()) {
+                msg.append("；跳过 ").append(skippedLabels.size()).append(" 项: ").append(String.join("、", skippedLabels));
+            }
+            Debug.chat(msg.toString());
         }
-        Debug.chat(msg.toString());
         resetTaskState();
+        if (callback != null) {
+            callback.run();
+        }
     }
 
     private void abort(String message) {
@@ -987,16 +1280,19 @@ public final class SilentShopEngine {
 
     private void resetTaskState() {
         state = State.IDLE;
+        taskMode = TaskMode.SELL;
         waitKind = WaitKind.NONE;
         sawOpenScreenInWait = false;
         sawAnySlotPacket = false;
-        sellQueue.clear();
+        tradeQueue.clear();
+        scanVisitedPages.clear();
+        scanCompleteCallback = null;
         currentTargetIndex = 0;
         entryStepIndex = 0;
         pendingTradeCheck = false;
         invCountBeforeTrade = 0;
-        totalSoldCount = 0;
-        soldItemKinds = 0;
+        totalTradedCount = 0;
+        tradedItemKinds = 0;
         adaptiveMinClickTicks = 0;
         skippedLabels.clear();
         resetItemNavigation();
@@ -1015,8 +1311,9 @@ public final class SilentShopEngine {
         pendingOpenTradeClick = false;
         retriedOpenTradeClick = false;
         pendingTradeCheck = false;
-        retriedTradeSellClick = false;
-        currentKindSoldAny = false;
+        retriedTradeClick = false;
+        lastTradeWasBuyAll = false;
+        currentKindTradedAny = false;
     }
 
     private void bumpAdaptiveCooldown() {
@@ -1025,6 +1322,9 @@ public final class SilentShopEngine {
     }
 
     private int effectiveScanBudget() {
+        if (taskMode == TaskMode.SCAN_CATALOG) {
+            return Math.max(module.maxScanPages.get() * 2, 100);
+        }
         int base = module.maxScanPages.get();
         return reversedFromEnd ? base * 2 : base;
     }
@@ -1077,30 +1377,36 @@ public final class SilentShopEngine {
         return adapter.nextPageClick(menu);
     }
 
-    private boolean shouldStartScanningBackward(ItemStack sample, String rawTitle) {
-        ShopServerProfile profile = store.getCurrentProfile();
-        ShopServerProfile.CachedShopItem cached = profile.catalog.get(ShopItemMatcher.toCacheKey(sample));
+    private boolean shouldStartScanningBackward(TradeTarget target, String rawTitle) {
+        ShopServerProfile.CachedShopItem cached = target.cachedHint;
+        if (cached == null) {
+            cached = store.getCurrentProfile().catalog.get(ShopItemMatcher.toCacheKey(target.sample));
+        }
         if (cached == null || cached.shopTitle == null || cached.shopTitle.isBlank()) {
             return false;
         }
         ShopServerStore.TitlePageInfo current = ShopServerStore.parseTitlePageInfo(rawTitle);
-        ShopServerStore.TitlePageInfo target = ShopServerStore.parseTitlePageInfo(cached.shopTitle);
-        if (current == null || target == null) {
+        ShopServerStore.TitlePageInfo cachedInfo = ShopServerStore.parseTitlePageInfo(cached.shopTitle);
+        if (current == null || cachedInfo == null) {
             return false;
         }
-        if (!current.prefix().equals(target.prefix())) {
+        if (!current.prefix().equals(cachedInfo.prefix())) {
             return false;
         }
-        if (target.page() < current.page()) {
-            trace("cache hint: current page=" + current.page() + " target page=" + target.page() + " -> start backward");
+        if (cachedInfo.page() < current.page()) {
+            trace("cache hint: current page="
+                    + current.page()
+                    + " target page="
+                    + cachedInfo.page()
+                    + " -> start backward");
             return true;
         }
         return false;
     }
 
-    private SellTarget currentTarget() {
-        return currentTargetIndex >= 0 && currentTargetIndex < sellQueue.size()
-                ? sellQueue.get(currentTargetIndex)
+    private TradeTarget currentTarget() {
+        return currentTargetIndex >= 0 && currentTargetIndex < tradeQueue.size()
+                ? tradeQueue.get(currentTargetIndex)
                 : null;
     }
 
@@ -1181,22 +1487,22 @@ public final class SilentShopEngine {
         return step.slotIndex >= 0 && step.slotIndex < topSize ? step.slotIndex : -1;
     }
 
-    private List<SellTarget> collectSellTargets(QuickSellMode mode) {
-        List<SellTarget> list = new ArrayList<>();
+    private List<TradeTarget> collectSellTargets(QuickSellMode mode) {
+        List<TradeTarget> list = new ArrayList<>();
         Inventory inv = mc.player.getInventory();
         if (mode == QuickSellMode.MAIN_HAND) {
             ItemStack held = mc.player.getMainHandItem();
             if (!held.isEmpty()) {
-                list.add(new SellTarget(held, held.getCount()));
+                list.add(new TradeTarget(false, false, held, null, held.getCount()));
             }
             return list;
         }
         if (mode == QuickSellMode.HAND_MATCHING) {
             ItemStack held = mc.player.getMainHandItem();
             if (!held.isEmpty()) {
-                int total = countMatchingInLocalInventory(held);
+                int total = countMatchingInLocalInventory(held, null);
                 if (total > 0) {
-                    list.add(new SellTarget(held, total));
+                    list.add(new TradeTarget(false, false, held, null, total));
                 }
             }
             return list;
@@ -1220,7 +1526,7 @@ public final class SilentShopEngine {
             }
         }
         for (int i = 0; i < uniqueSamples.size(); i++) {
-            list.add(new SellTarget(uniqueSamples.get(i), counts.get(i)));
+            list.add(new TradeTarget(false, false, uniqueSamples.get(i), null, counts.get(i)));
         }
         return list;
     }
@@ -1234,7 +1540,8 @@ public final class SilentShopEngine {
         return -1;
     }
 
-    private int countMatchingInLocalInventory(ItemStack sample) {
+    public int countMatchingInLocalInventory(
+            ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cachedHint) {
         if (mc.player == null) {
             return 0;
         }
@@ -1242,15 +1549,56 @@ public final class SilentShopEngine {
         int total = 0;
         for (int i = 0; i < 36; i++) {
             ItemStack stack = inv.getItem(i);
-            if (ShopItemMatcher.sameTradeItem(stack, sample)) {
+            if (ShopItemMatcher.matchesCachedTarget(stack, sample, cachedHint)) {
                 total += stack.getCount();
             }
         }
         return total;
     }
 
-    private static int countMatchingInMenuPlayerSlots(AbstractContainerMenu menu, ItemStack sample) {
-        if (menu == null) {
+    public int countFreeBuyCapacityInLocalInventory(
+            ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cachedHint) {
+        if (mc.player == null || sample == null || sample.isEmpty()) {
+            return 0;
+        }
+        Inventory inv = mc.player.getInventory();
+        int maxStack = Math.max(1, sample.getMaxStackSize());
+        int capacity = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack.isEmpty()) {
+                capacity += maxStack;
+            } else if (ShopItemMatcher.matchesCachedTarget(stack, sample, cachedHint)) {
+                capacity += Math.max(0, maxStack - stack.getCount());
+            }
+        }
+        return capacity;
+    }
+
+    private static int countFreeBuyCapacityInMenuPlayerSlots(AbstractContainerMenu menu, TradeTarget target) {
+        if (menu == null || target == null || target.sample.isEmpty()) {
+            return 0;
+        }
+        int topSize = DynamicShopAdapter.getTopSize(menu);
+        int maxStack = Math.max(1, target.sample.getMaxStackSize());
+        int capacity = 0;
+        for (int i = topSize; i < menu.slots.size(); i++) {
+            Slot slot = menu.getSlot(i);
+            if (!(slot.container instanceof Inventory)) {
+                continue;
+            }
+            ItemStack stack = slot.getItem();
+            if (stack.isEmpty()) {
+                capacity += maxStack;
+            } else if (ShopItemMatcher.matchesCachedTarget(stack, target.sample, target.cachedHint)) {
+                capacity += Math.max(0, maxStack - stack.getCount());
+            }
+        }
+        return capacity;
+    }
+
+    private static int countMatchingInMenuPlayerSlots(AbstractContainerMenu menu, TradeTarget target) {
+        if (menu == null || target == null) {
             return 0;
         }
         int topSize = DynamicShopAdapter.getTopSize(menu);
@@ -1259,7 +1607,7 @@ public final class SilentShopEngine {
             Slot slot = menu.getSlot(i);
             if (slot.container instanceof Inventory) {
                 ItemStack stack = slot.getItem();
-                if (ShopItemMatcher.sameTradeItem(stack, sample)) {
+                if (ShopItemMatcher.matchesCachedTarget(stack, target.sample, target.cachedHint)) {
                     total += stack.getCount();
                 }
             }
@@ -1344,11 +1692,43 @@ public final class SilentShopEngine {
         if (!module.isActive() || !(menu instanceof ChestMenu)) {
             return;
         }
+        ShopAdapter adapter = currentAdapter();
+        Optional<ShopServerProfile.CachedShopItem> tradeMeta = adapter.extractTradeWindowMetadata(rawTitle, menu);
+        if (tradeMeta.isPresent()) {
+            ShopServerProfile.CachedShopItem meta = tradeMeta.get();
+            if (!meta.cacheKey.isEmpty()) {
+                ShopServerProfile profile = store.getCurrentProfile();
+                ShopServerProfile.CachedShopItem existing = profile.catalog.get(meta.cacheKey);
+                if (existing != null) {
+                    boolean dirty = false;
+                    if (meta.buyPrice >= 0.0D && meta.buyPrice != existing.buyPrice) {
+                        existing.buyPrice = meta.buyPrice;
+                        dirty = true;
+                    }
+                    if (meta.sellPrice >= 0.0D && meta.sellPrice != existing.sellPrice) {
+                        existing.sellPrice = meta.sellPrice;
+                        dirty = true;
+                    }
+                    if (!meta.loreLines.isEmpty() && !meta.loreLines.equals(existing.loreLines)) {
+                        existing.loreLines = new ArrayList<>(meta.loreLines);
+                        dirty = true;
+                    }
+                    if (dirty) {
+                        existing.updatedAtEpochMs = meta.updatedAtEpochMs;
+                        store.saveProfile(profile);
+                    }
+                } else {
+                    profile.catalog.put(meta.cacheKey, meta);
+                    store.saveProfile(profile);
+                }
+            }
+            return;
+        }
+
         String pageKey = rawTitle + "|" + shopPageFingerprint(menu);
         if (pageKey.equals(lastCapturedFingerprint)) {
             return;
         }
-        ShopAdapter adapter = currentAdapter();
         List<ShopServerProfile.CachedShopItem> items = adapter.extractCatalogItems(rawTitle, menu);
         if (items.isEmpty()) {
             return;
@@ -1359,6 +1739,18 @@ public final class SilentShopEngine {
         Set<String> seenKeys = new HashSet<>();
         for (ShopServerProfile.CachedShopItem entry : items) {
             if (!entry.cacheKey.isEmpty() && seenKeys.add(entry.cacheKey)) {
+                ShopServerProfile.CachedShopItem existing = profile.catalog.get(entry.cacheKey);
+                if (existing != null) {
+                    if (entry.buyPrice < 0.0D && existing.buyPrice >= 0.0D) {
+                        entry.buyPrice = existing.buyPrice;
+                    }
+                    if (entry.sellPrice < 0.0D && existing.sellPrice >= 0.0D) {
+                        entry.sellPrice = existing.sellPrice;
+                    }
+                    if (entry.loreLines.isEmpty() && existing.loreLines != null && !existing.loreLines.isEmpty()) {
+                        entry.loreLines = new ArrayList<>(existing.loreLines);
+                    }
+                }
                 profile.catalog.put(entry.cacheKey, entry);
                 changed = true;
             }

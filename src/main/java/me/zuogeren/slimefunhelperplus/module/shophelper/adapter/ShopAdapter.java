@@ -6,6 +6,7 @@ import me.zuogeren.slimefunhelperplus.module.shophelper.ShopPluginType;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerProfile;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 商店插件适配器抽象接口。
@@ -30,6 +31,12 @@ public interface ShopAdapter {
     /** 在商品展示区（如 0..44）中查找匹配目标物品的槽位并生成打开交易窗的点击。 */
     Optional<ShopClickStep> findOpenTradeClick(AbstractContainerMenu menu, ItemStack sample);
 
+    /** 带缓存条目的商品匹配重载，可精确区分粘液科技物品与自定义命名物品。 */
+    default Optional<ShopClickStep> findOpenTradeClick(
+            AbstractContainerMenu menu, ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cached) {
+        return findOpenTradeClick(menu, sample);
+    }
+
     /** 在单品交易窗（ItemTrade）内按剩余目标数量挑出最合适的买/卖按钮。 */
     Optional<ShopClickStep> planTradeClick(AbstractContainerMenu menu, boolean sell, int remainingAmount);
 
@@ -42,8 +49,23 @@ public interface ShopAdapter {
         return planTradeClick(menu, true, remainingAmount);
     }
 
+    /**
+     * 在单品交易窗内规划一次购买点击；当需要买满背包或目标数量超过背包剩余可放容量时，
+     * 支持“购买全部”按钮的适配器可直接返回一键全买按钮。
+     */
+    default Optional<ShopClickStep> planBuyClick(
+            AbstractContainerMenu menu, int remainingAmount, int freeCapacity, boolean allowBuyAll) {
+        int effective = freeCapacity > 0 ? Math.min(remainingAmount, freeCapacity) : remainingAmount;
+        return planTradeClick(menu, false, effective);
+    }
+
     /** 判断当前交易窗是否正处于目标物品的交易界面。 */
     boolean isTradingTarget(AbstractContainerMenu menu, ItemStack sample);
+
+    default boolean isTradingTarget(
+            AbstractContainerMenu menu, ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cached) {
+        return isTradingTarget(menu, sample);
+    }
 
     /** 翻到下一页商品列表的点击动作。 */
     Optional<ShopClickStep> nextPageClick(AbstractContainerMenu menu);
@@ -56,4 +78,10 @@ public interface ShopAdapter {
 
     /** 提取当前商店页中可供缓存的商品条目。 */
     List<ShopServerProfile.CachedShopItem> extractCatalogItems(String rawTitle, AbstractContainerMenu menu);
+
+    /** 从二级交易窗（如查看|购买/出售、DynamicShop ItemTrade）提取物品单价与说明 Lore。 */
+    default Optional<ShopServerProfile.CachedShopItem> extractTradeWindowMetadata(
+            String rawTitle, AbstractContainerMenu menu) {
+        return Optional.empty();
+    }
 }

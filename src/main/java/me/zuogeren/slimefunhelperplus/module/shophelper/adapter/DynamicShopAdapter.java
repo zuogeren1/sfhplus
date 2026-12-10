@@ -12,6 +12,7 @@ import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * DynamicShop 3.x 插件适配器。
@@ -141,6 +142,17 @@ public class DynamicShopAdapter implements ShopAdapter {
 
     @Override
     public Optional<ShopClickStep> findOpenTradeClick(AbstractContainerMenu menu, ItemStack sample) {
+        return findOpenTradeClick(menu, sample, null);
+    }
+
+    @Override
+    public Optional<ShopClickStep> findOpenTradeClick(
+            AbstractContainerMenu menu, ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cached) {
+        return findChestTradeItemSlot(menu, sample, cached);
+    }
+
+    public static Optional<ShopClickStep> findChestTradeItemSlot(
+            AbstractContainerMenu menu, ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cached) {
         int topSize = getTopSize(menu);
         int limit = Math.min(SHOP_ITEM_SLOTS, Math.min(topSize, menu.slots.size()));
         for (int i = 0; i < limit; i++) {
@@ -148,7 +160,7 @@ public class DynamicShopAdapter implements ShopAdapter {
             if (isFillerOrPlaceholder(stack)) {
                 continue;
             }
-            if (ShopItemMatcher.sameTradeItem(stack, sample)) {
+            if (ShopItemMatcher.matchesCachedTarget(stack, sample, cached)) {
                 return Optional.of(new ShopClickStep(
                         i, 0, ContainerInput.PICKUP, 0, "打开商品交易窗 slot=" + i));
             }
@@ -200,22 +212,39 @@ public class DynamicShopAdapter implements ShopAdapter {
     }
 
     @Override
-    public boolean isTradingTarget(AbstractContainerMenu menu, ItemStack sample) {
+    public Optional<ShopClickStep> planBuyClick(
+            AbstractContainerMenu menu, int remainingAmount, int freeCapacity, boolean allowBuyAll) {
         if (ViewBuySellShopAdapter.isTradeWindow("", menu)) {
-            return ViewBuySellShopAdapter.INSTANCE.isTradingTarget(menu, sample);
+            return ViewBuySellShopAdapter.INSTANCE.planBuyClick(
+                    menu, remainingAmount, freeCapacity, allowBuyAll);
+        }
+        int effective = freeCapacity > 0 ? Math.min(remainingAmount, freeCapacity) : remainingAmount;
+        return planTradeClick(menu, false, effective);
+    }
+
+    @Override
+    public boolean isTradingTarget(AbstractContainerMenu menu, ItemStack sample) {
+        return isTradingTarget(menu, sample, null);
+    }
+
+    @Override
+    public boolean isTradingTarget(
+            AbstractContainerMenu menu, ItemStack sample, @Nullable ShopServerProfile.CachedShopItem cached) {
+        if (ViewBuySellShopAdapter.isTradeWindow("", menu)) {
+            return ViewBuySellShopAdapter.INSTANCE.isTradingTarget(menu, sample, cached);
         }
         if (getTopSize(menu) != TRADE_TOP_SIZE) {
             return false;
         }
         for (int i = TRADE_SELL_START; i <= TRADE_SELL_END; i++) {
             ItemStack stack = menu.getSlot(i).getItem();
-            if (!stack.isEmpty() && ShopItemMatcher.sameTradeItem(stack, sample)) {
+            if (!stack.isEmpty() && ShopItemMatcher.matchesCachedTarget(stack, sample, cached)) {
                 return true;
             }
         }
         for (int i = TRADE_BUY_START; i <= TRADE_BUY_END; i++) {
             ItemStack stack = menu.getSlot(i).getItem();
-            if (!stack.isEmpty() && ShopItemMatcher.sameTradeItem(stack, sample)) {
+            if (!stack.isEmpty() && ShopItemMatcher.matchesCachedTarget(stack, sample, cached)) {
                 return true;
             }
         }
@@ -265,6 +294,61 @@ public class DynamicShopAdapter implements ShopAdapter {
         return extractChestCatalogItems(rawTitle, menu);
     }
 
+    @Override
+    public Optional<ShopServerProfile.CachedShopItem> extractTradeWindowMetadata(
+            String rawTitle, AbstractContainerMenu menu) {
+        if (ViewBuySellShopAdapter.isTradeWindow(rawTitle, menu)) {
+            return ViewBuySellShopAdapter.INSTANCE.extractTradeWindowMetadata(rawTitle, menu);
+        }
+        if (getTopSize(menu) != TRADE_TOP_SIZE || !isTradeWindow(menu)) {
+            return Optional.empty();
+        }
+        ItemStack sample = ItemStack.EMPTY;
+        double buyPrice = -1.0D;
+        double sellPrice = -1.0D;
+        List<String> lore = new ArrayList<>();
+        for (int i = TRADE_SELL_START; i <= TRADE_SELL_END && i < menu.slots.size(); i++) {
+            ItemStack st = menu.getSlot(i).getItem();
+            if (st.isEmpty()) {
+                continue;
+            }
+            if (sample.isEmpty()) {
+                sample = st;
+                lore.addAll(ShopItemMatcher.extractLoreLines(st, 3));
+            }
+            if (sellPrice < 0.0D) {
+                sellPrice = ShopItemMatcher.parseUnitPriceFromTradeButton(st, st.getCount());
+            }
+        }
+        for (int i = TRADE_BUY_START; i <= TRADE_BUY_END && i < menu.slots.size(); i++) {
+            ItemStack st = menu.getSlot(i).getItem();
+            if (st.isEmpty()) {
+                continue;
+            }
+            if (sample.isEmpty()) {
+                sample = st;
+                lore.addAll(ShopItemMatcher.extractLoreLines(st, 3));
+            }
+            if (buyPrice < 0.0D) {
+                buyPrice = ShopItemMatcher.parseUnitPriceFromTradeButton(st, st.getCount());
+            }
+        }
+        if (sample.isEmpty()) {
+            return Optional.empty();
+        }
+        ShopServerProfile.CachedShopItem meta = new ShopServerProfile.CachedShopItem();
+        meta.cacheKey = ShopItemMatcher.toCacheKey(sample);
+        meta.itemId = ShopItemMatcher.getItemId(sample);
+        String sfId = ShopItemMatcher.getSlimefunId(sample);
+        meta.slimefunId = sfId == null ? "" : sfId;
+        meta.displayName = ShopItemMatcher.stripColor(sample.getHoverName().getString()).trim();
+        meta.buyPrice = buyPrice;
+        meta.sellPrice = sellPrice;
+        meta.loreLines = lore;
+        meta.updatedAtEpochMs = System.currentTimeMillis();
+        return Optional.of(meta);
+    }
+
     public static List<ShopServerProfile.CachedShopItem> extractChestCatalogItems(
             String rawTitle, AbstractContainerMenu menu) {
         List<ShopServerProfile.CachedShopItem> result = new ArrayList<>();
@@ -284,6 +368,10 @@ public class DynamicShopAdapter implements ShopAdapter {
             entry.displayName = ShopItemMatcher.stripColor(stack.getHoverName().getString()).trim();
             entry.shopTitle = shopTitle;
             entry.slotIndex = i;
+            entry.loreLines = ShopItemMatcher.extractLoreLines(stack, 8);
+            double[] prices = ShopItemMatcher.parsePricesFromLore(entry.loreLines);
+            entry.buyPrice = prices[0];
+            entry.sellPrice = prices[1];
             entry.updatedAtEpochMs = now;
             result.add(entry);
         }
