@@ -928,7 +928,6 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return false;
     }
 
-    /** 打开本插件自己的配置页；仍留在新界面里，不跳回旧布局。 */
     private void openConfig(BaseModule module) {
         // HostScreens.open 会把当前屏设成 parent，宿主在 onClose 里把 setScreen 重定向回 parent，
         // 所以"返回"不用自己管。

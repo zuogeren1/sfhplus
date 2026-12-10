@@ -5,12 +5,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
-/**
- * 字符串型配置的候选值注册表：键是配置完整路径（如 {@code custom-model.model}），值是候选列表提供者。
- *
- * <p>枚举型配置自带 {@code getEnumConstants()}，但字符串型的候选往往来自运行时扫描，
- * 需要模块主动注册；宿主配置页注入与各个新界面风格共用这张表，避免任何业务模块反向耦合具体界面。
- */
 public final class StringChoicesRegistry {
     private static final Map<String, Supplier<List<String>>> REGISTRY = new ConcurrentHashMap<>();
 

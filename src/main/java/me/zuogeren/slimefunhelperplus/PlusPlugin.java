@@ -72,7 +72,6 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Render", FriendWine::new);
         // 扩展快捷栏：多栏展示 + 滚轮切栏换手，挂 Inv 组
         registerInto(context, "Inv", HotbarModule::new);
-        // 新界面：壳子和配置都是插件自己的，但注册成模块才能在列表里看到 / 开关
         registerInto(context, "Tasks", NewClickGui::new);
         // 插件统一设置：管理跨模块公共配置（如模块命名语言）
         registerInto(context, "Tasks", PluginSettingsModule::new);
