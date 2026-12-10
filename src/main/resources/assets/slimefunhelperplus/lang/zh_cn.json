@@ -270,5 +270,11 @@
   "widget.gui-settings.slider.slider_color.alpha": "滑动条不透明度",
   "widget.gui-settings.selector-tab.selected_color.alpha": "选中背景不透明度",
   "widget.gui-settings.selector-tab.hover_color.alpha": "悬停背景不透明度",
-  "widget.gui-settings.selector-tab.normal_color.alpha": "普通背景不透明度"
+  "widget.gui-settings.selector-tab.normal_color.alpha": "普通背景不透明度",
+  "menu.action_picker.sfhplus": "SlimeFunHelper+ 界面",
+  "sfhplus.quickmenu.picker.title": "选择 SlimeFunHelper+ 界面",
+  "sfhplus.quickmenu.screen.open_shop_panel": "ShopHelper: 打开商店面板",
+  "sfhplus.quickmenu.screen.open_new_click_gui": "打开 NewClickGui",
+  "sfhplus.quickmenu.screen.open_model_picker": "CustomModel: 打开模型选择界面",
+  "sfhplus.quickmenu.screen.open_model_roulette": "CustomModel: 打开动作轮盘界面"
 }

@@ -270,5 +270,11 @@
   "widget.gui-settings.slider.slider_color.alpha": "Slider opacity",
   "widget.gui-settings.selector-tab.selected_color.alpha": "Selected opacity",
   "widget.gui-settings.selector-tab.hover_color.alpha": "Hover opacity",
-  "widget.gui-settings.selector-tab.normal_color.alpha": "Normal opacity"
+  "widget.gui-settings.selector-tab.normal_color.alpha": "Normal opacity",
+  "menu.action_picker.sfhplus": "SlimeFunHelper+ GUI",
+  "sfhplus.quickmenu.picker.title": "Select SlimeFunHelper+ GUI",
+  "sfhplus.quickmenu.screen.open_shop_panel": "ShopHelper: Open Shop Panel",
+  "sfhplus.quickmenu.screen.open_new_click_gui": "Open NewClickGui",
+  "sfhplus.quickmenu.screen.open_model_picker": "CustomModel: Open Model Picker",
+  "sfhplus.quickmenu.screen.open_model_roulette": "CustomModel: Open Action Roulette"
 }

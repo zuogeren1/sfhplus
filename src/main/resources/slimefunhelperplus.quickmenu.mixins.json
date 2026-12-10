@@ -1,0 +1,16 @@
+{
+	"required": false,
+	"minVersion": "0.8",
+	"package": "me.zuogeren.slimefunhelperplus.module.quickmenu.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"plugin": "me.zuogeren.slimefunhelperplus.module.quickmenu.mixin.QuickMenuMixinPlugin",
+	"client": [
+		"QuickMenuCommandActionMixin",
+		"QuickMenuActionJsonMixin",
+		"QuickMenuActionPickerMixin",
+		"QuickMenuActionListEditorMixin"
+	],
+	"injectors": {
+		"defaultRequire": 0
+	}
+}
