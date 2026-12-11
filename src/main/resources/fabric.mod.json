@@ -15,6 +15,9 @@
 		],
 		"slimefunhelper": [
 			"me.zuogeren.slimefunhelperplus.PlusPlugin"
+		],
+		"jei_mod_plugin": [
+			"me.zuogeren.slimefunhelperplus.module.shophelper.jei.ShopHelperJeiPlugin"
 		]
 	},
 	"mixins": [
@@ -23,7 +26,8 @@
 		"slimefunhelperplus.render.mixins.json",
 		"slimefunhelperplus.carbon.mixins.json",
 		"slimefunhelperplus.model.mixins.json",
-		"slimefunhelperplus.quickmenu.mixins.json"
+		"slimefunhelperplus.quickmenu.mixins.json",
+		"slimefunhelperplus.litematica.mixins.json"
 	],
 	"depends": {
 		"fabricloader": ">=0.19.5",

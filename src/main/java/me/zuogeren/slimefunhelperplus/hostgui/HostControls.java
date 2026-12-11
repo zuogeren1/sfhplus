@@ -11,6 +11,7 @@ import me.matl114.gui.basic.ElementHandler;
 import me.matl114.gui.basic.ExecutableWidget;
 import me.matl114.gui.basic.SubScreenWidget;
 import me.matl114.gui.elements.IconElement;
+import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.managers.config.Ref;
 import me.matl114.managers.input.KeyCode;
 import me.matl114.renderer.TextRenderers;
@@ -19,7 +20,9 @@ import me.matl114.utils.config.AttrKeyValue;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
@@ -38,7 +41,7 @@ public final class HostControls {
      * <p>无边框是自绘界面的前提：边框、聚焦环、底色都在外部绘制，留着原版边框会与自绘框错开一像素。
      */
     public static EditBox editBox(int x, int y, int w, int maxLength, String hint) {
-        EditBox box = new EditBox(Minecraft.getInstance().font, x, y, w, 9, Component.empty());
+        EditBox box = new ClearableEditBox(Minecraft.getInstance().font, x, y, w, 9, Component.empty());
         box.setBordered(false);
         box.setMaxLength(maxLength);
         if (hint != null && !hint.isEmpty()) {
@@ -49,7 +52,7 @@ public final class HostControls {
 
     /** 同上，但提示文案已经是 {@link Component}（走翻译键时用这个）。 */
     public static EditBox editBoxText(int x, int y, int w, int maxLength, Component hint) {
-        EditBox box = new EditBox(Minecraft.getInstance().font, x, y, w, 9, Component.empty());
+        EditBox box = new ClearableEditBox(Minecraft.getInstance().font, x, y, w, 9, Component.empty());
         box.setBordered(false);
         box.setMaxLength(maxLength);
         if (hint != null) {
@@ -69,6 +72,29 @@ public final class HostControls {
         box.setBordered(false);
         box.setMaxLength(maxLength);
         return box;
+    }
+
+    /** 若右键命中输入框（含自绘外框的上下留白），清空当前文本并聚焦该框。 */
+    public static boolean tryRightClickClear(EditBox box, double mouseX, double mouseY, int padX, int padY) {
+        if (box == null || !box.isActive() || !box.isVisible()) {
+            return false;
+        }
+        if (mouseX < box.getX() - padX
+                || mouseX >= box.getX() + box.getWidth() + padX
+                || mouseY < box.getY() - padY
+                || mouseY >= box.getY() + box.getHeight() + padY) {
+            return false;
+        }
+        if (!box.getValue().isEmpty()) {
+            box.setValue("");
+        }
+        Screen screen = ClientUtils.getScreen();
+        if (screen != null) {
+            screen.setFocused(box);
+        } else {
+            box.setFocused(true);
+        }
+        return true;
     }
 
     /**
@@ -171,7 +197,22 @@ public final class HostControls {
         return font != null ? font : Minecraft.getInstance().font;
     }
 
-    private static final class SubmitBox extends EditBox {
+    private static class ClearableEditBox extends EditBox {
+        ClearableEditBox(Font font, int x, int y, int width, int height, Component message) {
+            super(font, x, y, width, height, message);
+        }
+
+        @Override
+        public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+            int button = KeyCode.toGlfwMouseButton(event.button());
+            if (button == 1 && tryRightClickClear(this, event.x(), event.y(), 3, 4)) {
+                return true;
+            }
+            return super.mouseClicked(event, doubleClick);
+        }
+    }
+
+    private static final class SubmitBox extends ClearableEditBox {
         private final Runnable submit;
 
         SubmitBox(Font font, int x, int y, int width, int height, Component message, Runnable submit) {

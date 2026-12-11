@@ -46,6 +46,10 @@
   "shop-helper.sell-items.tooltips": "Vanilla items for the custom sell filter (Slimefun or custom items can be added per server via !!shophelper selllist add)",
   "shop-helper.silent-mode": "Silent Window Mode",
   "shop-helper.silent-mode.tooltips": "Hide server chest screens while running automated shop tasks",
+  "shop-helper.auto-pack-shulker": "Auto-Pack Empty Shulker",
+  "shop-helper.auto-pack-shulker.tooltips": "When enabled during bulk buying, places an empty shulker box nearby when inventory is full, silently deposits bought items, and resumes buying (empty boxes only, not auto-mined)",
+  "shop-helper.shulker-pack-delay-ticks": "Shulker Pack Delay (ticks)",
+  "shop-helper.shulker-pack-delay-ticks.tooltips": "Delay in ticks between stack transfers into the shulker box (0 = same-tick burst deposit; raise to 1-10 if the server rate-limits container clicks)",
   "shop-helper.click-delay-ticks": "Click Delay (ticks)",
   "shop-helper.click-delay-ticks.tooltips": "Ticks to wait after server container sync before sending the next click",
   "shop-helper.response-timeout-ticks": "Response Timeout (ticks)",
@@ -276,5 +280,8 @@
   "sfhplus.quickmenu.screen.open_shop_panel": "ShopHelper: Open Shop Panel",
   "sfhplus.quickmenu.screen.open_new_click_gui": "Open NewClickGui",
   "sfhplus.quickmenu.screen.open_model_picker": "CustomModel: Open Model Picker",
-  "sfhplus.quickmenu.screen.open_model_roulette": "CustomModel: Open Action Roulette"
+  "sfhplus.quickmenu.screen.open_model_roulette": "CustomModel: Open Action Roulette",
+  "sfhplus.litematica.button.shop_buy": "Shop Fill",
+  "sfhplus.litematica.button.shop_buy.tooltip": "Select missing schematic materials available in ShopHelper cache and buy them silently",
+  "sfhplus.litematica.buy_screen.title": "Material List · Shop Fill"
 }

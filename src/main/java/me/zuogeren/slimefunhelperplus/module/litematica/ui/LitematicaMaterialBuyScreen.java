@@ -1,0 +1,1325 @@
+package me.zuogeren.slimefunhelperplus.module.litematica.ui;
+
+import fi.dy.masa.litematica.materials.MaterialListBase;
+import fi.dy.masa.litematica.materials.MaterialListEntry;
+import fi.dy.masa.litematica.materials.MaterialListUtils;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import me.matl114.gui.GenericScreen;
+import me.matl114.hacks.utils.ClientUtils;
+import me.matl114.managers.Tasks;
+import me.matl114.utils.Debug;
+import me.matl114.versioned.api.VDrawContext;
+import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
+import me.zuogeren.slimefunhelperplus.module.shophelper.ShopHelperModule;
+import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
+import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerProfile;
+import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerStore;
+import me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker;
+import me.zuogeren.slimefunhelperplus.module.shophelper.SilentShopEngine;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopMaterialStock;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipeIndex;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner;
+import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
+import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * 投影（Litematica）缺失材料商店补购选择界面。
+ *
+ * <p>排序与分区：
+ * <ol>
+ *   <li>顶部：当前服商店缓存直售的可购物品（默认勾选）；
+ *   <li>中下：商店无直售但可通过 JEI/配方书购买原料自动合成的物品（默认勾选）；
+ *   <li>最底部：商店中不存在且无法由商店原料合成的物品（置灰不可选并提示「商店中不存在」）。
+ * </ol>
+ */
+public class LitematicaMaterialBuyScreen extends GenericScreen {
+    private static final int PANEL_W = 460;
+    private static final int PANEL_H = 276;
+    private static final int VEIL = 0x90000000;
+
+    private static final int SEARCH_X = 10;
+    private static final int TOOLBAR_Y = 30;
+    private static final int SEARCH_W = 114;
+    private static final int TOOL_H = 18;
+    private static final int SEL_ALL_X = 128;
+    private static final int SEL_NONE_X = 161;
+    private static final int SEL_BTN_W = 30;
+    private static final int SHULKER_BTN_X = 195;
+    private static final int SHULKER_BTN_W = 126;
+    private static final int PROBE_BTN_X = 325;
+    private static final int PROBE_BTN_W = 62;
+    private static final int SCAN_BTN_X = 391;
+    private static final int SCAN_BTN_W = 59;
+
+    private static final int LIST_X = 10;
+    private static final int LIST_Y = 54;
+    private static final int LIST_W = 440;
+    private static final int ROW_H = 28;
+    private static final int TREE_ROW_H = 20;
+    private static final int TREE_INDENT = 14;
+    private static final int LIST_H = 180;
+
+    private static final int CHECK_REL_X = 6;
+    private static final int CHECK_SIZE = 12;
+    private static final int EXPAND_REL_X = 228;
+    private static final int EXPAND_BTN_W = 16;
+    private static final int MINUS_REL_X = 248;
+    private static final int QTY_BOX_REL_X = 264;
+    private static final int QTY_BOX_W = 42;
+    private static final int PLUS_REL_X = 308;
+    private static final int PLUS64_REL_X = 324;
+    private static final int STEP_BTN_W = 14;
+    private static final int STEP64_BTN_W = 24;
+
+    private static final int FOOTER_Y = 242;
+    private static final int BACK_X = 326;
+    private static final int BACK_W = 48;
+    private static final int BUY_X = 378;
+    private static final int BUY_W = 72;
+    private static final int FOOTER_H = 22;
+
+    private enum RowKind {
+        DIRECT_SHOP,
+        CRAFT_FROM_RAW,
+        UNAVAILABLE
+    }
+
+    private static final class MaterialRow {
+        final RowKind kind;
+        final ItemStack sample;
+        final String cacheKey;
+        @Nullable final ShopServerProfile.CachedShopItem cached;
+        final String displayName;
+        final int shortage;
+        final int available;
+        boolean selected;
+        boolean treeExpanded;
+        int buyAmount;
+        int shulkerReuseAmount;
+        @Nullable ShopRecipePlanner.CraftPlan craftPlan;
+
+        MaterialRow(
+                RowKind kind,
+                ItemStack sample,
+                String cacheKey,
+                @Nullable ShopServerProfile.CachedShopItem cached,
+                String displayName,
+                int shortage,
+                int available,
+                @Nullable ShopRecipePlanner.CraftPlan craftPlan) {
+            this.kind = kind;
+            this.sample = sample.copyWithCount(1);
+            this.cacheKey = cacheKey;
+            this.cached = cached;
+            this.displayName = displayName;
+            this.shortage = shortage;
+            this.available = available;
+            this.selected = kind != RowKind.UNAVAILABLE;
+            this.treeExpanded = kind == RowKind.CRAFT_FROM_RAW;
+            this.buyAmount = shortage;
+            this.craftPlan = craftPlan;
+        }
+
+        int netDirectBuyAmount() {
+            return Math.max(0, buyAmount - shulkerReuseAmount);
+        }
+    }
+
+    private record DisplayEntry(
+            MaterialRow row,
+            @Nullable ShopRecipePlanner.PlanNode treeNode,
+            int depth,
+            boolean isLast,
+            boolean[] ancestorLast) {
+        boolean isTreeNode() {
+            return treeNode != null;
+        }
+
+        int height() {
+            return treeNode != null ? TREE_ROW_H : ROW_H;
+        }
+    }
+
+    private record VisibleSlot(int index, DisplayEntry entry, int relY, int height) {}
+
+    private final Screen parentScreen;
+    private final MaterialListBase materialList;
+    private final EfCanvas.Palette pal = EfCanvas.palette(NewClickGui.settings().light());
+
+    private final List<MaterialRow> allRows = new ArrayList<>();
+    private final List<MaterialRow> filteredRows = new ArrayList<>();
+    private final List<DisplayEntry> displayEntries = new ArrayList<>();
+    private final Map<MaterialRow, EditBox> rowQtyBoxes = new LinkedHashMap<>();
+
+    @Nullable private ShopRecipePlanner planner;
+    private ShopMaterialStock baseStock = ShopMaterialStock.empty();
+    private int panelX;
+    private int panelY;
+    private EditBox searchBox;
+    private String query = "";
+    private int scrollOffset = 0;
+    private int directCount = 0;
+    private int craftableCount = 0;
+    private int unavailableCount = 0;
+    private int emptyShulkerCount = 0;
+    private int unpricedProbeCount = 0;
+    private int totalProbeCount = 0;
+    private String serverKey = "local";
+    private int totalCachedCount = 0;
+    private boolean jeiAvailable = false;
+
+    public LitematicaMaterialBuyScreen(Screen parentScreen, MaterialListBase materialList) {
+        super(Component.translatable("sfhplus.litematica.buy_screen.title"), PANEL_W, PANEL_H);
+        this.parentScreen = parentScreen;
+        this.materialList = materialList;
+        loadMissingEntries();
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {}
+
+    @Override
+    protected void init0() {
+        super.init0();
+        this.x = 0;
+        this.y = 0;
+        this.panelX = Math.max(0, (this.width - PANEL_W) / 2);
+        this.panelY = Math.max(0, (this.height - PANEL_H) / 2);
+    }
+
+    @Override
+    protected void refreshWidgets() {
+        super.refreshWidgets();
+        EfWidget.of(0, 0, this.width, this.height, this::paint)
+                .click(this::click)
+                .scroll(this::wheel)
+                .addTo(this);
+        if (this.searchBox != null) {
+            this.removeWidget(this.searchBox);
+        }
+        this.searchBox = HostControls.editBoxText(
+                panelX + SEARCH_X + 5,
+                panelY + TOOLBAR_Y + 5,
+                SEARCH_W - 10,
+                48,
+                Component.literal("筛选缺失材料（名称/拼音/ID）"));
+        this.searchBox.setTextColor(pal.ink());
+        HostControls.setValueQuietly(this.searchBox, query, this::onSearchChanged);
+        this.addRenderableWidget(this.searchBox);
+        this.rowQtyBoxes.clear();
+        syncRowQtyBoxes();
+    }
+
+    private void syncRowQtyBoxes() {
+        List<VisibleSlot> visible = computeVisibleSlots();
+        Map<MaterialRow, Integer> targetBoxY = new LinkedHashMap<>();
+        for (VisibleSlot slot : visible) {
+            DisplayEntry entry = slot.entry();
+            if (entry.isTreeNode() || entry.row().kind == RowKind.UNAVAILABLE) {
+                continue;
+            }
+            targetBoxY.put(entry.row(), panelY + slot.relY() + 10);
+        }
+
+        List<MaterialRow> toRemove = new ArrayList<>();
+        for (MaterialRow existing : rowQtyBoxes.keySet()) {
+            if (!targetBoxY.containsKey(existing)) {
+                toRemove.add(existing);
+            }
+        }
+        for (MaterialRow rem : toRemove) {
+            EditBox old = rowQtyBoxes.remove(rem);
+            if (old != null) {
+                this.removeWidget(old);
+            }
+        }
+
+        for (Map.Entry<MaterialRow, Integer> e : targetBoxY.entrySet()) {
+            MaterialRow row = e.getKey();
+            int boxY = e.getValue();
+            EditBox existing = rowQtyBoxes.get(row);
+            if (existing != null) {
+                if (existing.getY() != boxY) {
+                    existing.setY(boxY);
+                }
+            } else {
+                EditBox box = HostControls.editBox(
+                        panelX + LIST_X + QTY_BOX_REL_X + 3,
+                        boxY,
+                        QTY_BOX_W - 6,
+                        6,
+                        "1");
+                box.setTextColor(pal.ink());
+                attachRowQtyResponder(box, row);
+                this.addRenderableWidget(box);
+                rowQtyBoxes.put(row, box);
+            }
+        }
+    }
+
+    private void attachRowQtyResponder(EditBox box, MaterialRow row) {
+        HostControls.setValueQuietly(box, String.valueOf(row.buyAmount), text -> {
+            int parsed = parsePositiveInt(text, 0);
+            if (parsed > 0) {
+                updateRowBuyAmount(row, parsed);
+            }
+        });
+    }
+
+    private void updateRowBuyAmount(MaterialRow row, int amount) {
+        row.buyAmount = Math.max(1, Math.min(999999, amount));
+        if (row.kind != RowKind.UNAVAILABLE && !row.selected) {
+            row.selected = true;
+        }
+        recomputeAllocations();
+    }
+
+    private void recomputeAllocations() {
+        ShopMaterialStock work = baseStock.copy();
+        for (MaterialRow row : allRows) {
+            if (!row.selected || row.kind == RowKind.UNAVAILABLE || row.buyAmount <= 0) {
+                continue;
+            }
+            allocateRowFromStock(row, work);
+        }
+        for (MaterialRow row : allRows) {
+            if (row.selected || row.kind == RowKind.UNAVAILABLE || row.buyAmount <= 0) {
+                continue;
+            }
+            allocateRowFromStock(row, work.copy());
+        }
+        rebuildDisplayEntries();
+        syncRowQtyBoxes();
+    }
+
+    private void allocateRowFromStock(MaterialRow row, ShopMaterialStock stock) {
+        if (row.kind == RowKind.DIRECT_SHOP) {
+            ShopMaterialStock.ConsumeResult res = stock.consume(
+                    row.sample, row.cacheKey, row.buyAmount, false, true);
+            row.shulkerReuseAmount = res.shulkerTaken();
+        } else if (row.kind == RowKind.CRAFT_FROM_RAW && planner != null) {
+            row.craftPlan = planner.planSingle(row.sample, row.buyAmount, stock, true);
+        }
+    }
+
+    private void loadMissingEntries() {
+        allRows.clear();
+        directCount = 0;
+        craftableCount = 0;
+        unavailableCount = 0;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.player != null && materialList != null) {
+            MaterialListUtils.updateAvailableCounts(materialList.getMaterialsAll(), mc.player);
+        }
+        emptyShulkerCount = ShopShulkerPacker.countEmptyShulkerBoxes(mc);
+        jeiAvailable = ShopRecipeIndex.isJeiRuntimeAvailable();
+
+        ShopHelperModule module = ShopHelperModule.INSTANCE;
+        if (module == null || materialList == null) {
+            this.baseStock = ShopMaterialStock.empty();
+            applyFilter();
+            return;
+        }
+        ShopServerStore store = module.getStore();
+        ShopServerProfile profile = store.getCurrentProfile();
+        this.serverKey = profile.serverKey;
+        this.totalCachedCount = profile.catalog.size();
+        this.planner = new ShopRecipePlanner(profile, ShopRecipeIndex.collectCraftingRecipes(mc));
+
+        List<MaterialRow> directRows = new ArrayList<>();
+        List<MaterialRow> craftRows = new ArrayList<>();
+        List<MaterialRow> unavailableRows = new ArrayList<>();
+
+        int multiplier = Math.max(1, materialList.getMultiplier());
+        List<MaterialListEntry> missing = materialList.getMaterialsMissingOnly(true);
+        Map<String, Integer> reservedLooseByKey = new LinkedHashMap<>();
+        for (MaterialListEntry entry : missing) {
+            if (entry == null || entry.getStack() == null || entry.getStack().isEmpty()) {
+                continue;
+            }
+            int targetMissing = multiplier == 1
+                    ? entry.getCountMissing()
+                    : entry.getCountTotal() * multiplier;
+            int reserved = Math.min(Math.max(0, targetMissing), Math.max(0, entry.getCountAvailable()));
+            if (reserved > 0) {
+                String k = ShopItemMatcher.toCacheKey(entry.getStack());
+                if (!k.isEmpty()) {
+                    reservedLooseByKey.merge(k, reserved, Integer::sum);
+                }
+            }
+        }
+        this.baseStock = ShopMaterialStock.capture(mc, reservedLooseByKey);
+        ShopMaterialStock scanStock = this.baseStock.copy();
+
+        for (MaterialListEntry entry : missing) {
+            if (entry == null || entry.getStack() == null || entry.getStack().isEmpty()) {
+                continue;
+            }
+            int targetMissing = multiplier == 1
+                    ? entry.getCountMissing()
+                    : entry.getCountTotal() * multiplier;
+            int shortage = Math.max(0, targetMissing - entry.getCountAvailable());
+            if (shortage <= 0) {
+                continue;
+            }
+            String cacheKey = ShopItemMatcher.toCacheKey(entry.getStack());
+            ShopServerProfile.CachedShopItem cached =
+                    ShopRecipePlanner.findBuyableInShop(profile, entry.getStack());
+            if (cached != null) {
+                String name = cached.displayName != null && !cached.displayName.isBlank()
+                        ? cached.displayName
+                        : ShopItemMatcher.displayLabel(entry.getStack());
+                directRows.add(new MaterialRow(
+                        RowKind.DIRECT_SHOP,
+                        entry.getStack(),
+                        cacheKey,
+                        cached,
+                        name,
+                        shortage,
+                        entry.getCountAvailable(),
+                        null));
+                directCount++;
+                continue;
+            }
+
+            ShopRecipePlanner.CraftPlan plan = planner.planSingle(entry.getStack(), shortage, scanStock, true);
+            String fallbackName = ShopItemMatcher.displayLabel(entry.getStack());
+            if (plan != null) {
+                craftRows.add(new MaterialRow(
+                        RowKind.CRAFT_FROM_RAW,
+                        entry.getStack(),
+                        cacheKey,
+                        null,
+                        fallbackName,
+                        shortage,
+                        entry.getCountAvailable(),
+                        plan));
+                craftableCount++;
+            } else {
+                unavailableRows.add(new MaterialRow(
+                        RowKind.UNAVAILABLE,
+                        entry.getStack(),
+                        cacheKey,
+                        null,
+                        fallbackName,
+                        shortage,
+                        entry.getCountAvailable(),
+                        null));
+                unavailableCount++;
+            }
+        }
+
+        // 商店有售 -> 可买料/复用材料自动合成 -> 商店中不存在（最底部）
+        allRows.addAll(directRows);
+        allRows.addAll(craftRows);
+        allRows.addAll(unavailableRows);
+        recomputeAllocations();
+        applyFilter();
+    }
+
+    private void onSearchChanged(String text) {
+        this.query = text == null ? "" : text;
+        applyFilter();
+        syncRowQtyBoxes();
+    }
+
+    private void applyFilter() {
+        filteredRows.clear();
+        String trimmed = query == null ? "" : query.trim();
+        for (MaterialRow row : allRows) {
+            if (trimmed.isEmpty() || matchesRowSearch(row, trimmed)) {
+                filteredRows.add(row);
+            }
+        }
+        rebuildDisplayEntries();
+    }
+
+    private static boolean matchesRowSearch(MaterialRow row, String needle) {
+        if (HostControls.nameMatch(row.displayName, needle) || HostControls.nameMatch(row.cacheKey, needle)) {
+            return true;
+        }
+        if (row.craftPlan != null) {
+            return matchesNodeSearch(row.craftPlan.treeChildren(), needle);
+        }
+        return false;
+    }
+
+    private static boolean matchesNodeSearch(List<ShopRecipePlanner.PlanNode> nodes, String needle) {
+        for (ShopRecipePlanner.PlanNode node : nodes) {
+            String label = nodeLabel(node);
+            if (HostControls.nameMatch(label, needle) || HostControls.nameMatch(node.cacheKey(), needle)) {
+                return true;
+            }
+            if (!node.children().isEmpty() && matchesNodeSearch(node.children(), needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void rebuildDisplayEntries() {
+        displayEntries.clear();
+        for (MaterialRow row : filteredRows) {
+            displayEntries.add(new DisplayEntry(row, null, 0, false, new boolean[0]));
+            if (row.kind == RowKind.CRAFT_FROM_RAW
+                    && row.treeExpanded
+                    && row.craftPlan != null
+                    && !row.craftPlan.treeChildren().isEmpty()) {
+                appendTreeEntries(row, row.craftPlan.treeChildren(), 1, new boolean[0]);
+            }
+        }
+        int maxScroll = maxScrollOffset();
+        scrollOffset = Math.max(0, Math.min(scrollOffset, maxScroll));
+        this.unpricedProbeCount = collectPriceProbeTargets(true).size();
+        this.totalProbeCount = collectPriceProbeTargets(false).size();
+    }
+
+    private void appendTreeEntries(
+            MaterialRow owner,
+            List<ShopRecipePlanner.PlanNode> children,
+            int depth,
+            boolean[] ancestorLast) {
+        for (int i = 0; i < children.size(); i++) {
+            ShopRecipePlanner.PlanNode child = children.get(i);
+            boolean isLast = (i == children.size() - 1);
+            displayEntries.add(new DisplayEntry(owner, child, depth, isLast, ancestorLast));
+            if (!child.children().isEmpty()) {
+                boolean[] nextAncestors = new boolean[ancestorLast.length + 1];
+                System.arraycopy(ancestorLast, 0, nextAncestors, 0, ancestorLast.length);
+                nextAncestors[ancestorLast.length] = isLast;
+                appendTreeEntries(owner, child.children(), depth + 1, nextAncestors);
+            }
+        }
+    }
+
+    private int maxScrollOffset() {
+        if (displayEntries.isEmpty()) {
+            return 0;
+        }
+        int used = 0;
+        int start = displayEntries.size();
+        for (int i = displayEntries.size() - 1; i >= 0; i--) {
+            int h = displayEntries.get(i).height();
+            if (used + h > LIST_H) {
+                break;
+            }
+            used += h;
+            start = i;
+        }
+        return Math.min(start, displayEntries.size() - 1);
+    }
+
+    private List<VisibleSlot> computeVisibleSlots() {
+        List<VisibleSlot> slots = new ArrayList<>();
+        int curY = 0;
+        for (int i = scrollOffset; i < displayEntries.size(); i++) {
+            DisplayEntry entry = displayEntries.get(i);
+            int h = entry.height();
+            if (curY + h > LIST_H) {
+                break;
+            }
+            slots.add(new VisibleSlot(i, entry, LIST_Y + curY, h));
+            curY += h;
+        }
+        return slots;
+    }
+
+    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+        EfCanvas.fill(ctx, 0, 0, this.width, this.height, VEIL);
+        int px = panelX;
+        int py = panelY;
+        EfCanvas.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
+        EfCanvas.fill(ctx, px, py, PANEL_W, 1, pal.rule());
+        EfCanvas.fill(ctx, px, py + PANEL_H - 1, PANEL_W, 1, pal.rule());
+
+        String titleStr = "投影缺失材料 · 商店补购";
+        EfCanvas.text(ctx, titleStr, px + 10, py + 10, pal.ink());
+        String summary = "直售 "
+                + directCount
+                + " · 可合成 "
+                + craftableCount
+                + " · 无售 "
+                + unavailableCount
+                + " | "
+                + serverKey;
+        EfCanvas.text(ctx, summary, px + PANEL_W - 10 - EfCanvas.textWidth(summary), py + 10, pal.ink2());
+
+        int relX = mouseX - px;
+        int relY = mouseY - py;
+        EfCanvas.cutFill(
+                ctx,
+                px + SEARCH_X,
+                py + TOOLBAR_Y,
+                SEARCH_W,
+                TOOL_H,
+                pal.panel(),
+                pal.cut(),
+                EfCanvas.Corner.BR);
+        paintToolbarButton(
+                ctx, px + SEL_ALL_X, py + TOOLBAR_Y, SEL_BTN_W, TOOL_H, "全选", false,
+                inside(relX, relY, SEL_ALL_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H));
+        paintToolbarButton(
+                ctx, px + SEL_NONE_X, py + TOOLBAR_Y, SEL_BTN_W, TOOL_H, "全不", false,
+                inside(relX, relY, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H));
+
+        boolean shulkerOn = ShopHelperModule.INSTANCE != null && ShopHelperModule.INSTANCE.autoPackShulker.get();
+        String shulkerTxt = "潜影盒暂存: " + (shulkerOn ? "开" : "关") + " (空×" + emptyShulkerCount + ")";
+        paintToolbarButton(
+                ctx, px + SHULKER_BTN_X, py + TOOLBAR_Y, SHULKER_BTN_W, TOOL_H, shulkerTxt, shulkerOn,
+                inside(relX, relY, SHULKER_BTN_X, TOOLBAR_Y, SHULKER_BTN_W, TOOL_H));
+        String probeTxt = unpricedProbeCount > 0 ? "查价(" + unpricedProbeCount + ")" : "一键查价";
+        paintToolbarButton(
+                ctx, px + PROBE_BTN_X, py + TOOLBAR_Y, PROBE_BTN_W, TOOL_H, probeTxt, false,
+                inside(relX, relY, PROBE_BTN_X, TOOLBAR_Y, PROBE_BTN_W, TOOL_H));
+        paintToolbarButton(
+                ctx, px + SCAN_BTN_X, py + TOOLBAR_Y, SCAN_BTN_W, TOOL_H, "扫描商店", false,
+                inside(relX, relY, SCAN_BTN_X, TOOLBAR_Y, SCAN_BTN_W, TOOL_H));
+
+        paintList(ctx, px, py, relX, relY);
+        paintFooter(ctx, px, py, relX, relY);
+        paintTooltip(ctx, mouseX, mouseY, relX, relY);
+    }
+
+    private void paintList(VDrawContext ctx, int px, int py, int relX, int relY) {
+        EfCanvas.fill(ctx, px + LIST_X, py + LIST_Y, LIST_W, LIST_H, pal.panel());
+        if (filteredRows.isEmpty()) {
+            String msg;
+            if (totalCachedCount == 0 && directCount == 0 && craftableCount == 0 && unavailableCount == 0) {
+                msg = "当前投影已无缺失材料";
+            } else if (totalCachedCount == 0) {
+                msg = "当前服务器商店缓存为空，请先点击右上角「扫描商店」或手动浏览 /shop";
+            } else {
+                msg = "没有符合筛选条件的缺失材料";
+            }
+            List<String> wrapped = EfCanvas.wrap(msg, LIST_W - 40);
+            int ty = py + LIST_Y + Math.max(20, (LIST_H - wrapped.size() * 12) / 2);
+            for (String line : wrapped) {
+                EfCanvas.text(ctx, line, px + LIST_X + (LIST_W - EfCanvas.textWidth(line)) / 2, ty, pal.ink2());
+                ty += 12;
+            }
+            return;
+        }
+
+        List<VisibleSlot> visible = computeVisibleSlots();
+        for (VisibleSlot slot : visible) {
+            DisplayEntry entry = slot.entry();
+            if (entry.isTreeNode()) {
+                paintTreeNodeRow(ctx, px, py, relX, relY, slot);
+                continue;
+            }
+            MaterialRow row = entry.row();
+            int rx = px + LIST_X;
+            int ry = py + slot.relY();
+            int rowRelY = slot.relY();
+            boolean rowHover = inside(relX, relY, LIST_X, rowRelY, LIST_W - 8, ROW_H - 1);
+            int rowBg;
+            if (row.kind == RowKind.UNAVAILABLE) {
+                rowBg = 0xFF1A1A1D;
+            } else if (row.selected) {
+                rowBg = rowHover ? 0xFF283121 : 0xFF22291D;
+            } else {
+                rowBg = rowHover ? 0xFF2A2A2E : pal.chip();
+            }
+            EfCanvas.fill(ctx, rx + 1, ry + 1, LIST_W - 10, ROW_H - 2, rowBg);
+
+            // 复选框（商店中不存在的项禁用并置灰）
+            int cx = rx + CHECK_REL_X;
+            int cy = ry + (ROW_H - CHECK_SIZE) / 2;
+            if (row.kind == RowKind.UNAVAILABLE) {
+                EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, 0xFF2A2A2E);
+                EfCanvas.text(ctx, "×", cx + 3, cy + 2, 0xFF885555);
+            } else {
+                EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, row.selected ? pal.signal() : 0xFF3A3A3A);
+                if (row.selected) {
+                    EfCanvas.text(ctx, "✓", cx + 2, cy + 2, pal.onSignal());
+                }
+            }
+
+            ctx.drawItem(row.sample, rx + 24, ry + 6, 0, 0);
+            boolean hasTree = row.kind == RowKind.CRAFT_FROM_RAW
+                    && row.craftPlan != null
+                    && !row.craftPlan.treeChildren().isEmpty();
+            int textMaxW = row.kind == RowKind.UNAVAILABLE ? 270 : (hasTree ? 178 : 198);
+            String title = trimToWidth(row.displayName, textMaxW);
+            int titleColor = row.kind == RowKind.UNAVAILABLE
+                    ? 0xFF8A8A8E
+                    : (row.selected ? pal.ink() : pal.ink2());
+            EfCanvas.text(ctx, title, rx + 44, ry + 4, titleColor);
+
+            String sub;
+            int subColor = pal.ink2();
+            if (hasTree) {
+                int rawKinds = row.craftPlan.rawNeeds().size();
+                int reuseKinds = row.craftPlan.reuseNeeds().size();
+                if (rawKinds == 0 && reuseKinds > 0) {
+                    sub = "缺 " + row.shortage + " · 复用 " + reuseKinds + " 种库存材料";
+                    subColor = 0xFF6AE89E;
+                } else if (reuseKinds > 0) {
+                    sub = "缺 " + row.shortage + " · 复用" + reuseKinds + "+买" + rawKinds + "种";
+                    subColor = 0xFF66D4E8;
+                } else {
+                    sub = "缺 " + row.shortage + " · 原料 " + rawKinds + " 种";
+                    subColor = 0xFF66D4E8;
+                }
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan == null) {
+                sub = "库存复用材料已被上方勾选项占用";
+                subColor = 0xFFE8A866;
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan != null) {
+                sub = "缺 " + row.shortage + " · 潜影盒取出 " + row.craftPlan.expectedProduced() + " 个";
+                subColor = 0xFF6AE89E;
+            } else if (row.kind == RowKind.DIRECT_SHOP && row.shulkerReuseAmount > 0) {
+                int netBuy = row.netDirectBuyAmount();
+                sub = netBuy == 0
+                        ? "缺 " + row.shortage + " · 潜影盒已有 ×" + row.shulkerReuseAmount
+                        : "缺 " + row.shortage + " · 取盒" + row.shulkerReuseAmount + "+买" + netBuy;
+                subColor = netBuy == 0 ? 0xFF6AE89E : 0xFF8CD6E8;
+            } else {
+                sub = "缺 " + row.shortage + " 个 · 背包已有 " + row.available + " 个";
+            }
+            EfCanvas.text(ctx, trimToWidth(sub, textMaxW), rx + 44, ry + 16, subColor);
+
+            if (row.kind == RowKind.UNAVAILABLE) {
+                String missingTag = "商店中不存在";
+                EfCanvas.text(
+                        ctx,
+                        missingTag,
+                        rx + LIST_W - 16 - EfCanvas.textWidth(missingTag),
+                        ry + 10,
+                        0xFFD46A6A);
+                continue;
+            }
+
+            if (hasTree) {
+                paintToolbarButton(
+                        ctx,
+                        rx + EXPAND_REL_X,
+                        ry + 6,
+                        EXPAND_BTN_W,
+                        16,
+                        row.treeExpanded ? "▾" : "▸",
+                        row.treeExpanded,
+                        inside(relX, relY, LIST_X + EXPAND_REL_X, rowRelY + 6, EXPAND_BTN_W, 16));
+            }
+            paintToolbarButton(
+                    ctx, rx + MINUS_REL_X, ry + 6, STEP_BTN_W, 16, "-", false,
+                    inside(relX, relY, LIST_X + MINUS_REL_X, rowRelY + 6, STEP_BTN_W, 16));
+            EfCanvas.fill(ctx, rx + QTY_BOX_REL_X, ry + 6, QTY_BOX_W, 16, 0xFF151518);
+            paintToolbarButton(
+                    ctx, rx + PLUS_REL_X, ry + 6, STEP_BTN_W, 16, "+", false,
+                    inside(relX, relY, LIST_X + PLUS_REL_X, rowRelY + 6, STEP_BTN_W, 16));
+            paintToolbarButton(
+                    ctx, rx + PLUS64_REL_X, ry + 6, STEP64_BTN_W, 16, "+64", false,
+                    inside(relX, relY, LIST_X + PLUS64_REL_X, rowRelY + 6, STEP64_BTN_W, 16));
+
+            if (row.kind == RowKind.DIRECT_SHOP && row.cached != null) {
+                int netBuy = row.netDirectBuyAmount();
+                if (netBuy == 0) {
+                    String tag = "取潜影盒";
+                    String zero = "$0";
+                    EfCanvas.text(ctx, tag, rx + LIST_W - 14 - EfCanvas.textWidth(tag), ry + 4, 0xFF6AE89E);
+                    EfCanvas.text(ctx, zero, rx + LIST_W - 14 - EfCanvas.textWidth(zero), ry + 16, 0xFF8BE03C);
+                } else if (row.cached.buyPrice >= 0.0D) {
+                    String unitStr = "$" + ShopItemMatcher.formatPrice(row.cached.buyPrice) + "/个";
+                    String subTotalStr = "$" + ShopItemMatcher.formatPrice(row.cached.buyPrice * netBuy);
+                    EfCanvas.text(ctx, unitStr, rx + LIST_W - 14 - EfCanvas.textWidth(unitStr), ry + 4, 0xFFCCC078);
+                    EfCanvas.text(ctx, subTotalStr, rx + LIST_W - 14 - EfCanvas.textWidth(subTotalStr), ry + 16, 0xFF8BE03C);
+                } else {
+                    String unknownStr = "待查价";
+                    EfCanvas.text(ctx, unknownStr, rx + LIST_W - 14 - EfCanvas.textWidth(unknownStr), ry + 10, pal.ink2());
+                }
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan != null) {
+                boolean hasBuy = !row.craftPlan.rawNeeds().isEmpty();
+                boolean hasReuse = !row.craftPlan.reuseNeeds().isEmpty();
+                String tag = hasBuy
+                        ? (hasReuse ? "复用+买料" : "买料合成")
+                        : (row.craftPlan.steps().isEmpty() ? "取潜影盒" : "复用合成");
+                int tagColor = hasBuy ? 0xFF66D4E8 : 0xFF6AE89E;
+                EfCanvas.text(ctx, tag, rx + LIST_W - 14 - EfCanvas.textWidth(tag), ry + 4, tagColor);
+                String costTxt = !hasBuy
+                        ? "$0"
+                        : (row.craftPlan.knownCost() > 0.0D || !row.craftPlan.hasUnknownPrice()
+                                ? "$" + ShopItemMatcher.formatPrice(row.craftPlan.knownCost())
+                                        + (row.craftPlan.hasUnknownPrice() ? "+" : "")
+                                : "原料待查价");
+                EfCanvas.text(ctx, costTxt, rx + LIST_W - 14 - EfCanvas.textWidth(costTxt), ry + 16, 0xFF8BE03C);
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW) {
+                String tag = "材料已占用";
+                EfCanvas.text(ctx, tag, rx + LIST_W - 14 - EfCanvas.textWidth(tag), ry + 10, 0xFFE8A866);
+            }
+        }
+
+        int maxScroll = maxScrollOffset();
+        if (maxScroll > 0 && !visible.isEmpty()) {
+            int trackX = px + LIST_X + LIST_W - 6;
+            EfCanvas.fill(ctx, trackX, py + LIST_Y + 2, 4, LIST_H - 4, 0x40FFFFFF);
+            int thumbH = Math.max(16, (LIST_H - 4) * visible.size() / Math.max(1, displayEntries.size()));
+            int thumbY = py + LIST_Y + 2 + ((LIST_H - 4 - thumbH) * scrollOffset / Math.max(1, maxScroll));
+            EfCanvas.fill(ctx, trackX, thumbY, 4, thumbH, pal.signal());
+        }
+    }
+
+    private void paintTreeNodeRow(VDrawContext ctx, int px, int py, int relX, int relY, VisibleSlot slot) {
+        DisplayEntry entry = slot.entry();
+        ShopRecipePlanner.PlanNode node = entry.treeNode();
+        if (node == null) {
+            return;
+        }
+        MaterialRow owner = entry.row();
+        int rx = px + LIST_X;
+        int ry = py + slot.relY();
+        int rowRelY = slot.relY();
+        boolean hover = inside(relX, relY, LIST_X + 18, rowRelY, LIST_W - 26, TREE_ROW_H - 1);
+
+        int bg = owner.selected
+                ? (hover ? 0xFF212B2E : 0xFF192023)
+                : (hover ? 0xFF232327 : 0xFF1A1A1D);
+        EfCanvas.fill(ctx, rx + 18, ry, LIST_W - 27, TREE_ROW_H - 1, bg);
+        EfCanvas.fill(ctx, rx + 18, ry, 2, TREE_ROW_H - 1, owner.selected ? 0xFF428EA1 : 0xFF44484D);
+
+        int treeBaseX = rx + 24;
+        int lineColor = owner.selected ? 0xFF4C8090 : 0xFF55595E;
+        boolean[] ancestors = entry.ancestorLast();
+        for (int d = 1; d < entry.depth(); d++) {
+            if (d - 1 < ancestors.length && !ancestors[d - 1]) {
+                int ax = treeBaseX + (d - 1) * TREE_INDENT + 4;
+                EfCanvas.fill(ctx, ax, ry, 1, TREE_ROW_H, lineColor);
+            }
+        }
+        int lineX = treeBaseX + Math.max(0, entry.depth() - 1) * TREE_INDENT + 4;
+        int vertH = entry.isLast() ? (TREE_ROW_H / 2 + 1) : TREE_ROW_H;
+        EfCanvas.fill(ctx, lineX, ry, 1, vertH, lineColor);
+        EfCanvas.fill(ctx, lineX, ry + TREE_ROW_H / 2, 8, 1, lineColor);
+
+        int iconX = lineX + 10;
+        ctx.drawItem(node.sample(), iconX, ry + 2, 0, 0);
+
+        int reused = node.reusedTotal();
+        int remainingAcq = Math.max(0, node.requiredCount() - reused);
+        String rightTag;
+        int rightColor;
+        if (reused > 0 && remainingAcq == 0) {
+            if (node.reusedLooseCount() > 0 && node.reusedShulkerCount() > 0) {
+                rightTag = "复用 · 包" + node.reusedLooseCount() + "+盒" + node.reusedShulkerCount();
+            } else if (node.reusedShulkerCount() > 0) {
+                rightTag = "复用 · 潜影盒×" + node.reusedShulkerCount();
+            } else {
+                rightTag = "复用 · 背包×" + node.reusedLooseCount();
+            }
+            rightColor = owner.selected ? 0xFF6AE89E : 0xFF568B6E;
+        } else if (node.fromShop()) {
+            String buyPrefix = reused > 0 ? "直购×" + remainingAcq : "直购";
+            if (node.cached() != null && node.cached().buyPrice >= 0.0D) {
+                rightTag = buyPrefix + " · $" + ShopItemMatcher.formatPrice(node.knownCost());
+                rightColor = owner.selected ? 0xFF8BE03C : 0xFF6A9450;
+            } else {
+                rightTag = buyPrefix + " · 待查价";
+                rightColor = pal.ink2();
+            }
+        } else {
+            rightTag = reused > 0 ? "复用+合成" : "中间合成";
+            rightColor = owner.selected ? 0xFF66D4E8 : 0xFF568B96;
+        }
+
+        int rightW = EfCanvas.textWidth(rightTag);
+        int textX = iconX + 20;
+        int maxLabelW = Math.max(40, (rx + LIST_W - 22 - rightW) - textX);
+        String namePart = nodeLabel(node) + " ×" + node.requiredCount();
+        if (reused > 0 && remainingAcq > 0) {
+            namePart += " (复用" + reused + ")";
+        } else if (!node.fromShop() && node.producedCount() > node.requiredCount()) {
+            namePart += " (产" + node.producedCount() + ")";
+        }
+        int labelColor = (reused > 0 && remainingAcq == 0)
+                ? (owner.selected ? 0xFFCDEEE0 : pal.ink2())
+                : (node.fromShop()
+                        ? (owner.selected ? pal.ink() : pal.ink2())
+                        : (owner.selected ? 0xFFCDE7EE : pal.ink2()));
+        EfCanvas.text(ctx, trimToWidth(namePart, maxLabelW), textX, ry + 6, labelColor);
+        EfCanvas.text(ctx, rightTag, rx + LIST_W - 14 - rightW, ry + 6, rightColor);
+    }
+
+    private void paintFooter(VDrawContext ctx, int px, int py, int relX, int relY) {
+        int selectedDirect = 0;
+        int selectedCraft = 0;
+        int selectedCount = 0;
+        double estCost = 0.0D;
+        boolean hasUnknownPrice = false;
+        for (MaterialRow row : allRows) {
+            if (!row.selected || row.buyAmount <= 0 || row.kind == RowKind.UNAVAILABLE) {
+                continue;
+            }
+            selectedCount += row.buyAmount;
+            if (row.kind == RowKind.DIRECT_SHOP && row.cached != null) {
+                selectedDirect++;
+                int netBuy = row.netDirectBuyAmount();
+                if (netBuy > 0) {
+                    if (row.cached.buyPrice >= 0.0D) {
+                        estCost += row.cached.buyPrice * netBuy;
+                    } else {
+                        hasUnknownPrice = true;
+                    }
+                }
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan != null) {
+                selectedCraft++;
+                estCost += row.craftPlan.knownCost();
+                if (row.craftPlan.hasUnknownPrice()) {
+                    hasUnknownPrice = true;
+                }
+            }
+        }
+
+        String stats = "直购 "
+                + selectedDirect
+                + " · 合成 "
+                + selectedCraft
+                + " (共 "
+                + selectedCount
+                + " 个) · 预计: $"
+                + ShopItemMatcher.formatPrice(estCost)
+                + (hasUnknownPrice ? " (+待查价)" : "");
+        EfCanvas.text(ctx, trimToWidth(stats, BACK_X - 18), px + 10, py + FOOTER_Y + 6, pal.ink());
+
+        paintToolbarButton(
+                ctx, px + BACK_X, py + FOOTER_Y, BACK_W, FOOTER_H, "返回", false,
+                inside(relX, relY, BACK_X, FOOTER_Y, BACK_W, FOOTER_H));
+
+        boolean buyHot = inside(relX, relY, BUY_X, FOOTER_Y, BUY_W, FOOTER_H);
+        boolean canBuy = (selectedDirect + selectedCraft) > 0;
+        int buyBg = !canBuy ? 0xFF333336 : (buyHot ? 0xFF8BE03C : 0xFF4F8E24);
+        EfCanvas.cutFill(ctx, px + BUY_X, py + FOOTER_Y, BUY_W, FOOTER_H, buyBg, pal.cut(), EfCanvas.Corner.BR);
+        String buyTxt = "开始购买";
+        EfCanvas.text(
+                ctx,
+                buyTxt,
+                px + BUY_X + (BUY_W - EfCanvas.textWidth(buyTxt)) / 2,
+                py + FOOTER_Y + 7,
+                !canBuy ? pal.ink2() : (buyHot ? pal.onSignal() : 0xFFFFFFFF));
+    }
+
+    private void paintTooltip(VDrawContext ctx, int mouseX, int mouseY, int relX, int relY) {
+        if (inside(relX, relY, SHULKER_BTN_X, TOOLBAR_Y, SHULKER_BTN_W, TOOL_H)) {
+            List<Component> lines = List.of(
+                    Component.literal("§f空潜影盒暂存（全局设置）"),
+                    Component.literal("§7开启后若购买途中背包将满，自动在附近放置背包中的§b空潜影盒"),
+                    Component.literal("§7存入刚购入或已合成的物品后继续购买（仅使用空盒，不会自动挖回）。"),
+                    Component.literal("§a当前背包内空潜影盒数量: §f" + emptyShulkerCount));
+            ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
+            return;
+        }
+        if (inside(relX, relY, PROBE_BTN_X, TOOLBAR_Y, PROBE_BTN_W, TOOL_H)) {
+            List<Component> lines = new ArrayList<>();
+            lines.add(Component.literal("§f一键静默查价"));
+            lines.add(Component.literal("§7自动按页依次点开对应商店交易窗口抓取买价，完成后返回本界面。"));
+            if (unpricedProbeCount > 0) {
+                lines.add(Component.literal("§e当前有 §f" + unpricedProbeCount + " §e项直售/合原料尚未记录价格，点击立即批量查价"));
+            } else if (totalProbeCount > 0) {
+                lines.add(Component.literal("§a当前可购/合原料均已有价格；点击可重新刷新全部（共 " + totalProbeCount + " 项）"));
+            } else {
+                lines.add(Component.literal("§7当前筛选列表暂无可查价的商店材料"));
+            }
+            ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
+            return;
+        }
+        List<VisibleSlot> visible = computeVisibleSlots();
+        for (VisibleSlot slot : visible) {
+            int rowRelY = slot.relY();
+            DisplayEntry entry = slot.entry();
+            if (entry.isTreeNode()) {
+                if (!inside(relX, relY, LIST_X + 18, rowRelY, LIST_W - 26, slot.height() - 1)) {
+                    continue;
+                }
+                ShopRecipePlanner.PlanNode node = entry.treeNode();
+                if (node == null) {
+                    continue;
+                }
+                List<Component> lines = new ArrayList<>();
+                lines.add(Component.literal("§f" + nodeLabel(node) + " §7×" + node.requiredCount()));
+                lines.add(Component.literal("§7ID: " + node.cacheKey()));
+                lines.add(Component.literal("§7所属成品: §f" + entry.row().displayName));
+                if (node.reusedLooseCount() > 0) {
+                    lines.add(Component.literal("§a背包直接复用: §f" + node.reusedLooseCount() + " 个"));
+                }
+                if (node.reusedShulkerCount() > 0) {
+                    lines.add(Component.literal("§a潜影盒自动取出: §f" + node.reusedShulkerCount() + " 个"));
+                }
+                int remAcq = Math.max(0, node.requiredCount() - node.reusedTotal());
+                if (remAcq == 0 && node.reusedTotal() > 0) {
+                    lines.add(Component.literal("§a本项材料已全部从背包/潜影盒复用，无需购买"));
+                } else if (node.fromShop() && node.cached() != null) {
+                    lines.add(Component.literal(
+                            "§b商店直购: §f" + node.cached().shopTitle + " (#" + node.cached().slotIndex + ") · 需购 " + remAcq + " 个"));
+                    if (node.cached().buyPrice >= 0.0D) {
+                        lines.add(Component.literal(
+                                "§6单价: §f$"
+                                        + ShopItemMatcher.formatPrice(node.cached().buyPrice)
+                                        + " §7| 小计: §a$"
+                                        + ShopItemMatcher.formatPrice(node.knownCost())));
+                    } else {
+                        lines.add(Component.literal("§7买价未记录"));
+                    }
+                } else {
+                    lines.add(Component.literal("§b中间合成产物：§f预计产出 " + node.producedCount() + " 个（拆解原料见下级缩进）"));
+                    if (node.knownCost() > 0.0D || !node.hasUnknownPrice()) {
+                        lines.add(Component.literal(
+                                "§6下级原料合计: §a$"
+                                        + ShopItemMatcher.formatPrice(node.knownCost())
+                                        + (node.hasUnknownPrice() ? "+" : "")));
+                    }
+                }
+                ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
+                return;
+            }
+            if (!inside(relX, relY, LIST_X, rowRelY, 226, slot.height() - 1)) {
+                continue;
+            }
+            MaterialRow row = entry.row();
+            List<Component> lines = new ArrayList<>();
+            lines.add(Component.literal("§f" + row.displayName));
+            lines.add(Component.literal("§7ID: " + row.cacheKey));
+            lines.add(Component.literal("§e投影缺口: §f" + row.shortage + " §7| §a背包已有: §f" + row.available));
+            if (row.kind == RowKind.DIRECT_SHOP && row.cached != null) {
+                lines.add(Component.literal("§b商店位置: " + row.cached.shopTitle + " (#" + row.cached.slotIndex + ")"));
+                if (row.shulkerReuseAmount > 0) {
+                    lines.add(Component.literal("§a潜影盒自动取出: §f" + row.shulkerReuseAmount + " §7| 仍需购买: §f" + row.netDirectBuyAmount()));
+                }
+                if (row.netDirectBuyAmount() <= 0) {
+                    lines.add(Component.literal("§a本项可全部从潜影盒取出，预计花费: §f$0"));
+                } else if (row.cached.buyPrice >= 0.0D) {
+                    lines.add(Component.literal(
+                            "§6单价: §f$" + ShopItemMatcher.formatPrice(row.cached.buyPrice)
+                                    + " §7| 本行预计: §a$"
+                                    + ShopItemMatcher.formatPrice(row.cached.buyPrice * row.netDirectBuyAmount())));
+                } else {
+                    lines.add(Component.literal("§7买价未记录"));
+                }
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan != null) {
+                lines.add(Component.literal("§b来源: §f优先复用背包/潜影盒材料，不足部分购料自动合成（预计产出 " + row.craftPlan.expectedProduced() + " 个）"));
+                for (ShopRecipePlanner.ReuseNeed reuse : row.craftPlan.reuseNeeds()) {
+                    lines.add(Component.literal(
+                            "§a  复用: §f"
+                                    + ShopItemMatcher.displayLabel(reuse.sample())
+                                    + " ×"
+                                    + reuse.total()
+                                    + " §7(背包"
+                                    + reuse.looseCount()
+                                    + " / 潜影盒"
+                                    + reuse.shulkerCount()
+                                    + ")"));
+                }
+                for (ShopRecipePlanner.RawNeed need : row.craftPlan.rawNeeds()) {
+                    String rnName = need.cached().displayName != null && !need.cached().displayName.isBlank()
+                            ? need.cached().displayName
+                            : ShopItemMatcher.displayLabel(need.sample());
+                    String pricePart = need.cached().buyPrice >= 0.0D
+                            ? " §a($" + ShopItemMatcher.formatPrice(need.cached().buyPrice * need.count()) + ")"
+                            : " §7(待查价)";
+                    lines.add(Component.literal("§7  购买: §f" + rnName + " ×" + need.count() + pricePart));
+                }
+                if (row.craftPlan.steps().stream().anyMatch(s -> !s.recipe().fits2x2())) {
+                    lines.add(Component.literal("§e含 3×3 工作台配方：合成时需附近或背包内有工作台"));
+                }
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW) {
+                lines.add(Component.literal("§e当前所需库存复用材料已被上方勾选项占用"));
+            } else {
+                lines.add(Component.literal("§c商店中不存在"));
+                lines.add(Component.literal("§7当前服务器商店缓存及可用合成配方中均无法补全该物品"));
+                if (!jeiAvailable) {
+                    lines.add(Component.literal("§e提示: 当前未检测到 JEI 运行时，仅参考客户端已解锁配方"));
+                }
+            }
+            ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
+            return;
+        }
+    }
+
+    private void paintToolbarButton(
+            VDrawContext ctx, int x, int y, int w, int h, String label, boolean active, boolean hovered) {
+        int bg = active
+                ? (hovered ? pal.signal() : 0xFF3B4A27)
+                : (hovered ? 0xFF38383C : pal.chip());
+        EfCanvas.cutFill(ctx, x, y, w, h, bg, pal.cut(), EfCanvas.Corner.BR);
+        int fg = active ? (hovered ? pal.onSignal() : pal.signal()) : pal.ink();
+        EfCanvas.text(ctx, label, x + (w - EfCanvas.textWidth(label)) / 2, y + (h - 8) / 2, fg);
+    }
+
+    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+        if (button != 0) {
+            return false;
+        }
+        int rx = (int) Math.floor(mouseX) - panelX;
+        int ry = (int) Math.floor(mouseY) - panelY;
+        if (rx < 0 || ry < 0 || rx >= PANEL_W || ry >= PANEL_H) {
+            return false;
+        }
+        if (inside(rx, ry, SEARCH_X, TOOLBAR_Y, SEARCH_W, TOOL_H)) {
+            return false;
+        }
+        if (inside(rx, ry, SEL_ALL_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H)) {
+            for (MaterialRow row : filteredRows) {
+                if (row.kind != RowKind.UNAVAILABLE) {
+                    row.selected = true;
+                }
+            }
+            recomputeAllocations();
+            return true;
+        }
+        if (inside(rx, ry, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H)) {
+            for (MaterialRow row : filteredRows) {
+                row.selected = false;
+            }
+            recomputeAllocations();
+            return true;
+        }
+        if (inside(rx, ry, SHULKER_BTN_X, TOOLBAR_Y, SHULKER_BTN_W, TOOL_H)) {
+            if (ShopHelperModule.INSTANCE != null) {
+                ShopHelperModule.INSTANCE.autoPackShulker.set(
+                        !ShopHelperModule.INSTANCE.autoPackShulker.get());
+            }
+            return true;
+        }
+        if (inside(rx, ry, PROBE_BTN_X, TOOLBAR_Y, PROBE_BTN_W, TOOL_H)) {
+            startOneClickPriceProbe();
+            return true;
+        }
+        if (inside(rx, ry, SCAN_BTN_X, TOOLBAR_Y, SCAN_BTN_W, TOOL_H)) {
+            ShopHelperModule mod = ShopHelperModule.INSTANCE;
+            if (mod == null || !mod.ensureEnabledWithHint()) {
+                return true;
+            }
+            Screen back = this.parentScreen;
+            MaterialListBase list = this.materialList;
+            closeToGame();
+            mod.getEngine().startFullCatalogScan(
+                    () -> Tasks.scheduleDelayed(
+                            () -> ClientUtils.setScreen(
+                                    Minecraft.getInstance(), new LitematicaMaterialBuyScreen(back, list)),
+                            2));
+            return true;
+        }
+
+        if (inside(rx, ry, BACK_X, FOOTER_Y, BACK_W, FOOTER_H)) {
+            onClose();
+            return true;
+        }
+        if (inside(rx, ry, BUY_X, FOOTER_Y, BUY_W, FOOTER_H)) {
+            startSelectedBuy();
+            return true;
+        }
+
+        List<VisibleSlot> visible = computeVisibleSlots();
+        for (VisibleSlot slot : visible) {
+            int rowRelY = slot.relY();
+            if (!inside(rx, ry, LIST_X, rowRelY, LIST_W - 8, slot.height() - 1)) {
+                continue;
+            }
+            DisplayEntry entry = slot.entry();
+            if (entry.isTreeNode()) {
+                return true;
+            }
+            MaterialRow row = entry.row();
+            if (row.kind == RowKind.UNAVAILABLE) {
+                return true;
+            }
+            int localX = rx - LIST_X;
+            boolean hasTree = row.kind == RowKind.CRAFT_FROM_RAW
+                    && row.craftPlan != null
+                    && !row.craftPlan.treeChildren().isEmpty();
+            if (hasTree && inside(localX, ry - rowRelY, EXPAND_REL_X, 6, EXPAND_BTN_W, 16)) {
+                row.treeExpanded = !row.treeExpanded;
+                rebuildDisplayEntries();
+                syncRowQtyBoxes();
+                return true;
+            }
+            if (inside(localX, ry - rowRelY, QTY_BOX_REL_X, 6, QTY_BOX_W, 16)) {
+                return false;
+            }
+            if (inside(localX, ry - rowRelY, MINUS_REL_X, 6, STEP_BTN_W, 16)) {
+                setRowAmount(row, Math.max(1, row.buyAmount - 1));
+                return true;
+            }
+            if (inside(localX, ry - rowRelY, PLUS_REL_X, 6, STEP_BTN_W, 16)) {
+                setRowAmount(row, row.buyAmount + 1);
+                return true;
+            }
+            if (inside(localX, ry - rowRelY, PLUS64_REL_X, 6, STEP64_BTN_W, 16)) {
+                setRowAmount(row, row.buyAmount + 64);
+                return true;
+            }
+            row.selected = !row.selected;
+            recomputeAllocations();
+            return true;
+        }
+        return false;
+    }
+
+    private void setRowAmount(MaterialRow row, int amount) {
+        updateRowBuyAmount(row, amount);
+        EditBox box = rowQtyBoxes.get(row);
+        if (box != null) {
+            attachRowQtyResponder(box, row);
+        }
+    }
+
+    private void startOneClickPriceProbe() {
+        ShopHelperModule mod = ShopHelperModule.INSTANCE;
+        if (mod == null || !mod.ensureEnabledWithHint()) {
+            return;
+        }
+        List<SilentShopEngine.BuyRequest> targets = collectPriceProbeTargets(true);
+        if (targets.isEmpty()) {
+            targets = collectPriceProbeTargets(false);
+        }
+        if (targets.isEmpty()) {
+            Debug.chat("§e[ShopHelper] 当前列表没有可查价的商店材料");
+            return;
+        }
+        Screen back = this.parentScreen;
+        MaterialListBase list = this.materialList;
+        closeToGame();
+        if (!mod.getEngine().startBatchPriceProbe(
+                targets,
+                () -> Tasks.scheduleDelayed(
+                        () -> ClientUtils.setScreen(
+                                Minecraft.getInstance(), new LitematicaMaterialBuyScreen(back, list)),
+                        2))) {
+            ClientUtils.setScreen(Minecraft.getInstance(), this);
+        }
+    }
+
+    private List<SilentShopEngine.BuyRequest> collectPriceProbeTargets(boolean unpricedOnly) {
+        Map<String, SilentShopEngine.BuyRequest> deduped = new LinkedHashMap<>();
+        for (MaterialRow row : filteredRows) {
+            if (row.kind == RowKind.DIRECT_SHOP && row.cached != null) {
+                if (!unpricedOnly || row.cached.buyPrice < 0.0D) {
+                    deduped.putIfAbsent(
+                            row.cached.cacheKey,
+                            new SilentShopEngine.BuyRequest(row.sample, 1, row.cached));
+                }
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan != null) {
+                for (ShopRecipePlanner.RawNeed need : row.craftPlan.rawNeeds()) {
+                    if (need.cached() != null && (!unpricedOnly || need.cached().buyPrice < 0.0D)) {
+                        deduped.putIfAbsent(
+                                need.cacheKey(),
+                                new SilentShopEngine.BuyRequest(need.sample(), 1, need.cached()));
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(deduped.values());
+    }
+
+    private void startSelectedBuy() {
+        ShopHelperModule mod = ShopHelperModule.INSTANCE;
+        if (mod == null || !mod.ensureEnabledWithHint()) {
+            return;
+        }
+        List<SilentShopEngine.BuyRequest> directRequests = new ArrayList<>();
+        List<SilentShopEngine.ExtractRequest> directExtracts = new ArrayList<>();
+        List<ShopRecipePlanner.BatchCraftOrder> craftOrders = new ArrayList<>();
+        for (MaterialRow row : allRows) {
+            if (!row.selected || row.buyAmount <= 0 || row.kind == RowKind.UNAVAILABLE) {
+                continue;
+            }
+            if (row.kind == RowKind.DIRECT_SHOP) {
+                if (row.shulkerReuseAmount > 0) {
+                    directExtracts.add(new SilentShopEngine.ExtractRequest(row.sample, row.shulkerReuseAmount));
+                }
+                int netBuy = row.netDirectBuyAmount();
+                if (netBuy > 0) {
+                    directRequests.add(new SilentShopEngine.BuyRequest(row.sample, netBuy, row.cached));
+                }
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan != null) {
+                craftOrders.add(new ShopRecipePlanner.BatchCraftOrder(row.sample, row.buyAmount));
+            }
+        }
+        if (directRequests.isEmpty() && directExtracts.isEmpty() && craftOrders.isEmpty()) {
+            Debug.chat("§e[ShopHelper] 请至少勾选一项可购、可复用或可合成的材料");
+            return;
+        }
+        closeToGame();
+        mod.getEngine().startBatchBuyAndCraft(
+                directRequests, craftOrders, directExtracts, this.baseStock.copy());
+    }
+
+    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+        int maxScroll = maxScrollOffset();
+        if (maxScroll <= 0 || amount == 0.0D) {
+            return false;
+        }
+        int next = Math.max(0, Math.min(maxScroll, scrollOffset + (amount > 0.0D ? -1 : 1)));
+        if (next != scrollOffset) {
+            scrollOffset = next;
+            syncRowQtyBoxes();
+            return true;
+        }
+        return false;
+    }
+
+    private static String nodeLabel(ShopRecipePlanner.PlanNode node) {
+        if (node.cached() != null
+                && node.cached().displayName != null
+                && !node.cached().displayName.isBlank()) {
+            return node.cached().displayName;
+        }
+        return ShopItemMatcher.displayLabel(node.sample());
+    }
+
+    @Override
+    public void onClose() {
+        ClientUtils.setScreen(Minecraft.getInstance(), this.parentScreen);
+    }
+
+    private static void closeToGame() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null) {
+            ClientUtils.setScreen(mc, null);
+        }
+    }
+
+    private static boolean inside(int x, int y, int rx, int ry, int rw, int rh) {
+        return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+    }
+
+    private static int parsePositiveInt(String text, int fallback) {
+        if (text == null || text.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Math.max(0, Integer.parseInt(text.trim()));
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
+    private static String trimToWidth(String text, int maxWidth) {
+        if (text == null || text.isEmpty() || EfCanvas.textWidth(text) <= maxWidth) {
+            return text == null ? "" : text;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (EfCanvas.textWidth(sb.toString() + c + "...") > maxWidth) {
+                break;
+            }
+            sb.append(c);
+        }
+        return sb + "...";
+    }
+}

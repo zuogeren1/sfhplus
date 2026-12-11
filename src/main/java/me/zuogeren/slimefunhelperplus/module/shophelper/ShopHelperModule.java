@@ -82,6 +82,17 @@ public class ShopHelperModule extends BaseModule {
             .defaultValue(true)
             .build();
 
+    /** 批量购买背包将满时，自动放置背包中的空潜影盒存入刚购买的物品后继续购买（不自动挖回）。 */
+    public final FlagRef autoPackShulker = flagBuilder(root.add("auto-pack-shulker"))
+            .defaultValue(false)
+            .build();
+
+    /** 自动向潜影盒存入物品时每组之间的等待 tick；0 为同刻极速存入，限包时可调大至 1~10。 */
+    public final IntRef shulkerPackDelayTicks = intBuilder(root.add("shulker-pack-delay-ticks"))
+            .defaultValue(1)
+            .validator(Configs.intRange(0, 10))
+            .build();
+
     public final IntRef clickDelayTicks = intBuilder(root.add("click-delay-ticks"))
             .defaultValue(2)
             .validator(Configs.intRange(0, 20))

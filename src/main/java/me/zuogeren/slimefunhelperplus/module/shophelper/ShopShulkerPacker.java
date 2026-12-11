@@ -1,0 +1,312 @@
+package me.zuogeren.slimefunhelperplus.module.shophelper;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CraftingTableBlock;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * 批量购买时的空潜影盒暂存工具。
+ *
+ * <p>仅识别玩家背包中完全为空（且不含未开封战利品表）的潜影盒；在附近寻找不与玩家碰撞且朝向方可打开的位置放置，
+ * 并在静默打开后把本轮刚购入的物品移入潜影盒（不负责自动挖回）。
+ */
+public final class ShopShulkerPacker {
+    private static final int SHULKER_CONTAINER_SLOTS = 27;
+    private static final double MAX_REACH_SQR = 20.25D;
+
+    private ShopShulkerPacker() {}
+
+    public static boolean isShulkerBox(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
+        return stack.getItem() instanceof BlockItem blockItem
+                && blockItem.getBlock() instanceof ShulkerBoxBlock;
+    }
+
+    public static boolean isEmptyShulkerBox(ItemStack stack) {
+        if (!isShulkerBox(stack)) {
+            return false;
+        }
+        if (stack.has(DataComponents.CONTAINER_LOOT)) {
+            return false;
+        }
+        ItemContainerContents contents = stack.get(DataComponents.CONTAINER);
+        return contents == null || !contents.nonEmptyItems().iterator().hasNext();
+    }
+
+    public static boolean isNonEmptyShulkerBox(ItemStack stack) {
+        if (!isShulkerBox(stack) || stack.has(DataComponents.CONTAINER_LOOT)) {
+            return false;
+        }
+        ItemContainerContents contents = stack.get(DataComponents.CONTAINER);
+        return contents != null && contents.nonEmptyItems().iterator().hasNext();
+    }
+
+    public static List<ItemStack> readShulkerContents(ItemStack stack) {
+        List<ItemStack> list = new ArrayList<>();
+        if (!isNonEmptyShulkerBox(stack)) {
+            return list;
+        }
+        ItemContainerContents contents = stack.get(DataComponents.CONTAINER);
+        if (contents == null) {
+            return list;
+        }
+        contents.nonEmptyItemCopyStream().forEach(item -> {
+            if (item != null && !item.isEmpty()) {
+                list.add(item);
+            }
+        });
+        return list;
+    }
+
+    public static int countEmptyShulkerBoxes(Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return 0;
+        }
+        int count = 0;
+        for (int i = 0; i < 36; i++) {
+            if (isEmptyShulkerBox(mc.player.getInventory().getItem(i))) {
+                count += Math.max(1, mc.player.getInventory().getItem(i).getCount());
+            }
+        }
+        return count;
+    }
+
+    /** 优先返回快捷栏（0..8）内的空潜影盒槽位，其次返回主背包（9..35）；找不到返回 -1。 */
+    public static int findEmptyShulkerSlot(Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return -1;
+        }
+        int selected = mc.player.getInventory().getSelectedSlot();
+        if (selected >= 0 && selected < 9
+                && isEmptyShulkerBox(mc.player.getInventory().getItem(selected))) {
+            return selected;
+        }
+        for (int i = 0; i < 9; i++) {
+            if (isEmptyShulkerBox(mc.player.getInventory().getItem(i))) {
+                return i;
+            }
+        }
+        for (int i = 9; i < 36; i++) {
+            if (isEmptyShulkerBox(mc.player.getInventory().getItem(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    public static boolean isReachableShulker(Minecraft mc, @Nullable BlockPos pos) {
+        if (mc == null || mc.player == null || mc.level == null || pos == null) {
+            return false;
+        }
+        if (!(mc.level.getBlockState(pos).getBlock() instanceof ShulkerBoxBlock)) {
+            return false;
+        }
+        return mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos)) <= MAX_REACH_SQR;
+    }
+
+    @Nullable
+    public static BlockHitResult findPlacementTarget(Minecraft mc, Set<BlockPos> excludedPositions) {
+        return findPlacementTarget(mc, excludedPositions, true);
+    }
+
+    @Nullable
+    public static BlockHitResult findPlacementTarget(
+            Minecraft mc, Set<BlockPos> excludedPositions, boolean requireOpenClearance) {
+        if (mc == null || mc.player == null || mc.level == null) {
+            return null;
+        }
+        Level level = mc.level;
+        BlockPos origin = mc.player.blockPosition();
+        Vec3 eye = mc.player.getEyePosition();
+        Vec3 playerCenter = mc.player.getBoundingBox().getCenter();
+        AABB playerBox = mc.player.getBoundingBox().inflate(0.05D);
+        BlockState placementShapeState = Blocks.CRAFTING_TABLE.defaultBlockState();
+
+        BlockHitResult best = null;
+        double bestScore = Double.MAX_VALUE;
+        for (int dy = -2; dy <= 3; dy++) {
+            for (int dx = -4; dx <= 4; dx++) {
+                for (int dz = -4; dz <= 4; dz++) {
+                    BlockPos placePos = origin.offset(dx, dy, dz);
+                    if (!level.isInWorldBounds(placePos)) {
+                        continue;
+                    }
+                    if (excludedPositions != null && excludedPositions.contains(placePos)) {
+                        continue;
+                    }
+                    Vec3 center = Vec3.atCenterOf(placePos);
+                    if (eye.distanceToSqr(center) > MAX_REACH_SQR) {
+                        continue;
+                    }
+                    if (playerBox.intersects(new AABB(placePos))) {
+                        continue;
+                    }
+                    BlockState existing = level.getBlockState(placePos);
+                    if (!existing.canBeReplaced()) {
+                        continue;
+                    }
+                    if (!level.isUnobstructed(placementShapeState, placePos, CollisionContext.empty())) {
+                        continue;
+                    }
+                    double baseDist = playerCenter.distanceToSqr(center)
+                            + (existing.getFluidState().isEmpty() ? 0.0D : 100.0D);
+                    for (Direction openDir : preferredOpenDirections()) {
+                        BlockPos supportPos = placePos.relative(openDir.getOpposite());
+                        BlockState supportState = level.getBlockState(supportPos);
+                        if (supportState.isAir()
+                                || supportState.canBeReplaced()
+                                || !supportState.isFaceSturdy(level, supportPos, openDir)
+                                || isInteractiveBlock(level, supportPos, supportState)) {
+                            continue;
+                        }
+                        if (requireOpenClearance) {
+                            // 潜影盒开启方向需要非实心遮挡
+                            BlockPos clearancePos = placePos.relative(openDir);
+                            BlockState clearanceState = level.getBlockState(clearancePos);
+                            if (clearanceState.isRedstoneConductor(level, clearancePos)) {
+                                continue;
+                            }
+                        }
+                        double score = baseDist + (openDir == Direction.UP ? 0.0D : 0.02D);
+                        if (score < bestScore) {
+                            bestScore = score;
+                            Vec3 hitVec = Vec3.atCenterOf(supportPos)
+                                    .add(Vec3.atLowerCornerOf(openDir.getUnitVec3i()).scale(0.5D));
+                            best = new BlockHitResult(hitVec, openDir, supportPos, false);
+                        }
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private static boolean isInteractiveBlock(Level level, BlockPos pos, BlockState state) {
+        return state.getMenuProvider(level, pos) != null
+                || level.getBlockEntity(pos) != null
+                || state.getBlock() instanceof CraftingTableBlock;
+    }
+
+    private static Direction[] preferredOpenDirections() {
+        return new Direction[] {
+            Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.DOWN
+        };
+    }
+
+    public static BlockHitResult openHitResult(BlockPos shulkerPos) {
+        return new BlockHitResult(Vec3.atCenterOf(shulkerPos), Direction.UP, shulkerPos, false);
+    }
+
+    /** 把指定背包槽位的空潜影盒切到当前主手并右键放置；调用前需确保未打开外部容器。 */
+    public static boolean placeEmptyShulker(Minecraft mc, int invSlot, BlockHitResult hit) {
+        return placeFromSlot(mc, invSlot, hit, ShopShulkerPacker::isEmptyShulkerBox);
+    }
+
+    /** 把指定背包槽位的方块物品切到当前主手并右键放置；调用前需确保未打开外部容器。 */
+    public static boolean placeFromSlot(
+            Minecraft mc, int invSlot, BlockHitResult hit, Predicate<ItemStack> validator) {
+        if (mc == null || mc.player == null || mc.gameMode == null || hit == null || invSlot < 0) {
+            return false;
+        }
+        if (invSlot < 9) {
+            mc.player.getInventory().setSelectedSlot(invSlot);
+        } else {
+            int hotbarSlot = pickHotbarTargetSlot(mc);
+            mc.player.getInventory().setSelectedSlot(hotbarSlot);
+            mc.gameMode.handleContainerInput(
+                    mc.player.inventoryMenu.containerId,
+                    invSlot,
+                    hotbarSlot,
+                    ContainerInput.SWAP,
+                    mc.player);
+        }
+        if (validator != null && !validator.test(mc.player.getMainHandItem())) {
+            return false;
+        }
+        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+        return true;
+    }
+
+    private static int pickHotbarTargetSlot(Minecraft mc) {
+        int selected = mc.player.getInventory().getSelectedSlot();
+        if (selected >= 0 && selected < 9 && mc.player.getInventory().getItem(selected).isEmpty()) {
+            return selected;
+        }
+        for (int i = 0; i < 9; i++) {
+            if (mc.player.getInventory().getItem(i).isEmpty()) {
+                return i;
+            }
+        }
+        return (selected >= 0 && selected < 9) ? selected : 0;
+    }
+
+    public static boolean hasSpaceFor(AbstractContainerMenu shulkerMenu, ItemStack item) {
+        if (shulkerMenu == null || item == null || item.isEmpty()) {
+            return false;
+        }
+        int limit = Math.min(SHULKER_CONTAINER_SLOTS, shulkerMenu.slots.size());
+        for (int i = 0; i < limit; i++) {
+            ItemStack slotStack = shulkerMenu.getSlot(i).getItem();
+            if (slotStack.isEmpty()) {
+                return true;
+            }
+            if (ItemStack.isSameItemSameComponents(slotStack, item)
+                    && slotStack.getCount() < Math.min(slotStack.getMaxStackSize(), item.getMaxStackSize())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 在潜影盒菜单的玩家背包区域找一个可接收 {@code item} 的槽位（优先合并到未满同类格，其次空位）。 */
+    public static int findPlayerExtractTargetSlot(
+            AbstractContainerMenu shulkerMenu, int topSize, ItemStack item) {
+        if (shulkerMenu == null || item == null || item.isEmpty()) {
+            return -1;
+        }
+        int totalSlots = shulkerMenu.slots.size();
+        int maxStack = Math.max(1, item.getMaxStackSize());
+        for (int i = topSize; i < totalSlots; i++) {
+            ItemStack cur = shulkerMenu.getSlot(i).getItem();
+            if (!cur.isEmpty()
+                    && ItemStack.isSameItemSameComponents(cur, item)
+                    && cur.getCount() < maxStack) {
+                return i;
+            }
+        }
+        for (int i = topSize; i < totalSlots; i++) {
+            if (shulkerMenu.getSlot(i).getItem().isEmpty()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 检查潜影盒菜单的玩家背包区域是否还能再放进至少 1 个 {@code item}。 */
+    public static boolean playerHasSpaceFor(AbstractContainerMenu shulkerMenu, int topSize, ItemStack item) {
+        return findPlayerExtractTargetSlot(shulkerMenu, topSize, item) >= 0;
+    }
+}

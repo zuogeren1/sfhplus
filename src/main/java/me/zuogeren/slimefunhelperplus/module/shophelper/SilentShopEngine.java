@@ -1,9 +1,11 @@
 package me.zuogeren.slimefunhelperplus.module.shophelper;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -11,6 +13,7 @@ import java.util.Set;
 import me.matl114.events.Event;
 import me.matl114.events.Listener;
 import me.matl114.events.impl.SlotClickAction;
+import me.matl114.hacks.InvTasks;
 import me.matl114.hacks.modules.inv.InventoryManager;
 import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.managers.Tasks;
@@ -20,22 +23,33 @@ import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopAdapter;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopClickStep;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopScreenKind;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ViewBuySellShopAdapter;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopAutoCrafter;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopMaterialStock;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipeIndex;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner;
+import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.CraftingTableBlock;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
+import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -50,12 +64,41 @@ public final class SilentShopEngine {
     private static final int IN_PLACE_QUIET_TICKS = 2;
     private static final int COOLDOWN_BACKOFF_TICKS = 10;
 
+    public record BuyRequest(
+            ItemStack sample, int amount, @Nullable ShopServerProfile.CachedShopItem cachedHint) {}
+
+    public record ExtractRequest(ItemStack sample, int amount) {}
+
     private enum State {
         IDLE,
+        EXTRACTING_PLACE,
+        EXTRACTING_PLACE_WAIT,
+        EXTRACTING_TAKE,
         OPENING_ENTRY,
         LOCATING_ITEM,
         TRADING,
+        PACKING_PLACE,
+        PACKING_PLACE_WAIT,
+        PACKING_DEPOSIT,
+        PACKING_RESUME_SHOP,
+        CRAFTING_PREPARE,
+        CRAFTING_TABLE_PLACE_WAIT,
+        CRAFTING_OPEN_TABLE,
+        CRAFTING_FILL,
+        CRAFTING_TAKE,
         CLOSING
+    }
+
+    private static final class ExtractTarget {
+        final ItemStack sample;
+        final String label;
+        int remainingCount;
+
+        ExtractTarget(ItemStack sample, int amount) {
+            this.sample = sample.copyWithCount(1);
+            this.label = ShopItemMatcher.displayLabel(sample);
+            this.remainingCount = Math.max(0, amount);
+        }
     }
 
     private enum TaskMode {
@@ -77,7 +120,9 @@ public final class SilentShopEngine {
         final ItemStack sample;
         @Nullable final ShopServerProfile.CachedShopItem cachedHint;
         final String label;
+        final int initialTarget;
         int remainingTarget;
+        int batchBoughtCount;
 
         TradeTarget(
                 boolean buy,
@@ -93,6 +138,7 @@ public final class SilentShopEngine {
                     ? cachedHint.displayName
                     : ShopItemMatcher.displayLabel(sample);
             this.label = baseLabel;
+            this.initialTarget = targetAmount;
             this.remainingTarget = targetAmount;
         }
     }
@@ -146,6 +192,57 @@ public final class SilentShopEngine {
     private int tradedItemKinds = 0;
     private boolean currentKindTradedAny = false;
     private final List<String> skippedLabels = new ArrayList<>();
+
+    // 空潜影盒自动暂存状态
+    private final Set<BlockPos> fullOrFailedShulkers = new HashSet<>();
+    @Nullable private BlockPos activeShulkerPos = null;
+    @Nullable private BlockPos pendingShulkerPos = null;
+    private int packCooldownUntilTick = -1;
+    private int packDeadlineTick = -1;
+    private int packPlaceRetries = 0;
+    private int lastDepositClickTick = -100;
+    private int depositSettleUntilTick = -1;
+    private boolean depositWaitingFinalSettle = false;
+    private boolean depositBoxFullDetected = false;
+    private boolean clickedInCurrentShulker = false;
+
+    private final ChatProgressBar progressBar = new ChatProgressBar("slimefunhelperplus:shophelper_progress");
+
+    // 背包内非空潜影盒材料取出状态
+    private final List<ExtractTarget> extractQueue = new ArrayList<>();
+    private final Map<BlockPos, List<ItemStack>> placedSourceShulkers = new LinkedHashMap<>();
+    private final Set<BlockPos> failedSourceShulkers = new HashSet<>();
+    @Nullable private BlockPos activeExtractShulkerPos = null;
+    @Nullable private BlockPos pendingExtractShulkerPos = null;
+    private List<ItemStack> pendingSourceContents = List.of();
+    private int extractPlaceRetries = 0;
+    private int extractCooldownUntilTick = -1;
+    private int extractDeadlineTick = -1;
+    private int lastExtractClickTick = -100;
+    private boolean extractWaitingFinalSettle = false;
+    private int extractSettleUntilTick = -1;
+    private boolean clickedInExtractShulker = false;
+    private boolean pendingLaunchShopAfterExtract = false;
+    private boolean pendingOpenCraftAfterExtract = false;
+    private int totalExtractedCount = 0;
+
+    // 投影自动买料合成状态
+    private final List<ShopRecipePlanner.CraftPlan> craftChunks = new ArrayList<>();
+    private final Set<BlockPos> failedCraftTables = new HashSet<>();
+    private boolean runningDirectBeforeCraft = false;
+    private int nextCraftChunkIndex = 0;
+    private int activeCraftChunkIndex = -1;
+    private int craftStepIndex = 0;
+    private int remainingStepCrafts = -1;
+    private int expectedCraftBatch = 0;
+    private int craftCooldownUntilTick = -1;
+    private int craftDeadlineTick = -1;
+    private int totalCraftedOutputs = 0;
+    private boolean skipThreeByThreeSteps = false;
+    private boolean pendingCraftChunkLoadOnResume = false;
+    @Nullable private BlockPos pendingTablePos = null;
+    @Nullable private BlockPos activeTablePos = null;
+    private int craftTablePlaceRetries = 0;
 
     // 入口录制状态
     private boolean recordingEntry = false;
@@ -344,6 +441,196 @@ public final class SilentShopEngine {
                 TaskMode.BUY, List.of(new TradeTarget(true, true, sample, resolvedHint, freeCap)));
     }
 
+    public boolean startBatchBuy(List<BuyRequest> requests) {
+        if (!canStartSilentTask()) {
+            return false;
+        }
+        if (requests == null || requests.isEmpty()) {
+            Debug.chat("§e[ShopHelper] 请先选择要购买的物品");
+            return false;
+        }
+        ShopServerProfile profile = store.getCurrentProfile();
+        List<TradeTarget> targets = new ArrayList<>();
+        boolean anyHasInitialSpace = false;
+        for (BuyRequest req : requests) {
+            if (req == null || req.sample() == null || req.sample().isEmpty() || req.amount() <= 0) {
+                continue;
+            }
+            ShopServerProfile.CachedShopItem resolvedHint = req.cachedHint();
+            if (resolvedHint == null) {
+                resolvedHint = profile.catalog.get(ShopItemMatcher.toCacheKey(req.sample()));
+            }
+            if (countFreeBuyCapacityInLocalInventory(req.sample(), resolvedHint) > 0) {
+                anyHasInitialSpace = true;
+            }
+            targets.add(new TradeTarget(true, false, req.sample(), resolvedHint, req.amount()));
+        }
+        if (targets.isEmpty()) {
+            Debug.chat("§e[ShopHelper] 没有有效的购买项目（数量须大于 0）");
+            return false;
+        }
+        if (!anyHasInitialSpace) {
+            Debug.chat(module.autoPackShulker.get()
+                    ? "§e[ShopHelper] 背包至少需要留出 1 个空位用于接收购买的物品"
+                    : "§e[ShopHelper] 背包已无空闲格位接收购买的物品，请清理背包或开启「空潜影盒暂存」");
+            return false;
+        }
+        return launchTradeQueue(TaskMode.BUY, targets);
+    }
+
+    public boolean startBatchBuyAndCraft(
+            List<BuyRequest> directRequests,
+            List<ShopRecipePlanner.BatchCraftOrder> craftOrders) {
+        return startBatchBuyAndCraft(directRequests, craftOrders, List.of(), null);
+    }
+
+    public boolean startBatchBuyAndCraft(
+            List<BuyRequest> directRequests,
+            List<ShopRecipePlanner.BatchCraftOrder> craftOrders,
+            List<ExtractRequest> directExtracts,
+            @Nullable ShopMaterialStock stockSnapshot) {
+        if (!canStartSilentTask()) {
+            return false;
+        }
+        ShopServerProfile profile = store.getCurrentProfile();
+        List<ShopRecipePlanner.CraftPlan> chunks = List.of();
+        if (craftOrders != null && !craftOrders.isEmpty()) {
+            List<ShopRecipeIndex.CraftRecipeDef> recipes = ShopRecipeIndex.collectCraftingRecipes(mc);
+            ShopRecipePlanner planner = new ShopRecipePlanner(profile, recipes);
+            int chunkSlotLimit = module.autoPackShulker.get()
+                    ? Math.max(4, countEmptyLocalInventorySlots() - 3)
+                    : 0;
+            chunks = planner.buildChunkedPlans(craftOrders, chunkSlotLimit, stockSnapshot, true);
+        }
+
+        boolean hasDirectBuy = directRequests != null && !directRequests.isEmpty();
+        boolean hasDirectExtract = directExtracts != null && !directExtracts.isEmpty();
+        if (chunks.isEmpty() && !hasDirectBuy && !hasDirectExtract) {
+            Debug.chat("§c[ShopHelper] 未找到可购买或可复用的原材料方案");
+            return false;
+        }
+
+        List<ExtractRequest> initialExtracts = new ArrayList<>();
+        if (hasDirectExtract) {
+            initialExtracts.addAll(directExtracts);
+        }
+        List<BuyRequest> initialBuys = new ArrayList<>();
+        boolean directFirst = hasDirectBuy || hasDirectExtract;
+        if (directFirst) {
+            if (hasDirectBuy) {
+                initialBuys.addAll(directRequests);
+            }
+        } else if (!chunks.isEmpty()) {
+            initialExtracts.addAll(ShopRecipePlanner.toExtractRequests(chunks.get(0)));
+            initialBuys.addAll(ShopRecipePlanner.toBuyRequests(chunks.get(0)));
+        }
+
+        if (initialExtracts.isEmpty() && initialBuys.isEmpty()) {
+            if (chunks.isEmpty()) {
+                Debug.chat("§c[ShopHelper] 没有可执行的购买或合成项目");
+                return false;
+            }
+            resetTaskState();
+            taskMode = TaskMode.BUY;
+            silentInterceptEnabled = module.silentMode.get();
+            this.craftChunks.addAll(chunks);
+            this.runningDirectBeforeCraft = false;
+            this.activeCraftChunkIndex = 0;
+            this.nextCraftChunkIndex = 1;
+            this.state = State.CRAFTING_PREPARE;
+            this.craftCooldownUntilTick = Tasks.getTick() + 1;
+            updateProgressBar(true);
+            return true;
+        }
+
+        if (!initialExtracts.isEmpty()) {
+            resetTaskState();
+            taskMode = TaskMode.BUY;
+            silentInterceptEnabled = module.silentMode.get();
+            enqueueExtracts(initialExtracts);
+            if (!initialBuys.isEmpty()) {
+                if (!populateTradeQueueForBuyRequests(initialBuys)) {
+                    resetTaskState();
+                    return false;
+                }
+            }
+            this.craftChunks.addAll(chunks);
+            this.runningDirectBeforeCraft = directFirst && !chunks.isEmpty();
+            this.nextCraftChunkIndex = (directFirst || chunks.isEmpty()) ? 0 : 1;
+            this.activeCraftChunkIndex = (!directFirst && !chunks.isEmpty()) ? 0 : -1;
+            this.pendingLaunchShopAfterExtract = !this.tradeQueue.isEmpty();
+            this.pendingOpenCraftAfterExtract = this.tradeQueue.isEmpty() && this.activeCraftChunkIndex >= 0;
+            this.state = State.EXTRACTING_PLACE;
+            this.extractCooldownUntilTick = Tasks.getTick() + 1;
+            updateProgressBar(true);
+            return true;
+        }
+
+        if (!startBatchBuy(initialBuys)) {
+            return false;
+        }
+        this.craftChunks.addAll(chunks);
+        this.runningDirectBeforeCraft = directFirst && !chunks.isEmpty();
+        this.nextCraftChunkIndex = (directFirst || chunks.isEmpty()) ? 0 : 1;
+        this.activeCraftChunkIndex = (!directFirst && !chunks.isEmpty()) ? 0 : -1;
+        return true;
+    }
+
+    private boolean populateTradeQueueForBuyRequests(List<BuyRequest> requests) {
+        ShopServerProfile profile = store.getCurrentProfile();
+        String cmd = resolveEntryCommand(profile);
+        if (cmd.isBlank()) {
+            Debug.chat("§c[ShopHelper] 未配置商店入口命令，请设置默认入口或使用 !!shophelper entry /shop");
+            return false;
+        }
+        for (BuyRequest req : requests) {
+            if (req == null || req.sample() == null || req.sample().isEmpty() || req.amount() <= 0) {
+                continue;
+            }
+            ShopServerProfile.CachedShopItem hint = req.cachedHint();
+            if (hint == null) {
+                hint = profile.catalog.get(ShopItemMatcher.toCacheKey(req.sample()));
+            }
+            tradeQueue.add(new TradeTarget(true, false, req.sample(), hint, req.amount()));
+        }
+        return !tradeQueue.isEmpty();
+    }
+
+    private void enqueueExtracts(List<ExtractRequest> requests) {
+        if (requests == null) {
+            return;
+        }
+        for (ExtractRequest req : requests) {
+            if (req == null || req.sample() == null || req.sample().isEmpty() || req.amount() <= 0) {
+                continue;
+            }
+            boolean merged = false;
+            for (ExtractTarget existing : extractQueue) {
+                if (ShopItemMatcher.sameTradeItem(existing.sample, req.sample())) {
+                    existing.remainingCount += req.amount();
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) {
+                extractQueue.add(new ExtractTarget(req.sample(), req.amount()));
+            }
+        }
+    }
+
+    private int countEmptyLocalInventorySlots() {
+        if (mc.player == null) {
+            return 0;
+        }
+        int empty = 0;
+        for (int i = 0; i < 36; i++) {
+            if (mc.player.getInventory().getItem(i).isEmpty()) {
+                empty++;
+            }
+        }
+        return empty;
+    }
+
     public boolean startPriceProbe(
             ItemStack sample,
             @Nullable ShopServerProfile.CachedShopItem cachedHint,
@@ -362,6 +649,58 @@ public final class SilentShopEngine {
             return false;
         }
         this.scanCompleteCallback = onComplete;
+        return true;
+    }
+
+    public boolean startBatchPriceProbe(
+            List<BuyRequest> requests, @Nullable Runnable onComplete) {
+        if (!canStartSilentTask()) {
+            return false;
+        }
+        if (requests == null || requests.isEmpty()) {
+            Debug.chat("§e[ShopHelper] 没有需要查价的物品");
+            return false;
+        }
+        ShopServerProfile profile = store.getCurrentProfile();
+        Map<String, TradeTarget> deduped = new LinkedHashMap<>();
+        for (BuyRequest req : requests) {
+            if (req == null || req.sample() == null || req.sample().isEmpty()) {
+                continue;
+            }
+            ShopServerProfile.CachedShopItem resolvedHint = req.cachedHint();
+            if (resolvedHint == null) {
+                resolvedHint = profile.catalog.get(ShopItemMatcher.toCacheKey(req.sample()));
+            }
+            String key = resolvedHint != null && !resolvedHint.cacheKey.isEmpty()
+                    ? resolvedHint.cacheKey
+                    : ShopItemMatcher.toCacheKey(req.sample());
+            if (!deduped.containsKey(key)) {
+                deduped.put(key, new TradeTarget(true, false, req.sample(), resolvedHint, 1));
+            }
+        }
+        if (deduped.isEmpty()) {
+            Debug.chat("§e[ShopHelper] 没有需要查价的物品");
+            return false;
+        }
+        List<TradeTarget> targets = new ArrayList<>(deduped.values());
+        targets.sort(Comparator.comparing((TradeTarget t) -> {
+                    ShopServerStore.TitlePageInfo info = t.cachedHint == null
+                            ? null
+                            : ShopServerStore.parseTitlePageInfo(t.cachedHint.shopTitle);
+                    return info == null ? "\uffff" : info.prefix();
+                })
+                .thenComparingInt(t -> {
+                    ShopServerStore.TitlePageInfo info = t.cachedHint == null
+                            ? null
+                            : ShopServerStore.parseTitlePageInfo(t.cachedHint.shopTitle);
+                    return info == null ? Integer.MAX_VALUE : info.page();
+                })
+                .thenComparingInt(t -> t.cachedHint == null ? Integer.MAX_VALUE : t.cachedHint.slotIndex));
+        if (!launchTradeQueue(TaskMode.PROBE_PRICE, targets)) {
+            return false;
+        }
+        this.scanCompleteCallback = onComplete;
+        Debug.chat("§b[ShopHelper] 开始一键静默查价（共 " + targets.size() + " 项）...");
         return true;
     }
 
@@ -384,6 +723,7 @@ public final class SilentShopEngine {
         Debug.chat("§b[ShopHelper] 开始" + (silentInterceptEnabled ? "静默" : "可视") + "扫描商店完整目录...");
         beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
         sendCommand(cmd);
+        updateProgressBar(true);
         return true;
     }
 
@@ -453,6 +793,7 @@ public final class SilentShopEngine {
 
         beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
         sendCommand(cmd);
+        updateProgressBar(true);
         return true;
     }
 
@@ -460,6 +801,7 @@ public final class SilentShopEngine {
         if (!isRunning()) {
             return;
         }
+        clearProgressBar();
         closeSilentContainerIfOpen();
         String suffix = reason == null || reason.isBlank() ? "" : "（" + reason + "）";
         if (taskMode == TaskMode.PROBE_PRICE) {
@@ -596,8 +938,25 @@ public final class SilentShopEngine {
                 retriedOpenTradeClick = false;
             }
         }
-        pendingSlotSettleCapture = (nonEmptyTop == 0);
-        captureCatalogIfShop(menu, activeScreenTitle);
+        if (!isNonShopContainerState()) {
+            pendingSlotSettleCapture = (nonEmptyTop == 0);
+            captureCatalogIfShop(menu, activeScreenTitle);
+        }
+    }
+
+    private boolean isNonShopContainerState() {
+        return state == State.EXTRACTING_PLACE
+                || state == State.EXTRACTING_PLACE_WAIT
+                || state == State.EXTRACTING_TAKE
+                || state == State.PACKING_PLACE
+                || state == State.PACKING_PLACE_WAIT
+                || state == State.PACKING_DEPOSIT
+                || state == State.PACKING_RESUME_SHOP
+                || state == State.CRAFTING_PREPARE
+                || state == State.CRAFTING_TABLE_PLACE_WAIT
+                || state == State.CRAFTING_OPEN_TABLE
+                || state == State.CRAFTING_FILL
+                || state == State.CRAFTING_TAKE;
     }
 
     public void onSetSlotPacket(Event<ClientboundContainerSetSlotPacket> event) {
@@ -620,7 +979,15 @@ public final class SilentShopEngine {
         if (!isRunning()) {
             return;
         }
-        if (state != State.CLOSING) {
+        if (mc.player == null || mc.player.containerMenu == mc.player.inventoryMenu) {
+            return;
+        }
+        if (state != State.CLOSING
+                && state != State.EXTRACTING_PLACE
+                && state != State.PACKING_PLACE
+                && state != State.PACKING_RESUME_SHOP
+                && state != State.CRAFTING_PREPARE) {
+            clearProgressBar();
             String verb = taskMode == TaskMode.BUY ? "已购入 " : "已售出 ";
             Debug.chat(
                     "§e[ShopHelper] 服务端关闭了商店窗口，任务结束（"
@@ -637,6 +1004,7 @@ public final class SilentShopEngine {
             recordingEntry = false;
             recordedSteps.clear();
         }
+        clearProgressBar();
         if (isRunning()) {
             resetTaskState();
         }
@@ -685,6 +1053,7 @@ public final class SilentShopEngine {
                     && inventoryChanged) {
                 waitKind = WaitKind.NONE;
             } else if (now - waitStartTick < waitTimeoutTicks) {
+                updateProgressBar(false);
                 return;
             } else {
                 onWaitTimeout();
@@ -698,21 +1067,64 @@ public final class SilentShopEngine {
                 trace("IN_PLACE_REFRESH timed out (" + waitTimeoutTicks + "t, sawSlot=" + sawAnySlotPacket + ")");
                 waitKind = WaitKind.NONE;
             } else {
+                updateProgressBar(false);
                 return;
             }
         }
 
+        if (state == State.EXTRACTING_TAKE) {
+            int delay = module.shulkerPackDelayTicks.get();
+            if (delay > 0 && now - lastExtractClickTick < delay) {
+                updateProgressBar(false);
+                return;
+            }
+            tickExtractingTake();
+            if (isRunning()) {
+                updateProgressBar(false);
+            }
+            return;
+        }
+
+        if (state == State.PACKING_DEPOSIT) {
+            int depositDelay = module.shulkerPackDelayTicks.get();
+            if (depositDelay > 0 && now - lastDepositClickTick < depositDelay) {
+                updateProgressBar(false);
+                return;
+            }
+            tickPackingDeposit();
+            if (isRunning()) {
+                updateProgressBar(false);
+            }
+            return;
+        }
+
         int minClickDelay = Math.max(module.clickDelayTicks.get(), adaptiveMinClickTicks);
         if (now - lastSyncedTick < module.clickDelayTicks.get() || now - lastClickTick < minClickDelay) {
+            updateProgressBar(false);
             return;
         }
 
         switch (state) {
+            case EXTRACTING_PLACE -> tickExtractingPlace();
+            case EXTRACTING_PLACE_WAIT -> tickExtractingPlaceWait();
+            case EXTRACTING_TAKE -> tickExtractingTake();
             case OPENING_ENTRY -> tickOpeningEntry();
             case LOCATING_ITEM -> tickLocatingItem();
             case TRADING -> tickTrading();
+            case PACKING_PLACE -> tickPackingPlace();
+            case PACKING_PLACE_WAIT -> tickPackingPlaceWait();
+            case PACKING_DEPOSIT -> tickPackingDeposit();
+            case PACKING_RESUME_SHOP -> tickPackingResumeShop();
+            case CRAFTING_PREPARE -> tickCraftingPrepare();
+            case CRAFTING_TABLE_PLACE_WAIT -> tickCraftingTablePlaceWait();
+            case CRAFTING_OPEN_TABLE -> tickCraftingOpenTable();
+            case CRAFTING_FILL -> tickCraftingFill();
+            case CRAFTING_TAKE -> tickCraftingTake();
             case CLOSING -> finishTask();
             case IDLE -> {}
+        }
+        if (isRunning()) {
+            updateProgressBar(false);
         }
     }
 
@@ -783,8 +1195,8 @@ public final class SilentShopEngine {
             if (adapter.isTradingTarget(menu, target.sample, target.cachedHint)) {
                 if (taskMode == TaskMode.PROBE_PRICE) {
                     captureCatalogIfShop(menu, activeScreenTitle);
-                    state = State.CLOSING;
-                    finishTask();
+                    tradedItemKinds++;
+                    advanceToNextTarget();
                     return;
                 }
                 pendingTradeCheck = false;
@@ -1044,7 +1456,10 @@ public final class SilentShopEngine {
             if (delta > 0) {
                 retriedTradeClick = false;
                 totalTradedCount += delta;
-                target.remainingTarget = lastTradeWasBuyAll
+                if (target.buy) {
+                    target.batchBoughtCount += delta;
+                }
+                target.remainingTarget = (target.fillInventory && lastTradeWasBuyAll)
                         ? 0
                         : Math.max(0, target.remainingTarget - delta);
                 lastTradeWasBuyAll = false;
@@ -1082,6 +1497,9 @@ public final class SilentShopEngine {
 
         int freeBuyCap = target.buy ? countFreeBuyCapacityInMenuPlayerSlots(menu, target) : 0;
         if (target.buy && freeBuyCap <= 0) {
+            if (tryBeginShulkerPacking(target)) {
+                return;
+            }
             advanceToNextTarget();
             return;
         }
@@ -1130,7 +1548,10 @@ public final class SilentShopEngine {
             if (delta > 0 && target != null) {
                 retriedTradeClick = false;
                 totalTradedCount += delta;
-                target.remainingTarget = lastTradeWasBuyAll
+                if (target.buy) {
+                    target.batchBoughtCount += delta;
+                }
+                target.remainingTarget = (target.fillInventory && lastTradeWasBuyAll)
                         ? 0
                         : Math.max(0, target.remainingTarget - delta);
                 lastTradeWasBuyAll = false;
@@ -1169,6 +1590,23 @@ public final class SilentShopEngine {
             tickLocatingItem();
             return;
         }
+        if (state == State.EXTRACTING_TAKE) {
+            abort("打开材料潜影盒超时");
+            return;
+        }
+        if (state == State.PACKING_DEPOSIT) {
+            abort("打开潜影盒存入物品超时");
+            return;
+        }
+        if (state == State.CRAFTING_OPEN_TABLE) {
+            if (activeTablePos != null) {
+                failedCraftTables.add(activeTablePos);
+            }
+            Debug.chat("§e[ShopHelper] 打开工作台超时，将跳过需要工作台的合成步骤");
+            skipThreeByThreeSteps = true;
+            state = State.CRAFTING_PREPARE;
+            return;
+        }
         abort("等待服务端响应超时");
     }
 
@@ -1176,8 +1614,71 @@ public final class SilentShopEngine {
         currentTargetIndex++;
         resetItemNavigation();
         if (currentTargetIndex >= tradeQueue.size()) {
-            state = State.CLOSING;
-            finishTask();
+            onCurrentTradeQueueCompleted();
+            return;
+        }
+        state = State.LOCATING_ITEM;
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        ShopAdapter adapter = currentAdapter();
+        ShopScreenKind kind = adapter.classify(activeScreenTitle, menu);
+        if (kind == ShopScreenKind.TRADE_WINDOW) {
+            Optional<ShopClickStep> back = adapter.backClick(menu, kind);
+            if (back.isPresent()) {
+                beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
+                executeClickStep(menu, back.get());
+            }
+        }
+    }
+
+    private void onCurrentTradeQueueCompleted() {
+        if (runningDirectBeforeCraft && nextCraftChunkIndex < craftChunks.size()) {
+            runningDirectBeforeCraft = false;
+            if (module.autoPackShulker.get()
+                    && hasAnyBatchBought()
+                    && countEmptyLocalInventorySlots() < 4) {
+                pendingCraftChunkLoadOnResume = true;
+                beginShulkerPackingNow();
+                return;
+            }
+            transitionToCraftChunk(nextCraftChunkIndex);
+            return;
+        }
+        if (activeCraftChunkIndex >= 0 && activeCraftChunkIndex < craftChunks.size()) {
+            closeSilentContainerIfOpen();
+            state = State.CRAFTING_PREPARE;
+            craftStepIndex = 0;
+            remainingStepCrafts = -1;
+            craftCooldownUntilTick = Tasks.getTick() + 3;
+            skipThreeByThreeSteps = false;
+            return;
+        }
+        state = State.CLOSING;
+        finishTask();
+    }
+
+    private void transitionToCraftChunk(int chunkIdx) {
+        loadCraftChunkIntoQueue(chunkIdx);
+        activeCraftChunkIndex = chunkIdx;
+        nextCraftChunkIndex = chunkIdx + 1;
+        if (!extractQueue.isEmpty()) {
+            closeSilentContainerIfOpen();
+            pendingLaunchShopAfterExtract = !tradeQueue.isEmpty();
+            pendingOpenCraftAfterExtract = tradeQueue.isEmpty();
+            state = State.EXTRACTING_PLACE;
+            extractCooldownUntilTick = Tasks.getTick() + 1;
+            return;
+        }
+        if (tradeQueue.isEmpty()) {
+            closeSilentContainerIfOpen();
+            state = State.CRAFTING_PREPARE;
+            craftStepIndex = 0;
+            remainingStepCrafts = -1;
+            craftCooldownUntilTick = Tasks.getTick() + 2;
+            skipThreeByThreeSteps = false;
+            return;
+        }
+        if (mc.player.containerMenu == mc.player.inventoryMenu) {
+            launchCurrentTradeQueueIntoShop();
             return;
         }
         state = State.LOCATING_ITEM;
@@ -1202,25 +1703,41 @@ public final class SilentShopEngine {
     }
 
     private void finishTask() {
+        clearProgressBar();
         closeSilentContainerIfOpen();
         Runnable callback = scanCompleteCallback;
         if (taskMode == TaskMode.PROBE_PRICE) {
-            TradeTarget probed = currentTarget();
-            ShopServerProfile.CachedShopItem cached = probed == null
-                    ? null
-                    : store.getCurrentProfile()
-                            .catalog
-                            .get(probed.cachedHint != null
-                                    ? probed.cachedHint.cacheKey
-                                    : ShopItemMatcher.toCacheKey(probed.sample));
-            if (cached != null) {
-                Debug.chat(
-                        "§a[ShopHelper] 已获取「"
-                                + cached.displayName
-                                + "」价格：买 §e$"
-                                + ShopItemMatcher.formatPrice(cached.buyPrice)
-                                + " §a/ 卖 §6$"
-                                + ShopItemMatcher.formatPrice(cached.sellPrice));
+            if (tradeQueue.size() <= 1) {
+                TradeTarget probed = tradeQueue.isEmpty() ? null : tradeQueue.get(0);
+                ShopServerProfile.CachedShopItem cached = probed == null
+                        ? null
+                        : store.getCurrentProfile()
+                                .catalog
+                                .get(probed.cachedHint != null
+                                        ? probed.cachedHint.cacheKey
+                                        : ShopItemMatcher.toCacheKey(probed.sample));
+                if (cached != null) {
+                    Debug.chat(
+                            "§a[ShopHelper] 已获取「"
+                                    + cached.displayName
+                                    + "」价格：买 §e$"
+                                    + ShopItemMatcher.formatPrice(cached.buyPrice)
+                                    + " §a/ 卖 §6$"
+                                    + ShopItemMatcher.formatPrice(cached.sellPrice));
+                }
+            } else {
+                StringBuilder msg = new StringBuilder("§a[ShopHelper] 一键查价完成：已获取 §f")
+                        .append(tradedItemKinds)
+                        .append("§a / ")
+                        .append(tradeQueue.size())
+                        .append(" 项价格");
+                if (!skippedLabels.isEmpty()) {
+                    msg.append("；跳过 ")
+                            .append(skippedLabels.size())
+                            .append(" 项: ")
+                            .append(String.join("、", skippedLabels));
+                }
+                Debug.chat(msg.toString());
             }
         } else if (taskMode == TaskMode.SCAN_CATALOG) {
             ShopServerProfile profile = store.getCurrentProfile();
@@ -1239,6 +1756,12 @@ public final class SilentShopEngine {
                     .append(" 种 / ")
                     .append(totalTradedCount)
                     .append(" 个");
+            if (totalExtractedCount > 0) {
+                msg.append("，从潜影盒取出 ").append(totalExtractedCount).append(" 个");
+            }
+            if (totalCraftedOutputs > 0) {
+                msg.append("，自动合成 ").append(totalCraftedOutputs).append(" 个");
+            }
             if (!skippedLabels.isEmpty()) {
                 msg.append("；跳过 ").append(skippedLabels.size()).append(" 项: ").append(String.join("、", skippedLabels));
             }
@@ -1251,6 +1774,7 @@ public final class SilentShopEngine {
     }
 
     private void abort(String message) {
+        clearProgressBar();
         closeSilentContainerIfOpen();
         Debug.chat("§c[ShopHelper] " + message);
         resetTaskState();
@@ -1295,7 +1819,891 @@ public final class SilentShopEngine {
         tradedItemKinds = 0;
         adaptiveMinClickTicks = 0;
         skippedLabels.clear();
+        fullOrFailedShulkers.clear();
+        activeShulkerPos = null;
+        pendingShulkerPos = null;
+        packCooldownUntilTick = -1;
+        packDeadlineTick = -1;
+        packPlaceRetries = 0;
+        lastDepositClickTick = -100;
+        depositSettleUntilTick = -1;
+        depositWaitingFinalSettle = false;
+        depositBoxFullDetected = false;
+        clickedInCurrentShulker = false;
+        progressBar.clear();
+        extractQueue.clear();
+        placedSourceShulkers.clear();
+        failedSourceShulkers.clear();
+        activeExtractShulkerPos = null;
+        pendingExtractShulkerPos = null;
+        pendingSourceContents = List.of();
+        extractPlaceRetries = 0;
+        extractCooldownUntilTick = -1;
+        extractDeadlineTick = -1;
+        lastExtractClickTick = -100;
+        extractWaitingFinalSettle = false;
+        extractSettleUntilTick = -1;
+        clickedInExtractShulker = false;
+        pendingLaunchShopAfterExtract = false;
+        pendingOpenCraftAfterExtract = false;
+        totalExtractedCount = 0;
+        craftChunks.clear();
+        failedCraftTables.clear();
+        runningDirectBeforeCraft = false;
+        nextCraftChunkIndex = 0;
+        activeCraftChunkIndex = -1;
+        craftStepIndex = 0;
+        remainingStepCrafts = -1;
+        expectedCraftBatch = 0;
+        craftCooldownUntilTick = -1;
+        craftDeadlineTick = -1;
+        totalCraftedOutputs = 0;
+        skipThreeByThreeSteps = false;
+        pendingCraftChunkLoadOnResume = false;
+        pendingTablePos = null;
+        activeTablePos = null;
+        craftTablePlaceRetries = 0;
         resetItemNavigation();
+    }
+
+    private boolean hasAnyBatchBought() {
+        for (TradeTarget t : tradeQueue) {
+            if (t.buy && t.batchBoughtCount > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean tryBeginShulkerPacking(TradeTarget current) {
+        if (!module.autoPackShulker.get()
+                || current.fillInventory
+                || current.remainingTarget <= 0
+                || !hasAnyBatchBought()) {
+            return false;
+        }
+        boolean hasBox = ShopShulkerPacker.isReachableShulker(mc, activeShulkerPos)
+                && !fullOrFailedShulkers.contains(activeShulkerPos);
+        if (!hasBox && ShopShulkerPacker.findEmptyShulkerSlot(mc) < 0) {
+            skippedLabels.add(current.label + "（背包已满且无空潜影盒）");
+            return false;
+        }
+        beginShulkerPackingNow();
+        trace("begin shulker packing for " + current.label);
+        return true;
+    }
+
+    private void beginShulkerPackingNow() {
+        closeSilentContainerIfOpen();
+        state = State.PACKING_PLACE;
+        waitKind = WaitKind.NONE;
+        packCooldownUntilTick = Tasks.getTick() + 1;
+        packPlaceRetries = 0;
+        depositWaitingFinalSettle = false;
+        depositBoxFullDetected = false;
+        clickedInCurrentShulker = false;
+    }
+
+    private void tickPackingPlace() {
+        if (Tasks.getTick() < packCooldownUntilTick) {
+            return;
+        }
+        if (mc.player.containerMenu != mc.player.inventoryMenu) {
+            closeSilentContainerIfOpen();
+            packCooldownUntilTick = Tasks.getTick() + 2;
+            return;
+        }
+        if (ShopShulkerPacker.isReachableShulker(mc, activeShulkerPos)
+                && !fullOrFailedShulkers.contains(activeShulkerPos)) {
+            openPlacedShulker(activeShulkerPos);
+            return;
+        }
+        activeShulkerPos = null;
+        int shulkerSlot = ShopShulkerPacker.findEmptyShulkerSlot(mc);
+        if (shulkerSlot < 0) {
+            Debug.chat("§e[ShopHelper] 背包已满且没有可用的空潜影盒，结束剩余购买");
+            finishTask();
+            return;
+        }
+        BlockHitResult hit = ShopShulkerPacker.findPlacementTarget(mc, fullOrFailedShulkers);
+        if (hit == null) {
+            Debug.chat("§e[ShopHelper] 附近找不到可安全放置潜影盒的位置，结束剩余购买");
+            finishTask();
+            return;
+        }
+        BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
+        if (!ShopShulkerPacker.placeEmptyShulker(mc, shulkerSlot, hit)) {
+            fullOrFailedShulkers.add(placePos);
+            packCooldownUntilTick = Tasks.getTick() + 2;
+            return;
+        }
+        pendingShulkerPos = placePos;
+        packDeadlineTick = Tasks.getTick() + 20;
+        state = State.PACKING_PLACE_WAIT;
+    }
+
+    private void tickPackingPlaceWait() {
+        if (mc.level != null
+                && pendingShulkerPos != null
+                && mc.level.getBlockState(pendingShulkerPos).getBlock() instanceof ShulkerBoxBlock) {
+            activeShulkerPos = pendingShulkerPos;
+            pendingShulkerPos = null;
+            openPlacedShulker(activeShulkerPos);
+            return;
+        }
+        if (Tasks.getTick() >= packDeadlineTick) {
+            if (pendingShulkerPos != null) {
+                fullOrFailedShulkers.add(pendingShulkerPos);
+                pendingShulkerPos = null;
+            }
+            packPlaceRetries++;
+            if (packPlaceRetries <= 2) {
+                state = State.PACKING_PLACE;
+                packCooldownUntilTick = Tasks.getTick() + 2;
+            } else {
+                Debug.chat("§e[ShopHelper] 放置空潜影盒超时（可能当前区域禁止放置方块），结束剩余购买");
+                finishTask();
+            }
+        }
+    }
+
+    private void openPlacedShulker(BlockPos pos) {
+        if (mc.gameMode == null || mc.player == null || pos == null) {
+            finishTask();
+            return;
+        }
+        state = State.PACKING_DEPOSIT;
+        depositWaitingFinalSettle = false;
+        depositBoxFullDetected = false;
+        clickedInCurrentShulker = false;
+        beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
+        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, ShopShulkerPacker.openHitResult(pos));
+    }
+
+    private void tickPackingDeposit() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu) {
+            Debug.chat("§e[ShopHelper] 潜影盒容器意外关闭，尝试继续购买");
+            state = State.PACKING_RESUME_SHOP;
+            packCooldownUntilTick = Tasks.getTick() + 1;
+            return;
+        }
+
+        int now = Tasks.getTick();
+        if (depositWaitingFinalSettle) {
+            if (now < depositSettleUntilTick && !(sawAnySlotPacket && now - lastSlotPacketTick >= 1)) {
+                return;
+            }
+            depositWaitingFinalSettle = false;
+            clickedInCurrentShulker = false;
+            finishPackingOrRotateBox(menu);
+            return;
+        }
+
+        int delay = Math.max(0, module.shulkerPackDelayTicks.get());
+        int maxMoves = delay == 0 ? 36 : 1;
+        boolean sawBoxFull = false;
+
+        for (int move = 0; move < maxMoves; move++) {
+            DepositPick pick = findNextDepositSlot(menu);
+            if (pick.slotIndex < 0) {
+                if (pick.boxFull) {
+                    sawBoxFull = true;
+                }
+                break;
+            }
+            int beforeInInv = countMatchingInMenuPlayerSlots(menu, pick.target);
+            lastDepositClickTick = now;
+            sendClick(menu, pick.slotIndex, 0, ContainerInput.QUICK_MOVE);
+            clickedInCurrentShulker = true;
+            int afterInInv = countMatchingInMenuPlayerSlots(menu, pick.target);
+            int moved = Math.max(0, beforeInInv - afterInInv);
+            if (moved > 0) {
+                pick.target.batchBoughtCount = Math.max(0, pick.target.batchBoughtCount - moved);
+            } else {
+                sawBoxFull = true;
+                break;
+            }
+        }
+
+        if (sawBoxFull) {
+            depositBoxFullDetected = true;
+        }
+        // 单次节流模式且仍有物品待存且盒子未满时，下一周期继续转下一组
+        DepositPick remaining = depositBoxFullDetected ? null : findNextDepositSlot(menu);
+        if (delay > 0 && remaining != null && remaining.slotIndex >= 0) {
+            return;
+        }
+        if (remaining != null && remaining.boxFull) {
+            depositBoxFullDetected = true;
+        }
+        if (clickedInCurrentShulker) {
+            depositWaitingFinalSettle = true;
+            sawAnySlotPacket = false;
+            depositSettleUntilTick = now + 2;
+            return;
+        }
+        finishPackingOrRotateBox(menu);
+    }
+
+    private record DepositPick(int slotIndex, @Nullable TradeTarget target, boolean boxFull) {}
+
+    private DepositPick findNextDepositSlot(AbstractContainerMenu menu) {
+        int topSize = DynamicShopAdapter.getTopSize(menu);
+        int totalSlots = menu.slots.size();
+        boolean foundTargetButBoxFull = false;
+        for (int pass = 0; pass < 2; pass++) {
+            int start = pass == 0 ? topSize : topSize + 27;
+            int end = pass == 0 ? Math.min(totalSlots, topSize + 27) : totalSlots;
+            for (int slotIdx = start; slotIdx < end; slotIdx++) {
+                ItemStack stack = menu.getSlot(slotIdx).getItem();
+                if (stack.isEmpty() || ShopShulkerPacker.isEmptyShulkerBox(stack)) {
+                    continue;
+                }
+                for (TradeTarget t : tradeQueue) {
+                    if (!t.buy || t.batchBoughtCount <= 0) {
+                        continue;
+                    }
+                    if (!ShopItemMatcher.matchesCachedTarget(stack, t.sample, t.cachedHint)) {
+                        continue;
+                    }
+                    if (ShopShulkerPacker.hasSpaceFor(menu, stack)) {
+                        return new DepositPick(slotIdx, t, false);
+                    }
+                    foundTargetButBoxFull = true;
+                }
+            }
+        }
+        return new DepositPick(-1, null, foundTargetButBoxFull);
+    }
+
+    private void finishPackingOrRotateBox(AbstractContainerMenu menu) {
+        if (depositBoxFullDetected) {
+            if (activeShulkerPos != null) {
+                fullOrFailedShulkers.add(activeShulkerPos);
+            }
+            activeShulkerPos = null;
+            depositBoxFullDetected = false;
+            closeSilentContainerIfOpen();
+            state = State.PACKING_PLACE;
+            packCooldownUntilTick = Tasks.getTick() + 1;
+            return;
+        }
+        // 所有本轮购入物品已存入或处理完毕，关闭潜影盒并重开商店继续买
+        for (TradeTarget t : tradeQueue) {
+            t.batchBoughtCount = 0;
+        }
+        closeSilentContainerIfOpen();
+        state = State.PACKING_RESUME_SHOP;
+        packCooldownUntilTick = Tasks.getTick() + 1;
+    }
+
+    private void tickPackingResumeShop() {
+        if (Tasks.getTick() < packCooldownUntilTick) {
+            return;
+        }
+        if (mc.player.containerMenu != mc.player.inventoryMenu) {
+            closeSilentContainerIfOpen();
+            packCooldownUntilTick = Tasks.getTick() + 2;
+            return;
+        }
+        if (pendingCraftChunkLoadOnResume) {
+            pendingCraftChunkLoadOnResume = false;
+            if (nextCraftChunkIndex < craftChunks.size()) {
+                loadCraftChunkIntoQueue(nextCraftChunkIndex);
+                activeCraftChunkIndex = nextCraftChunkIndex;
+                nextCraftChunkIndex++;
+                if (!extractQueue.isEmpty()) {
+                    pendingLaunchShopAfterExtract = !tradeQueue.isEmpty();
+                    pendingOpenCraftAfterExtract = tradeQueue.isEmpty();
+                    state = State.EXTRACTING_PLACE;
+                    extractCooldownUntilTick = Tasks.getTick() + 1;
+                    return;
+                }
+                if (tradeQueue.isEmpty()) {
+                    state = State.CRAFTING_PREPARE;
+                    craftStepIndex = 0;
+                    remainingStepCrafts = -1;
+                    craftCooldownUntilTick = Tasks.getTick() + 2;
+                    skipThreeByThreeSteps = false;
+                    return;
+                }
+            } else {
+                finishTask();
+                return;
+            }
+        }
+        launchCurrentTradeQueueIntoShop();
+    }
+
+    private void launchCurrentTradeQueueIntoShop() {
+        String cmd = resolveEntryCommand(store.getCurrentProfile());
+        if (cmd.isBlank()) {
+            abort("恢复商店购买失败：未配置入口命令");
+            return;
+        }
+        entryStepIndex = 0;
+        resetItemNavigation();
+        state = State.OPENING_ENTRY;
+        beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
+        sendCommand(cmd);
+    }
+
+    private void loadCraftChunkIntoQueue(int chunkIdx) {
+        tradeQueue.clear();
+        extractQueue.clear();
+        currentTargetIndex = 0;
+        resetItemNavigation();
+        if (chunkIdx < 0 || chunkIdx >= craftChunks.size()) {
+            return;
+        }
+        ShopRecipePlanner.CraftPlan chunk = craftChunks.get(chunkIdx);
+        enqueueExtracts(ShopRecipePlanner.toExtractRequests(chunk));
+        for (BuyRequest req : ShopRecipePlanner.toBuyRequests(chunk)) {
+            ShopServerProfile.CachedShopItem hint = req.cachedHint();
+            if (hint == null) {
+                hint = store.getCurrentProfile().catalog.get(ShopItemMatcher.toCacheKey(req.sample()));
+            }
+            tradeQueue.add(new TradeTarget(true, false, req.sample(), hint, req.amount()));
+        }
+    }
+
+    // ---------- 从背包内非空潜影盒放置并取出材料 ----------
+
+    private boolean hasPendingExtracts() {
+        for (ExtractTarget t : extractQueue) {
+            if (t.remainingCount > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void tickExtractingPlace() {
+        if (Tasks.getTick() < extractCooldownUntilTick) {
+            return;
+        }
+        if (!hasPendingExtracts()) {
+            finishExtractionPhase();
+            return;
+        }
+        if (mc.player.containerMenu != mc.player.inventoryMenu) {
+            closeSilentContainerIfOpen();
+            extractCooldownUntilTick = Tasks.getTick() + 1;
+            return;
+        }
+        // 1) 优先复用本轮已放在地面且可触及的同批材料潜影盒
+        for (Map.Entry<BlockPos, List<ItemStack>> entry : placedSourceShulkers.entrySet()) {
+            BlockPos pos = entry.getKey();
+            if (failedSourceShulkers.contains(pos) || !ShopShulkerPacker.isReachableShulker(mc, pos)) {
+                continue;
+            }
+            if (containsAnyNeededExtract(entry.getValue())) {
+                openExtractShulker(pos);
+                return;
+            }
+        }
+        // 2) 在背包内寻找装有目标材料的非空潜影盒
+        int shulkerSlot = findMatchingSourceShulkerSlot();
+        if (shulkerSlot < 0) {
+            for (ExtractTarget t : extractQueue) {
+                if (t.remainingCount > 0) {
+                    skippedLabels.add(t.label + "（潜影盒中未找到足够材料 ×" + t.remainingCount + "）");
+                    t.remainingCount = 0;
+                }
+            }
+            finishExtractionPhase();
+            return;
+        }
+        Set<BlockPos> excluded = new HashSet<>(failedSourceShulkers);
+        excluded.addAll(placedSourceShulkers.keySet());
+        excluded.addAll(fullOrFailedShulkers);
+        if (activeShulkerPos != null) {
+            excluded.add(activeShulkerPos);
+        }
+        BlockHitResult hit = ShopShulkerPacker.findPlacementTarget(mc, excluded, true);
+        if (hit == null) {
+            Debug.chat("§e[ShopHelper] 附近找不到可放置材料潜影盒的位置，跳过取盒继续购买");
+            finishExtractionPhase();
+            return;
+        }
+        BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
+        List<ItemStack> snapshot = ShopShulkerPacker.readShulkerContents(
+                mc.player.getInventory().getItem(shulkerSlot));
+        if (!ShopShulkerPacker.placeFromSlot(
+                mc, shulkerSlot, hit, ShopShulkerPacker::isNonEmptyShulkerBox)) {
+            failedSourceShulkers.add(placePos);
+            extractCooldownUntilTick = Tasks.getTick() + 2;
+            return;
+        }
+        pendingExtractShulkerPos = placePos;
+        pendingSourceContents = snapshot;
+        extractDeadlineTick = Tasks.getTick() + 20;
+        state = State.EXTRACTING_PLACE_WAIT;
+    }
+
+    private void tickExtractingPlaceWait() {
+        if (mc.level != null
+                && pendingExtractShulkerPos != null
+                && mc.level.getBlockState(pendingExtractShulkerPos).getBlock() instanceof ShulkerBoxBlock) {
+            BlockPos pos = pendingExtractShulkerPos;
+            pendingExtractShulkerPos = null;
+            placedSourceShulkers.put(pos, pendingSourceContents);
+            pendingSourceContents = List.of();
+            openExtractShulker(pos);
+            return;
+        }
+        if (Tasks.getTick() >= extractDeadlineTick) {
+            if (pendingExtractShulkerPos != null) {
+                failedSourceShulkers.add(pendingExtractShulkerPos);
+                pendingExtractShulkerPos = null;
+            }
+            pendingSourceContents = List.of();
+            extractPlaceRetries++;
+            if (extractPlaceRetries <= 2) {
+                state = State.EXTRACTING_PLACE;
+                extractCooldownUntilTick = Tasks.getTick() + 1;
+            } else {
+                Debug.chat("§e[ShopHelper] 放置材料潜影盒超时，跳过取盒继续后续流程");
+                finishExtractionPhase();
+            }
+        }
+    }
+
+    private void openExtractShulker(BlockPos pos) {
+        if (mc.gameMode == null || mc.player == null || pos == null) {
+            finishExtractionPhase();
+            return;
+        }
+        activeExtractShulkerPos = pos;
+        extractWaitingFinalSettle = false;
+        clickedInExtractShulker = false;
+        state = State.EXTRACTING_TAKE;
+        beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
+        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, ShopShulkerPacker.openHitResult(pos));
+    }
+
+    private void tickExtractingTake() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu) {
+            state = State.EXTRACTING_PLACE;
+            extractCooldownUntilTick = Tasks.getTick() + 1;
+            return;
+        }
+        int now = Tasks.getTick();
+        if (extractWaitingFinalSettle) {
+            if (now < extractSettleUntilTick && !(sawAnySlotPacket && now - lastSlotPacketTick >= 1)) {
+                return;
+            }
+            extractWaitingFinalSettle = false;
+            clickedInExtractShulker = false;
+            if (activeExtractShulkerPos != null) {
+                placedSourceShulkers.put(activeExtractShulkerPos, snapshotTopSlots(menu));
+            }
+            closeSilentContainerIfOpen();
+            if (hasPendingExtracts()) {
+                state = State.EXTRACTING_PLACE;
+                extractCooldownUntilTick = now + 1;
+            } else {
+                finishExtractionPhase();
+            }
+            return;
+        }
+
+        int topSize = DynamicShopAdapter.getTopSize(menu);
+        int delay = Math.max(0, module.shulkerPackDelayTicks.get());
+        int maxMoves = delay == 0 ? 27 : 1;
+        boolean invFull = false;
+
+        for (int move = 0; move < maxMoves; move++) {
+            int foundSlot = -1;
+            ExtractTarget foundTarget = null;
+            for (int slotIdx = 0; slotIdx < topSize; slotIdx++) {
+                ItemStack slotStack = menu.getSlot(slotIdx).getItem();
+                if (slotStack.isEmpty()) {
+                    continue;
+                }
+                for (ExtractTarget t : extractQueue) {
+                    if (t.remainingCount > 0 && ShopItemMatcher.sameTradeItem(slotStack, t.sample)) {
+                        foundSlot = slotIdx;
+                        foundTarget = t;
+                        break;
+                    }
+                }
+                if (foundSlot >= 0) {
+                    break;
+                }
+            }
+            if (foundSlot < 0 || foundTarget == null) {
+                break;
+            }
+            ItemStack slotStack = menu.getSlot(foundSlot).getItem();
+            int destSlot = ShopShulkerPacker.findPlayerExtractTargetSlot(menu, topSize, slotStack);
+            if (destSlot < 0) {
+                invFull = true;
+                break;
+            }
+            int takeAmount = Math.min(slotStack.getCount(), foundTarget.remainingCount);
+            int beforeInInv = countMatchingInMenuPlayerSlots(menu, foundTarget.sample);
+            lastExtractClickTick = now;
+            if (slotStack.getCount() <= foundTarget.remainingCount) {
+                sendClick(menu, foundSlot, 0, ContainerInput.QUICK_MOVE);
+            } else {
+                InvTasks.moveStackFromToAmount(menu, foundSlot, destSlot, takeAmount);
+            }
+            clickedInExtractShulker = true;
+            int afterInInv = countMatchingInMenuPlayerSlots(menu, foundTarget.sample);
+            int moved = Math.max(0, afterInInv - beforeInInv);
+            if (moved > 0) {
+                foundTarget.remainingCount = Math.max(0, foundTarget.remainingCount - moved);
+                totalExtractedCount += moved;
+            } else {
+                break;
+            }
+        }
+
+        if (activeExtractShulkerPos != null) {
+            placedSourceShulkers.put(activeExtractShulkerPos, snapshotTopSlots(menu));
+        }
+        if (invFull) {
+            Debug.chat("§e[ShopHelper] 背包空间不足，仅取出部分潜影盒材料");
+            closeSilentContainerIfOpen();
+            finishExtractionPhase();
+            return;
+        }
+        boolean moreInThisBox = false;
+        if (hasPendingExtracts()) {
+            for (int slotIdx = 0; slotIdx < topSize; slotIdx++) {
+                ItemStack s = menu.getSlot(slotIdx).getItem();
+                if (!s.isEmpty() && matchesAnyPendingExtract(s)) {
+                    moreInThisBox = true;
+                    break;
+                }
+            }
+        }
+        if (delay > 0 && moreInThisBox) {
+            return;
+        }
+        if (clickedInExtractShulker) {
+            extractWaitingFinalSettle = true;
+            sawAnySlotPacket = false;
+            extractSettleUntilTick = now + 2;
+            return;
+        }
+        closeSilentContainerIfOpen();
+        if (hasPendingExtracts()) {
+            state = State.EXTRACTING_PLACE;
+            extractCooldownUntilTick = now + 1;
+        } else {
+            finishExtractionPhase();
+        }
+    }
+
+    private void finishExtractionPhase() {
+        closeSilentContainerIfOpen();
+        extractQueue.clear();
+        activeExtractShulkerPos = null;
+        if (pendingLaunchShopAfterExtract && !tradeQueue.isEmpty()) {
+            pendingLaunchShopAfterExtract = false;
+            pendingOpenCraftAfterExtract = false;
+            launchCurrentTradeQueueIntoShop();
+            return;
+        }
+        pendingLaunchShopAfterExtract = false;
+        if (pendingOpenCraftAfterExtract && activeCraftChunkIndex >= 0 && activeCraftChunkIndex < craftChunks.size()) {
+            pendingOpenCraftAfterExtract = false;
+            state = State.CRAFTING_PREPARE;
+            craftStepIndex = 0;
+            remainingStepCrafts = -1;
+            craftCooldownUntilTick = Tasks.getTick() + 1;
+            skipThreeByThreeSteps = false;
+            return;
+        }
+        pendingOpenCraftAfterExtract = false;
+        finishTask();
+    }
+
+    private boolean containsAnyNeededExtract(List<ItemStack> items) {
+        if (items == null || items.isEmpty()) {
+            return false;
+        }
+        for (ItemStack s : items) {
+            if (!s.isEmpty() && matchesAnyPendingExtract(s)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesAnyPendingExtract(ItemStack stack) {
+        for (ExtractTarget t : extractQueue) {
+            if (t.remainingCount > 0 && ShopItemMatcher.sameTradeItem(stack, t.sample)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int findMatchingSourceShulkerSlot() {
+        if (mc.player == null) {
+            return -1;
+        }
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = mc.player.getInventory().getItem(i);
+            if (!ShopShulkerPacker.isNonEmptyShulkerBox(stack)) {
+                continue;
+            }
+            if (containsAnyNeededExtract(ShopShulkerPacker.readShulkerContents(stack))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static List<ItemStack> snapshotTopSlots(AbstractContainerMenu menu) {
+        int topSize = DynamicShopAdapter.getTopSize(menu);
+        List<ItemStack> list = new ArrayList<>();
+        for (int i = 0; i < topSize; i++) {
+            ItemStack s = menu.getSlot(i).getItem();
+            if (!s.isEmpty()) {
+                list.add(s.copy());
+            }
+        }
+        return list;
+    }
+
+    private int countMatchingInMenuPlayerSlots(AbstractContainerMenu menu, ItemStack sample) {
+        int topSize = DynamicShopAdapter.getTopSize(menu);
+        int total = 0;
+        for (int i = topSize; i < menu.slots.size(); i++) {
+            ItemStack s = menu.getSlot(i).getItem();
+            if (!s.isEmpty() && ShopItemMatcher.sameTradeItem(s, sample)) {
+                total += s.getCount();
+            }
+        }
+        return total;
+    }
+
+    private void tickCraftingPrepare() {
+        if (Tasks.getTick() < craftCooldownUntilTick) {
+            return;
+        }
+        if (activeCraftChunkIndex < 0 || activeCraftChunkIndex >= craftChunks.size()) {
+            finishTask();
+            return;
+        }
+        ShopRecipePlanner.CraftPlan plan = craftChunks.get(activeCraftChunkIndex);
+        while (craftStepIndex < plan.steps().size()) {
+            ShopRecipePlanner.CraftStep step = plan.steps().get(craftStepIndex);
+            if (remainingStepCrafts < 0) {
+                remainingStepCrafts = step.craftTimes();
+            }
+            if (remainingStepCrafts <= 0) {
+                craftStepIndex++;
+                remainingStepCrafts = -1;
+                continue;
+            }
+            if (!step.recipe().fits2x2() && skipThreeByThreeSteps) {
+                skippedLabels.add(ShopItemMatcher.displayLabel(step.recipe().output()) + "（无工作台，已保留原料）");
+                craftStepIndex++;
+                remainingStepCrafts = -1;
+                continue;
+            }
+            if (step.recipe().fits2x2()) {
+                if (mc.player.containerMenu != mc.player.inventoryMenu) {
+                    closeSilentContainerIfOpen();
+                    craftCooldownUntilTick = Tasks.getTick() + 2;
+                    return;
+                }
+                state = State.CRAFTING_FILL;
+                tickCraftingFill();
+                return;
+            }
+            if (mc.player.containerMenu instanceof CraftingMenu) {
+                state = State.CRAFTING_FILL;
+                tickCraftingFill();
+                return;
+            }
+            if (mc.player.containerMenu != mc.player.inventoryMenu) {
+                closeSilentContainerIfOpen();
+                craftCooldownUntilTick = Tasks.getTick() + 2;
+                return;
+            }
+            BlockPos nearbyTable = ShopAutoCrafter.findNearbyCraftingTable(mc);
+            if (nearbyTable != null && !failedCraftTables.contains(nearbyTable)) {
+                activeTablePos = nearbyTable;
+                state = State.CRAFTING_OPEN_TABLE;
+                beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
+                ShopAutoCrafter.openCraftingTable(mc, nearbyTable);
+                return;
+            }
+            int tableSlot = ShopAutoCrafter.findCraftingTableInInventory(mc);
+            if (tableSlot < 0) {
+                Debug.chat("§e[ShopHelper] 附近及背包中均无可用工作台，已保留原料供手动合成");
+                skipThreeByThreeSteps = true;
+                continue;
+            }
+            BlockHitResult placeHit = ShopAutoCrafter.findTablePlacement(mc, failedCraftTables);
+            if (placeHit == null) {
+                Debug.chat("§e[ShopHelper] 附近找不到可放置工作台的位置，已保留原料供手动合成");
+                skipThreeByThreeSteps = true;
+                continue;
+            }
+            if (!ShopAutoCrafter.placeCraftingTable(mc, tableSlot, placeHit)) {
+                craftCooldownUntilTick = Tasks.getTick() + 2;
+                craftTablePlaceRetries++;
+                if (craftTablePlaceRetries > 2) {
+                    Debug.chat("§e[ShopHelper] 切换并放置工作台失败，已保留原料供手动合成");
+                    skipThreeByThreeSteps = true;
+                }
+                return;
+            }
+            pendingTablePos = placeHit.getBlockPos().relative(placeHit.getDirection());
+            craftDeadlineTick = Tasks.getTick() + 20;
+            state = State.CRAFTING_TABLE_PLACE_WAIT;
+            return;
+        }
+        finishCurrentCraftChunk(plan);
+    }
+
+    private void tickCraftingTablePlaceWait() {
+        BlockPos resolved = null;
+        if (mc.level != null
+                && pendingTablePos != null
+                && mc.level.getBlockState(pendingTablePos).getBlock() instanceof CraftingTableBlock) {
+            resolved = pendingTablePos;
+        } else {
+            BlockPos nearby = ShopAutoCrafter.findNearbyCraftingTable(mc);
+            if (nearby != null && !failedCraftTables.contains(nearby)) {
+                resolved = nearby;
+            }
+        }
+        if (resolved != null) {
+            activeTablePos = resolved;
+            pendingTablePos = null;
+            craftTablePlaceRetries = 0;
+            state = State.CRAFTING_OPEN_TABLE;
+            beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
+            ShopAutoCrafter.openCraftingTable(mc, activeTablePos);
+            return;
+        }
+        if (Tasks.getTick() >= craftDeadlineTick) {
+            if (pendingTablePos != null) {
+                failedCraftTables.add(pendingTablePos);
+                pendingTablePos = null;
+            }
+            craftTablePlaceRetries++;
+            if (craftTablePlaceRetries <= 2) {
+                craftCooldownUntilTick = Tasks.getTick() + 1;
+                state = State.CRAFTING_PREPARE;
+                return;
+            }
+            Debug.chat("§e[ShopHelper] 放置工作台超时，将跳过 3×3 合成步骤并保留原料");
+            skipThreeByThreeSteps = true;
+            state = State.CRAFTING_PREPARE;
+        }
+    }
+
+    private void tickCraftingOpenTable() {
+        if (mc.player.containerMenu instanceof CraftingMenu) {
+            state = State.CRAFTING_FILL;
+            tickCraftingFill();
+        }
+    }
+
+    private void tickCraftingFill() {
+        if (Tasks.getTick() < craftCooldownUntilTick) {
+            return;
+        }
+        ShopRecipePlanner.CraftStep step = currentCraftStep();
+        if (step == null) {
+            state = State.CRAFTING_PREPARE;
+            return;
+        }
+        AbstractContainerMenu menu = step.recipe().fits2x2() ? mc.player.inventoryMenu : mc.player.containerMenu;
+        if (!step.recipe().fits2x2() && !(menu instanceof CraftingMenu)) {
+            state = State.CRAFTING_PREPARE;
+            return;
+        }
+        int batch = ShopAutoCrafter.maxCraftableBatches(menu, step, remainingStepCrafts);
+        if (batch <= 0) {
+            craftStepIndex++;
+            remainingStepCrafts = -1;
+            state = State.CRAFTING_PREPARE;
+            return;
+        }
+        ShopAutoCrafter.fillCraftingGrid(mc, menu, step, batch);
+        expectedCraftBatch = batch;
+        craftCooldownUntilTick = Tasks.getTick() + 1;
+        craftDeadlineTick = Tasks.getTick() + Math.max(25, module.responseTimeoutTicks.get());
+        state = State.CRAFTING_TAKE;
+    }
+
+    private void tickCraftingTake() {
+        if (Tasks.getTick() < craftCooldownUntilTick) {
+            return;
+        }
+        ShopRecipePlanner.CraftStep step = currentCraftStep();
+        if (step == null) {
+            state = State.CRAFTING_PREPARE;
+            return;
+        }
+        AbstractContainerMenu menu = step.recipe().fits2x2() ? mc.player.inventoryMenu : mc.player.containerMenu;
+        if (!menu.getSlot(0).getItem().isEmpty()) {
+            sendClick(menu, 0, 0, ContainerInput.QUICK_MOVE);
+            totalCraftedOutputs += step.recipe().output().getCount() * expectedCraftBatch;
+            remainingStepCrafts -= expectedCraftBatch;
+            craftCooldownUntilTick = Tasks.getTick() + 2;
+            if (remainingStepCrafts > 0) {
+                state = State.CRAFTING_FILL;
+            } else {
+                craftStepIndex++;
+                remainingStepCrafts = -1;
+                state = State.CRAFTING_PREPARE;
+            }
+            return;
+        }
+        if (Tasks.getTick() >= craftDeadlineTick) {
+            ShopAutoCrafter.clearCraftingGrid(mc, menu, step.recipe().fits2x2() ? 4 : 9);
+            skippedLabels.add(ShopItemMatcher.displayLabel(step.recipe().output()) + "（合成结果未同步）");
+            craftStepIndex++;
+            remainingStepCrafts = -1;
+            state = State.CRAFTING_PREPARE;
+        }
+    }
+
+    @Nullable
+    private ShopRecipePlanner.CraftStep currentCraftStep() {
+        if (activeCraftChunkIndex < 0 || activeCraftChunkIndex >= craftChunks.size()) {
+            return null;
+        }
+        ShopRecipePlanner.CraftPlan plan = craftChunks.get(activeCraftChunkIndex);
+        if (craftStepIndex < 0 || craftStepIndex >= plan.steps().size()) {
+            return null;
+        }
+        return plan.steps().get(craftStepIndex);
+    }
+
+    private void finishCurrentCraftChunk(ShopRecipePlanner.CraftPlan finishedPlan) {
+        closeSilentContainerIfOpen();
+        if (nextCraftChunkIndex < craftChunks.size()) {
+            pendingCraftChunkLoadOnResume = true;
+            if (module.autoPackShulker.get() && countEmptyLocalInventorySlots() < 5) {
+                tradeQueue.clear();
+                for (ShopRecipePlanner.CraftStep step : finishedPlan.steps()) {
+                    TradeTarget craftedTarget = new TradeTarget(
+                            true, false, step.recipe().output(), null, step.expectedOutputs());
+                    craftedTarget.batchBoughtCount = step.expectedOutputs();
+                    tradeQueue.add(craftedTarget);
+                }
+                beginShulkerPackingNow();
+                return;
+            }
+            state = State.PACKING_RESUME_SHOP;
+            packCooldownUntilTick = Tasks.getTick() + 3;
+            return;
+        }
+        finishTask();
     }
 
     private void resetItemNavigation() {
@@ -1758,6 +3166,210 @@ public final class SilentShopEngine {
         if (changed) {
             store.saveProfile(profile);
         }
+    }
+
+    private void updateProgressBar(boolean force) {
+        if (mc.player == null || !isRunning()) {
+            return;
+        }
+        progressBar.update(buildProgressMessage(), force);
+    }
+
+    private void clearProgressBar() {
+        progressBar.clear();
+    }
+
+    @Nullable
+    private String buildProgressMessage() {
+        if (taskMode == TaskMode.SCAN_CATALOG) {
+            String curPage = formatScreenPageShort(activeScreenTitle);
+            String dir = scanningBackward ? "←" : "→";
+            String pagePart = curPage.isEmpty() ? "" : " §7[当前: " + curPage + " " + dir + "]";
+            return "§b[ShopHelper] §f进度: 正在扫描商店目录 · 已扫 §e"
+                    + scanVisitedPages.size()
+                    + "§f 页"
+                    + pagePart
+                    + " §f· 缓存 §a"
+                    + store.getCurrentProfile().catalog.size()
+                    + "§f 项";
+        }
+        if (taskMode == TaskMode.PROBE_PRICE) {
+            TradeTarget cur = currentTarget();
+            int total = Math.max(1, tradeQueue.size());
+            int idx = Math.min(currentTargetIndex + 1, total);
+            String name = cur != null ? cur.label : "";
+            return "§b[ShopHelper] §f查价进度: §e["
+                    + idx
+                    + "/"
+                    + total
+                    + "] §f"
+                    + name
+                    + " §7(已查 "
+                    + tradedItemKinds
+                    + " 项)"
+                    + formatPageProgressSuffix(cur);
+        }
+        if (state == State.EXTRACTING_PLACE
+                || state == State.EXTRACTING_PLACE_WAIT
+                || state == State.EXTRACTING_TAKE) {
+            int remExtract = 0;
+            for (ExtractTarget t : extractQueue) {
+                remExtract += Math.max(0, t.remainingCount);
+            }
+            String stage = state == State.EXTRACTING_TAKE
+                    ? "正在从潜影盒取出复用材料（待取 " + remExtract + " 个）"
+                    : "正在放置/打开材料潜影盒";
+            return "§b[ShopHelper] §a进度: " + stage;
+        }
+        if (state == State.PACKING_PLACE
+                || state == State.PACKING_PLACE_WAIT
+                || state == State.PACKING_DEPOSIT
+                || state == State.PACKING_RESUME_SHOP) {
+            int remBatch = 0;
+            for (TradeTarget t : tradeQueue) {
+                if (t.buy && t.batchBoughtCount > 0) {
+                    remBatch += t.batchBoughtCount;
+                }
+            }
+            String stage = state == State.PACKING_DEPOSIT
+                    ? "正在存入空潜影盒（待存 " + remBatch + " 个）"
+                    : (state == State.PACKING_RESUME_SHOP ? "装盒完毕，正在返回商店" : "正在放置/打开空潜影盒");
+            return "§b[ShopHelper] §d进度: " + stage + " §7| 累计已购 §a" + totalTradedCount + "§7 个";
+        }
+        if (state == State.CRAFTING_PREPARE
+                || state == State.CRAFTING_TABLE_PLACE_WAIT
+                || state == State.CRAFTING_OPEN_TABLE
+                || state == State.CRAFTING_FILL
+                || state == State.CRAFTING_TAKE) {
+            int totalChunks = Math.max(1, craftChunks.size());
+            int chunkIdx = Math.max(1, Math.min(activeCraftChunkIndex + 1, totalChunks));
+            ShopRecipePlanner.CraftStep step = currentCraftStep();
+            String outName = step != null ? ShopItemMatcher.displayLabel(step.recipe().output()) : "合成";
+            return "§b[ShopHelper] §3自动合成中: §e[批次 "
+                    + chunkIdx
+                    + "/"
+                    + totalChunks
+                    + "] §f"
+                    + outName
+                    + " §7(已合成 "
+                    + totalCraftedOutputs
+                    + " 个)";
+        }
+
+        TradeTarget cur = currentTarget();
+        int totalKinds = Math.max(1, tradeQueue.size());
+        int kindIdx = Math.min(currentTargetIndex + 1, totalKinds);
+        String verb = taskMode == TaskMode.BUY ? "购买" : "出售";
+        String pageSuffix = formatPageProgressSuffix(cur);
+        if (cur == null) {
+            return "§b[ShopHelper] §f" + verb + "进度: 已交易 §a" + totalTradedCount + "§f 个" + pageSuffix;
+        }
+        if (cur.fillInventory) {
+            return "§b[ShopHelper] §f"
+                    + verb
+                    + "进度: §e["
+                    + kindIdx
+                    + "/"
+                    + totalKinds
+                    + "] §f"
+                    + cur.label
+                    + " §a已购 "
+                    + totalTradedCount
+                    + " 个 §7(买满背包)"
+                    + pageSuffix;
+        }
+        int curDone = Math.max(0, cur.initialTarget - cur.remainingTarget);
+        int grandTotal = 0;
+        int grandDone = 0;
+        for (TradeTarget t : tradeQueue) {
+            if (!t.fillInventory && t.initialTarget > 0) {
+                grandTotal += t.initialTarget;
+                grandDone += Math.max(0, t.initialTarget - t.remainingTarget);
+            }
+        }
+        if (totalKinds > 1 && grandTotal > 0) {
+            int pct = ChatProgressBar.percent(grandDone, grandTotal);
+            return "§b[ShopHelper] §f"
+                    + verb
+                    + "进度: §e["
+                    + kindIdx
+                    + "/"
+                    + totalKinds
+                    + "] §f"
+                    + cur.label
+                    + " §a"
+                    + curDone
+                    + "/"
+                    + cur.initialTarget
+                    + " §7(总 "
+                    + grandDone
+                    + "/"
+                    + grandTotal
+                    + " · "
+                    + pct
+                    + "%)"
+                    + pageSuffix;
+        }
+        int pct = ChatProgressBar.percent(curDone, cur.initialTarget);
+        return "§b[ShopHelper] §f"
+                + verb
+                + "进度: §e["
+                + kindIdx
+                + "/"
+                + totalKinds
+                + "] §f"
+                + cur.label
+                + " §a"
+                + curDone
+                + "/"
+                + cur.initialTarget
+                + " §7("
+                + pct
+                + "%)"
+                + pageSuffix;
+    }
+
+    private String formatPageProgressSuffix(@Nullable TradeTarget cur) {
+        if (state == State.OPENING_ENTRY) {
+            return " §7| 打开商店中...";
+        }
+        if (state != State.LOCATING_ITEM) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(" §7| ");
+        if (pageFlipCount > 0) {
+            sb.append("翻页 ").append(pageFlipCount).append("次").append(scanningBackward ? "←" : "→");
+        } else {
+            sb.append("定位中");
+        }
+        ShopServerStore.TitlePageInfo curInfo = ShopServerStore.parseTitlePageInfo(activeScreenTitle);
+        ShopServerStore.TitlePageInfo targetInfo = (cur != null && cur.cachedHint != null)
+                ? ShopServerStore.parseTitlePageInfo(cur.cachedHint.shopTitle)
+                : null;
+        if (curInfo != null) {
+            sb.append(" · 第").append(curInfo.page()).append("页");
+            if (targetInfo != null && targetInfo.page() != curInfo.page()) {
+                sb.append("/目标第").append(targetInfo.page()).append("页");
+            }
+        } else {
+            String curTitle = formatScreenPageShort(activeScreenTitle);
+            if (!curTitle.isEmpty()) {
+                sb.append(" · ").append(curTitle);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String formatScreenPageShort(@Nullable String rawTitle) {
+        if (rawTitle == null || rawTitle.isBlank()) {
+            return "";
+        }
+        ShopServerStore.TitlePageInfo info = ShopServerStore.parseTitlePageInfo(rawTitle);
+        if (info != null) {
+            return "第" + info.page() + "页";
+        }
+        String clean = ShopItemMatcher.stripColor(rawTitle).trim();
+        return clean.length() > 14 ? clean.substring(0, 14) + "..." : clean;
     }
 
     private static String modeLabel(QuickSellMode mode) {

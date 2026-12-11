@@ -46,6 +46,10 @@
   "shop-helper.sell-items.tooltips": "在界面勾选原版可售物品（粘液或自定义物品可用 !!shophelper selllist add 手持加入当前服规则）",
   "shop-helper.silent-mode": "全静默黑盒模式",
   "shop-helper.silent-mode.tooltips": "自动操作商店期间拦截原版箱子界面弹出；关闭可观看每一步点击过程便于排查",
+  "shop-helper.auto-pack-shulker": "空潜影盒暂存",
+  "shop-helper.auto-pack-shulker.tooltips": "开启后，批量购买时若背包空位不足，自动在附近放置背包里的空潜影盒并静默存入刚购买的物品后继续购买（仅使用空盒，不会自动挖回）",
+  "shop-helper.shulker-pack-delay-ticks": "潜影盒存入间隔 (tick)",
+  "shop-helper.shulker-pack-delay-ticks.tooltips": "向空潜影盒转移物品时每组之间的点击间隔（0 = 同刻极速批量存入；若服务器限包或防刷踢出可调高至 1~10）",
   "shop-helper.click-delay-ticks": "点击间隔 (tick)",
   "shop-helper.click-delay-ticks.tooltips": "每次收到服务端同步包后等待多少 tick 再发送下一次点击，避免被防刷拦截",
   "shop-helper.response-timeout-ticks": "回包超时 (tick)",
@@ -276,5 +280,8 @@
   "sfhplus.quickmenu.screen.open_shop_panel": "ShopHelper: 打开商店面板",
   "sfhplus.quickmenu.screen.open_new_click_gui": "打开 NewClickGui",
   "sfhplus.quickmenu.screen.open_model_picker": "CustomModel: 打开模型选择界面",
-  "sfhplus.quickmenu.screen.open_model_roulette": "CustomModel: 打开动作轮盘界面"
+  "sfhplus.quickmenu.screen.open_model_roulette": "CustomModel: 打开动作轮盘界面",
+  "sfhplus.litematica.button.shop_buy": "商店补全",
+  "sfhplus.litematica.button.shop_buy.tooltip": "从 ShopHelper 本地缓存筛选当前投影缺失材料并批量静默购买",
+  "sfhplus.litematica.buy_screen.title": "投影缺失材料 · 商店补购"
 }

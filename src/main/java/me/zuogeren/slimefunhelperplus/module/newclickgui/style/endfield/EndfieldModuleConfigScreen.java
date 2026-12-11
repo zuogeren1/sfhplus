@@ -2411,8 +2411,11 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
                         // 落在输入框里：这一下是去挪光标的，不接、也不收起面板
                         return false;
                     }
-                    // 落在边框或 // 前缀上：整格都算这一格（搜索变体），点哪都该把焦点给它
+                    // 落在边框或 // 前缀上：整格都算这一格（搜索变体），左键聚焦，右键清空
                     if (inBox(box.searchX(), box.searchY(), box.searchW(), LIST_SEARCH_H, mx, my)) {
+                        if (button == 1 && !listSearchBox.getValue().isEmpty()) {
+                            listSearchBox.setValue("");
+                        }
                         this.setFocused(listSearchBox);
                         return true;
                     }

@@ -1,0 +1,14 @@
+{
+	"required": false,
+	"minVersion": "0.8",
+	"package": "me.zuogeren.slimefunhelperplus.module.litematica.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"plugin": "me.zuogeren.slimefunhelperplus.module.litematica.mixin.LitematicaMixinPlugin",
+	"client": [
+		"GuiBaseButtonAccessor",
+		"LitematicaMaterialListMixin"
+	],
+	"injectors": {
+		"defaultRequire": 0
+	}
+}

@@ -14,7 +14,9 @@
 		"InputConstantsKeyGuardMixin",
 		"HotbarHudMixin",
 		"AbilitiesFlyingSpeedAccessor",
-		"FlightCreativeRewriteMixin"
+		"FlightCreativeRewriteMixin",
+		"EditBoxRightClickClearMixin",
+		"ChatProgressBarMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
