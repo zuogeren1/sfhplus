@@ -3,6 +3,7 @@ package me.zuogeren.slimefunhelperplus.module.shophelper.craft;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -12,7 +13,9 @@ import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerProfile;
 import me.zuogeren.slimefunhelperplus.module.shophelper.SilentShopEngine;
 import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipeIndex.CraftRecipeDef;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -98,11 +101,35 @@ public final class ShopRecipePlanner {
 
     public record BatchCraftOrder(ItemStack targetSample, int requestedAmount) {}
 
+    private record CatalogEntry(ShopServerProfile.CachedShopItem cached, ItemStack sample) {}
+
+    private record SlotSelection(ItemStack option, String key) {}
+
     private final ShopServerProfile profile;
     private final Map<String, List<CraftRecipeDef>> recipesByOutput = new HashMap<>();
+    private final Map<String, CatalogEntry> buyableByKey = new HashMap<>();
+    private final Map<Item, List<CatalogEntry>> buyableByItem = new HashMap<>();
+    private final Map<String, Integer> deadDepthWithoutStock = new HashMap<>();
 
     public ShopRecipePlanner(ShopServerProfile profile, List<CraftRecipeDef> recipes) {
         this.profile = profile;
+        if (profile != null && profile.catalog != null) {
+            for (ShopServerProfile.CachedShopItem candidate : profile.catalog.values()) {
+                if (candidate == null || isExplicitlyUnbuyable(candidate)) {
+                    continue;
+                }
+                ItemStack sample = ShopItemMatcher.buildSampleFromCache(candidate);
+                CatalogEntry entry = new CatalogEntry(candidate, sample);
+                if (candidate.cacheKey != null && !candidate.cacheKey.isEmpty()) {
+                    buyableByKey.putIfAbsent(candidate.cacheKey, entry);
+                }
+                if (!sample.isEmpty()) {
+                    buyableByItem
+                            .computeIfAbsent(sample.getItem(), k -> new ArrayList<>(1))
+                            .add(entry);
+                }
+            }
+        }
         if (recipes != null) {
             for (CraftRecipeDef def : recipes) {
                 if (!def.outputCacheKey().isEmpty()) {
@@ -125,13 +152,46 @@ public final class ShopRecipePlanner {
         if (direct != null && !isExplicitlyUnbuyable(direct)) {
             return direct;
         }
+        String itemId = ShopItemMatcher.getItemId(stack);
         for (ShopServerProfile.CachedShopItem candidate : profile.catalog.values()) {
+            if (candidate.itemId == null || !candidate.itemId.equalsIgnoreCase(itemId)) {
+                continue;
+            }
             if (isExplicitlyUnbuyable(candidate)) {
                 continue;
             }
             ItemStack sample = ShopItemMatcher.buildSampleFromCache(candidate);
             if (!sample.isEmpty() && ShopItemMatcher.sameTradeItem(sample, stack)) {
                 return candidate;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    public ShopServerProfile.CachedShopItem findBuyable(ItemStack stack, String key) {
+        CatalogEntry entry = findBuyableIndexed(stack, key);
+        return entry != null ? entry.cached() : null;
+    }
+
+    @Nullable
+    private CatalogEntry findBuyableIndexed(ItemStack stack, String key) {
+        if (key != null && !key.isEmpty()) {
+            CatalogEntry direct = buyableByKey.get(key);
+            if (direct != null) {
+                return direct;
+            }
+        }
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        List<CatalogEntry> sameItem = buyableByItem.get(stack.getItem());
+        if (sameItem == null) {
+            return null;
+        }
+        for (CatalogEntry entry : sameItem) {
+            if (!entry.sample().isEmpty() && ShopItemMatcher.sameTradeItem(entry.sample(), stack)) {
+                return entry;
             }
         }
         return null;
@@ -172,7 +232,7 @@ public final class ShopRecipePlanner {
             return null;
         }
         String key = ShopItemMatcher.toCacheKey(targetStack);
-        ShopMaterialStock work = stock == null ? null : stock.copy();
+        ShopMaterialStock work = (stock == null || stock.isEmpty()) ? null : stock.copy();
         MutablePlan best = resolveRecursive(
                 targetStack, key, targetCount, 0, new HashSet<>(), false, work, allowRootShulkerReuse);
         if (best == null) {
@@ -182,6 +242,100 @@ public final class ShopRecipePlanner {
             stock.copyFrom(work);
         }
         return best.toPlan(targetStack, targetCount);
+    }
+
+    /**
+     * 按当前剩余库存与商店原料规划「箱子 + 潜影壳」空潜影盒补合方案。
+     * 若需求盒数 {@code deficitBoxes} 无法全部补足，自动退化到可合成的最大盒数。
+     */
+    @Nullable
+    public CraftPlan planUpfrontShulkerBoxes(int deficitBoxes, @Nullable ShopMaterialStock stock) {
+        if (deficitBoxes <= 0) {
+            return null;
+        }
+        ItemStack box = new ItemStack(Items.SHULKER_BOX);
+        CraftPlan full = planSingle(box, deficitBoxes, stock, false);
+        if (full != null || deficitBoxes == 1) {
+            return full;
+        }
+        int lo = 1;
+        int hi = deficitBoxes - 1;
+        int bestK = 0;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            ShopMaterialStock probe = (stock == null || stock.isEmpty()) ? null : stock.copy();
+            if (planSingle(box, mid, probe, false) != null) {
+                bestK = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if (bestK <= 0) {
+            return null;
+        }
+        return planSingle(box, bestK, stock, false);
+    }
+
+    /**
+     * 裁剪前期备盒计划中的最终潜影盒成品合成次数：保留所有原料采购/取出与箱子中间合成，
+     * 只预先合成最多 {@code maxFinalBoxCrafts} 个空潜影盒（其余保留箱子+潜影壳堆叠，打包时现用现合）。
+     */
+    public static CraftPlan trimShulkerBoxFinalSteps(CraftPlan plan, int maxFinalBoxCrafts) {
+        if (plan == null) {
+            return null;
+        }
+        int cap = Math.max(0, maxFinalBoxCrafts);
+        List<CraftStep> trimmed = new ArrayList<>(plan.steps().size());
+        int expectedBoxes = 0;
+        for (CraftStep step : plan.steps()) {
+            if (step.recipe().output().is(Items.SHULKER_BOX)) {
+                int kept = Math.min(cap - expectedBoxes, step.craftTimes());
+                if (kept > 0) {
+                    int outPer = Math.max(1, step.recipe().output().getCount());
+                    trimmed.add(new CraftStep(step.recipe(), step.gridPattern(), kept, kept * outPer));
+                    expectedBoxes += kept;
+                }
+            } else {
+                trimmed.add(step);
+            }
+        }
+        return new CraftPlan(
+                plan.targetSample(),
+                plan.requestedAmount(),
+                plan.expectedProduced(),
+                plan.rawNeeds(),
+                plan.reuseNeeds(),
+                List.copyOf(trimmed),
+                plan.treeChildren(),
+                plan.knownCost(),
+                plan.hasUnknownPrice());
+    }
+
+    /** 构建 1 个「箱子 + 2 潜影壳 → 空潜影盒」的现场单步合成计划。 */
+    public static CraftPlan buildSingleOnSpotShulkerPlan() {
+        ItemStack box = new ItemStack(Items.SHULKER_BOX);
+        ItemStack shell = new ItemStack(Items.SHULKER_SHELL);
+        ItemStack chest = new ItemStack(Items.CHEST);
+        String boxKey = ShopItemMatcher.toCacheKey(box);
+        List<ItemStack> emptyOpt = List.of();
+        List<ItemStack> shellOpt = List.of(shell);
+        List<ItemStack> chestOpt = List.of(chest);
+        List<List<ItemStack>> slotOptions = List.of(
+                emptyOpt, shellOpt, emptyOpt, emptyOpt, chestOpt, emptyOpt, emptyOpt, shellOpt, emptyOpt);
+        List<ItemStack> pattern = List.of(
+                ItemStack.EMPTY,
+                shell,
+                ItemStack.EMPTY,
+                ItemStack.EMPTY,
+                chest,
+                ItemStack.EMPTY,
+                ItemStack.EMPTY,
+                shell,
+                ItemStack.EMPTY);
+        CraftRecipeDef def = new CraftRecipeDef(box, boxKey, false, slotOptions);
+        CraftStep step = new CraftStep(def, pattern, 1, 1);
+        return new CraftPlan(box, 1, 1, List.of(), List.of(), List.of(step), List.of(), 0.0D, false);
     }
 
     public List<CraftPlan> buildChunkedPlans(
@@ -227,13 +381,13 @@ public final class ShopRecipePlanner {
                 if (single == null) {
                     continue;
                 }
-                int neededSlots = estimateAcquireSlots(single) + (single.steps().isEmpty() ? 0 : 1);
+                int neededSlots = estimatePeakSlots(single) + (single.steps().isEmpty() ? 0 : 1);
                 if (usedSlots + neededSlots <= maxRawSlotsPerChunk) {
                     currentBatch.add(ord);
                     usedSlots += Math.max(1, neededSlots);
                 } else {
                     int capSlots = Math.max(1, maxRawSlotsPerChunk - usedSlots - 1);
-                    int perUnitSlotsMax = Math.max(1, estimateAcquireSlots(single));
+                    int perUnitSlotsMax = Math.max(1, estimatePeakSlots(single));
                     int proportional = Math.max(
                             1,
                             (int) Math.floor((double) ord.requestedAmount() * capSlots / perUnitSlotsMax));
@@ -378,19 +532,29 @@ public final class ShopRecipePlanner {
         return list;
     }
 
-    private static int estimateAcquireSlots(CraftPlan plan) {
-        int slots = 0;
+    /** 估算执行该合成计划在背包内所需的峰值槽位数（取原料槽位与各步成品槽位的较大值，防止 1 出多配方撑爆背包）。 */
+    private static int estimatePeakSlots(CraftPlan plan) {
+        int rawSlots = 0;
         for (RawNeed n : plan.rawNeeds()) {
             int maxStack = Math.max(1, n.sample().getMaxStackSize());
-            slots += (n.count() + maxStack - 1) / maxStack;
+            rawSlots += (n.count() + maxStack - 1) / maxStack;
         }
         for (ReuseNeed r : plan.reuseNeeds()) {
             if (r.shulkerCount() > 0) {
                 int maxStack = Math.max(1, r.sample().getMaxStackSize());
-                slots += (r.shulkerCount() + maxStack - 1) / maxStack;
+                rawSlots += (r.shulkerCount() + maxStack - 1) / maxStack;
             }
         }
-        return slots;
+        int peakSlots = rawSlots;
+        for (CraftStep step : plan.steps()) {
+            ItemStack out = step.recipe().output();
+            int maxStack = Math.max(1, out.getMaxStackSize());
+            int outSlots = (step.expectedOutputs() + maxStack - 1) / maxStack;
+            if (outSlots > peakSlots) {
+                peakSlots = outSlots;
+            }
+        }
+        return peakSlots;
     }
 
     @Nullable
@@ -403,11 +567,19 @@ public final class ShopRecipePlanner {
             boolean allowDirectBuy,
             @Nullable ShopMaterialStock stock,
             boolean allowRootShulker) {
-        if (neededCount <= 0 || depth > MAX_DEPTH || !visiting.add(targetKey)) {
+        if (neededCount <= 0 || depth > MAX_DEPTH) {
+            return null;
+        }
+        ShopMaterialStock effectiveStock = (stock == null || stock.isEmpty()) ? null : stock;
+        if (effectiveStock == null
+                && depth >= deadDepthWithoutStock.getOrDefault(targetKey, Integer.MAX_VALUE)) {
+            return null;
+        }
+        if (!visiting.add(targetKey)) {
             return null;
         }
         try {
-            ShopMaterialStock workStock = stock == null ? null : stock.copy();
+            ShopMaterialStock workStock = effectiveStock == null ? null : effectiveStock.copy();
             ShopMaterialStock.ConsumeResult reused = new ShopMaterialStock.ConsumeResult(0, 0);
             if (workStock != null) {
                 boolean allowLoose = depth > 0;
@@ -419,8 +591,8 @@ public final class ShopRecipePlanner {
 
             int remaining = neededCount - reused.total();
             if (remaining <= 0) {
-                if (stock != null && workStock != null) {
-                    stock.copyFrom(workStock);
+                if (effectiveStock != null && workStock != null) {
+                    effectiveStock.copyFrom(workStock);
                 }
                 ItemStack sample = targetStack.copyWithCount(1);
                 MutablePlan leaf = new MutablePlan();
@@ -442,14 +614,18 @@ public final class ShopRecipePlanner {
                 return leaf;
             }
 
-            ShopMaterialStock subStock = workStock == null ? null : workStock.copy();
+            ShopMaterialStock subStock = (workStock == null || workStock.isEmpty()) ? null : workStock.copy();
             MutablePlan subPlan = resolveAcquire(
                     targetStack, targetKey, remaining, depth, visiting, allowDirectBuy, subStock);
             if (subPlan == null) {
+                if (effectiveStock == null) {
+                    deadDepthWithoutStock.merge(targetKey, depth, Math::min);
+                }
                 return null;
             }
-            if (stock != null && subStock != null) {
-                stock.copyFrom(subStock);
+            ShopMaterialStock toCommit = subStock != null ? subStock : workStock;
+            if (effectiveStock != null && toCommit != null) {
+                effectiveStock.copyFrom(toCommit);
             }
             if (reused.total() <= 0) {
                 return subPlan;
@@ -489,12 +665,14 @@ public final class ShopRecipePlanner {
             boolean allowDirectBuy,
             @Nullable ShopMaterialStock stock) {
         MutablePlan bestPlan = null;
+        ShopMaterialStock effectiveStock = (stock == null || stock.isEmpty()) ? null : stock;
         ShopMaterialStock bestStock = null;
 
         if (allowDirectBuy) {
-            ShopServerProfile.CachedShopItem direct = findBuyableInShop(profile, targetStack);
-            if (direct != null) {
-                ItemStack sample = ShopItemMatcher.buildSampleFromCache(direct);
+            CatalogEntry directEntry = findBuyableIndexed(targetStack, targetKey);
+            if (directEntry != null) {
+                ShopServerProfile.CachedShopItem direct = directEntry.cached();
+                ItemStack sample = directEntry.sample();
                 if (sample.isEmpty()) {
                     sample = targetStack.copyWithCount(1);
                 }
@@ -516,26 +694,28 @@ public final class ShopRecipePlanner {
                         true,
                         List.of());
                 bestPlan = leaf;
-                bestStock = stock == null ? null : stock.copy();
+                bestStock = effectiveStock == null ? null : effectiveStock.copy();
             }
         }
 
-        List<CraftRecipeDef> candidates = recipesByOutput.get(targetKey);
-        if (candidates != null && !candidates.isEmpty()) {
-            for (CraftRecipeDef def : candidates) {
-                ShopMaterialStock candidateStock = stock == null ? null : stock.copy();
-                MutablePlan candidate = tryExpandRecipe(def, neededCount, depth, visiting, candidateStock);
-                if (candidate == null) {
-                    continue;
-                }
-                if (bestPlan == null || candidate.isBetterThan(bestPlan)) {
-                    bestPlan = candidate;
-                    bestStock = candidateStock;
+        if (depth < MAX_DEPTH) {
+            List<CraftRecipeDef> candidates = recipesByOutput.get(targetKey);
+            if (candidates != null && !candidates.isEmpty()) {
+                for (CraftRecipeDef def : candidates) {
+                    ShopMaterialStock candidateStock = effectiveStock == null ? null : effectiveStock.copy();
+                    MutablePlan candidate = tryExpandRecipe(def, neededCount, depth, visiting, candidateStock);
+                    if (candidate == null) {
+                        continue;
+                    }
+                    if (bestPlan == null || candidate.isBetterThan(bestPlan)) {
+                        bestPlan = candidate;
+                        bestStock = candidateStock;
+                    }
                 }
             }
         }
-        if (bestPlan != null && stock != null && bestStock != null) {
-            stock.copyFrom(bestStock);
+        if (bestPlan != null && effectiveStock != null && bestStock != null) {
+            effectiveStock.copyFrom(bestStock);
         }
         return bestPlan;
     }
@@ -553,13 +733,29 @@ public final class ShopRecipePlanner {
         List<ItemStack> chosenPattern = new ArrayList<>(def.slotOptions().size());
         Map<String, ItemStack> chosenSamples = new LinkedHashMap<>();
         Map<String, Integer> chosenSlotCounts = new LinkedHashMap<>();
-        ShopMaterialStock selectionStock = stock == null ? null : stock.copy();
+        ShopMaterialStock effectiveStock = (stock == null || stock.isEmpty()) ? null : stock;
+        ShopMaterialStock selectionStock = effectiveStock == null ? null : effectiveStock.copy();
+        Map<List<ItemStack>, SlotSelection> slotMemo = new IdentityHashMap<>();
+        MutablePlan singleSlotFastPlan = null;
+        int totalNonEmptySlots = 0;
 
         for (List<ItemStack> options : def.slotOptions()) {
             if (options == null || options.isEmpty()) {
                 chosenPattern.add(ItemStack.EMPTY);
                 continue;
             }
+            totalNonEmptySlots++;
+            if (selectionStock == null || selectionStock.isEmpty()) {
+                SlotSelection memoized = slotMemo.get(options);
+                if (memoized != null) {
+                    chosenPattern.add(memoized.option());
+                    chosenSamples.putIfAbsent(memoized.key(), memoized.option());
+                    chosenSlotCounts.merge(memoized.key(), 1, Integer::sum);
+                    singleSlotFastPlan = null;
+                    continue;
+                }
+            }
+
             ItemStack bestOption = null;
             String bestKey = null;
             MutablePlan bestSub = null;
@@ -569,7 +765,8 @@ public final class ShopRecipePlanner {
                 if (optKey.isEmpty()) {
                     continue;
                 }
-                ShopMaterialStock optStock = selectionStock == null ? null : selectionStock.copy();
+                ShopMaterialStock optStock =
+                        (selectionStock == null || selectionStock.isEmpty()) ? null : selectionStock.copy();
                 MutablePlan sub = resolveRecursive(
                         opt, optKey, craftTimes, depth + 1, visiting, true, optStock, false);
                 if (sub == null) {
@@ -585,9 +782,13 @@ public final class ShopRecipePlanner {
             if (bestSub == null || bestOption == null || bestKey == null) {
                 return null;
             }
+            if (!bestSub.usedStock && (selectionStock == null || selectionStock.isEmpty())) {
+                slotMemo.put(options, new SlotSelection(bestOption, bestKey));
+            }
             if (selectionStock != null && bestSubStock != null) {
                 selectionStock.copyFrom(bestSubStock);
             }
+            singleSlotFastPlan = totalNonEmptySlots == 1 ? bestSub : null;
             chosenPattern.add(bestOption);
             chosenSamples.putIfAbsent(bestKey, bestOption);
             chosenSlotCounts.merge(bestKey, 1, Integer::sum);
@@ -597,35 +798,41 @@ public final class ShopRecipePlanner {
             return null;
         }
 
-        ShopMaterialStock commitStock = stock == null ? null : stock.copy();
         MutablePlan combined = new MutablePlan();
         combined.producedCount = craftTimes * outPerCraft;
         combined.depthCost = 1;
         List<PlanNode> treeChildren = new ArrayList<>(chosenSlotCounts.size());
 
-        for (Map.Entry<String, Integer> entry : chosenSlotCounts.entrySet()) {
-            String ingKey = entry.getKey();
-            int slotCount = entry.getValue();
-            MutablePlan sub = resolveRecursive(
-                    chosenSamples.get(ingKey),
-                    ingKey,
-                    craftTimes * slotCount,
-                    depth + 1,
-                    visiting,
-                    true,
-                    commitStock,
-                    false);
-            if (sub == null) {
-                return null;
+        if (totalNonEmptySlots == 1 && singleSlotFastPlan != null && effectiveStock == null) {
+            combined.mergeFrom(singleSlotFastPlan);
+            if (singleSlotFastPlan.rootNode != null) {
+                treeChildren.add(singleSlotFastPlan.rootNode);
             }
-            combined.mergeFrom(sub);
-            if (sub.rootNode != null) {
-                treeChildren.add(sub.rootNode);
+        } else {
+            ShopMaterialStock commitStock = effectiveStock == null ? null : effectiveStock.copy();
+            for (Map.Entry<String, Integer> entry : chosenSlotCounts.entrySet()) {
+                String ingKey = entry.getKey();
+                int slotCount = entry.getValue();
+                MutablePlan sub = resolveRecursive(
+                        chosenSamples.get(ingKey),
+                        ingKey,
+                        craftTimes * slotCount,
+                        depth + 1,
+                        visiting,
+                        true,
+                        commitStock,
+                        false);
+                if (sub == null) {
+                    return null;
+                }
+                combined.mergeFrom(sub);
+                if (sub.rootNode != null) {
+                    treeChildren.add(sub.rootNode);
+                }
             }
-        }
-
-        if (stock != null && commitStock != null) {
-            stock.copyFrom(commitStock);
+            if (effectiveStock != null && commitStock != null) {
+                effectiveStock.copyFrom(commitStock);
+            }
         }
         combined.steps.add(new CraftStep(def, chosenPattern, craftTimes, combined.producedCount));
         ItemStack outSample = def.output().copyWithCount(1);
@@ -653,6 +860,7 @@ public final class ShopRecipePlanner {
         boolean hasUnknownPrice = false;
         int depthCost = 0;
         int producedCount = 0;
+        boolean usedStock = false;
 
         void addRaw(String key, ItemStack sample, ShopServerProfile.CachedShopItem cached, int count) {
             RawNeed prev = raw.get(key);
@@ -668,6 +876,7 @@ public final class ShopRecipePlanner {
             if (looseCount <= 0 && shulkerCount <= 0) {
                 return;
             }
+            usedStock = true;
             ReuseNeed prev = reused.get(key);
             int l = (prev == null ? 0 : prev.looseCount()) + looseCount;
             int s = (prev == null ? 0 : prev.shulkerCount()) + shulkerCount;
@@ -675,6 +884,9 @@ public final class ShopRecipePlanner {
         }
 
         void mergeFrom(MutablePlan other) {
+            if (other.usedStock) {
+                this.usedStock = true;
+            }
             for (RawNeed rn : other.raw.values()) {
                 addRaw(rn.cacheKey(), rn.sample(), rn.cached(), rn.count());
             }

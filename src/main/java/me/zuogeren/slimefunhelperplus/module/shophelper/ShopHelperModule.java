@@ -82,9 +82,14 @@ public class ShopHelperModule extends BaseModule {
             .defaultValue(true)
             .build();
 
-    /** 批量购买背包将满时，自动放置背包中的空潜影盒存入刚购买的物品后继续购买（不自动挖回）。 */
+    /** 批量购买背包将满时，自动放置背包中的空潜影盒存入刚购买的物品后继续购买。 */
     public final FlagRef autoPackShulker = flagBuilder(root.add("auto-pack-shulker"))
             .defaultValue(false)
+            .build();
+
+    /** 安装 Baritone 时，潜影盒存满或任务结束时自动挖起并寻路捡回，优先存入周围 6 格箱子/木桶后返回原位。 */
+    public final FlagRef autoCollectFullShulker = flagBuilder(root.add("auto-collect-full-shulker"))
+            .defaultValue(true)
             .build();
 
     /** 自动向潜影盒存入物品时每组之间的等待 tick；0 为同刻极速存入，限包时可调大至 1~10。 */

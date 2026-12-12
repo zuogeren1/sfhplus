@@ -124,6 +124,25 @@ public final class ShopMaterialStock {
         return loosePool.isEmpty() && shulkerPool.isEmpty();
     }
 
+    public boolean hasAnyCandidate(List<ItemStack> options) {
+        if (isEmpty() || options == null || options.isEmpty()) {
+            return false;
+        }
+        for (ItemStack opt : options) {
+            if (opt == null || opt.isEmpty()) {
+                continue;
+            }
+            String key = ShopItemMatcher.toCacheKey(opt);
+            if (!loosePool.isEmpty() && findBucket(loosePool, opt, key) != null) {
+                return true;
+            }
+            if (!shulkerPool.isEmpty() && findBucket(shulkerPool, opt, key) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public ConsumeResult consume(
             ItemStack sample,
             String cacheKey,
@@ -135,7 +154,7 @@ public final class ShopMaterialStock {
         }
         int remaining = neededCount;
         int looseTaken = 0;
-        if (allowLoose) {
+        if (allowLoose && !loosePool.isEmpty()) {
             Bucket b = findBucket(loosePool, sample, cacheKey);
             if (b != null && b.count > 0) {
                 looseTaken = Math.min(remaining, b.count);
@@ -147,7 +166,7 @@ public final class ShopMaterialStock {
             }
         }
         int shulkerTaken = 0;
-        if (allowShulker && remaining > 0) {
+        if (allowShulker && remaining > 0 && !shulkerPool.isEmpty()) {
             Bucket b = findBucket(shulkerPool, sample, cacheKey);
             if (b != null && b.count > 0) {
                 shulkerTaken = Math.min(remaining, b.count);

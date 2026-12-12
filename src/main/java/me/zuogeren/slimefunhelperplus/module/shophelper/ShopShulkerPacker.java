@@ -13,6 +13,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -115,6 +116,41 @@ public final class ShopShulkerPacker {
             }
         }
         return -1;
+    }
+
+    public static boolean isShulkerBlockAt(Minecraft mc, @Nullable BlockPos pos) {
+        return mc != null
+                && mc.level != null
+                && pos != null
+                && mc.level.getBlockState(pos).getBlock() instanceof ShulkerBoxBlock;
+    }
+
+    public static int countAllShulkerBoxes(Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return 0;
+        }
+        int count = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = mc.player.getInventory().getItem(i);
+            if (isShulkerBox(stack)) {
+                count += Math.max(1, stack.getCount());
+            }
+        }
+        return count;
+    }
+
+    public static List<ItemStack> snapshotNonEmptyShulkers(Minecraft mc) {
+        List<ItemStack> list = new ArrayList<>();
+        if (mc == null || mc.player == null) {
+            return list;
+        }
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = mc.player.getInventory().getItem(i);
+            if (isNonEmptyShulkerBox(stack)) {
+                list.add(stack.copyWithCount(1));
+            }
+        }
+        return list;
     }
 
     public static boolean isReachableShulker(Minecraft mc, @Nullable BlockPos pos) {
@@ -308,5 +344,118 @@ public final class ShopShulkerPacker {
     /** 检查潜影盒菜单的玩家背包区域是否还能再放进至少 1 个 {@code item}。 */
     public static boolean playerHasSpaceFor(AbstractContainerMenu shulkerMenu, int topSize, ItemStack item) {
         return findPlayerExtractTargetSlot(shulkerMenu, topSize, item) >= 0;
+    }
+
+    public static int countChests(Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return 0;
+        }
+        int total = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = mc.player.getInventory().getItem(i);
+            if (!s.isEmpty() && s.is(Items.CHEST) && ShopItemMatcher.getSlimefunId(s) == null) {
+                total += s.getCount();
+            }
+        }
+        return total;
+    }
+
+    public static int countShulkerShells(Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return 0;
+        }
+        int total = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = mc.player.getInventory().getItem(i);
+            if (!s.isEmpty() && s.is(Items.SHULKER_SHELL) && ShopItemMatcher.getSlimefunId(s) == null) {
+                total += s.getCount();
+            }
+        }
+        return total;
+    }
+
+    /** 检查当前背包是否拥有至少 1 个箱子与 2 个潜影壳，且合成出的空潜影盒能放回背包。 */
+    public static boolean canCraftShulkerFromInventory(Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return false;
+        }
+        int chests = 0;
+        int shells = 0;
+        boolean hasFreeSlot = false;
+        boolean chestStackWillEmpty = false;
+        boolean shellStackWillEmpty = false;
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = mc.player.getInventory().getItem(i);
+            if (s.isEmpty()) {
+                hasFreeSlot = true;
+                continue;
+            }
+            if (ShopItemMatcher.getSlimefunId(s) != null) {
+                continue;
+            }
+            if (s.is(Items.CHEST)) {
+                chests += s.getCount();
+                if (s.getCount() == 1) {
+                    chestStackWillEmpty = true;
+                }
+            } else if (s.is(Items.SHULKER_SHELL)) {
+                shells += s.getCount();
+                if (s.getCount() <= 2) {
+                    shellStackWillEmpty = true;
+                }
+            }
+        }
+        if (chests < 1 || shells < 2) {
+            return false;
+        }
+        return hasFreeSlot || chestStackWillEmpty || shellStackWillEmpty;
+    }
+
+    /** 背包是否拥有箱子与潜影壳（包含通过脚下暂丢 1 格腾位后再合成的情况）。 */
+    public static boolean canCraftShulkerWithTempDrop(Minecraft mc, @Nullable Set<String> priorityBuyKeys) {
+        if (canCraftShulkerFromInventory(mc)) {
+            return true;
+        }
+        if (countChests(mc) < 1 || countShulkerShells(mc) < 2) {
+            return false;
+        }
+        return findTempDropSlotForCraft(mc, priorityBuyKeys) >= 0;
+    }
+
+    /**
+     * 当背包被非潜影盒物品填满时，寻找一个适合临时丢到脚下腾出空位的背包槽位（0..35）。
+     * 优先选择本轮刚购入的物品；绝不丢弃潜影盒、箱子、潜影壳、工作台或工具/装备。
+     */
+    public static int findTempDropSlotForCraft(Minecraft mc, @Nullable Set<String> priorityBuyKeys) {
+        if (mc == null || mc.player == null) {
+            return -1;
+        }
+        int bestSlot = -1;
+        int bestScore = Integer.MIN_VALUE;
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = mc.player.getInventory().getItem(i);
+            if (s.isEmpty() || isShulkerBox(s)) {
+                continue;
+            }
+            if (ShopItemMatcher.getSlimefunId(s) == null
+                    && (s.is(Items.CHEST) || s.is(Items.SHULKER_SHELL) || s.is(Items.CRAFTING_TABLE))) {
+                continue;
+            }
+            if (s.isDamageableItem() || s.has(DataComponents.TOOL)) {
+                continue;
+            }
+            int score = s.getCount();
+            if (i >= 9) {
+                score += 1000;
+            }
+            if (priorityBuyKeys != null && priorityBuyKeys.contains(ShopItemMatcher.toCacheKey(s))) {
+                score += 10000;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestSlot = i;
+            }
+        }
+        return bestSlot;
     }
 }

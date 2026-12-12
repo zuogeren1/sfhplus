@@ -1,7 +1,10 @@
 package me.zuogeren.slimefunhelperplus.module.shophelper.craft;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import me.matl114.hacks.RecipeTasks;
 import me.matl114.hacks.utils.recipes.NetworkRecipe;
@@ -15,6 +18,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.display.RecipeDisplay;
@@ -22,11 +26,17 @@ import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay;
 import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay;
 import net.minecraft.world.item.crafting.display.SlotDisplay;
 import net.minecraft.world.item.crafting.display.SlotDisplayContext;
+import net.minecraft.world.level.Level;
 
 /**
  * 合成配方索引：优先从 JEI 运行时读取完整工作台/背包合成配方，并在未安装 JEI 时回退到宿主配方书缓存。
  */
 public final class ShopRecipeIndex {
+    private static WeakReference<Level> cachedLevelRef = new WeakReference<>(null);
+    private static Object cachedJeiRuntimeRef = null;
+    private static int cachedRecipeTaskSize = -1;
+    private static List<CraftRecipeDef> cachedRecipes = List.of();
+
     private ShopRecipeIndex() {}
 
     /**
@@ -50,28 +60,71 @@ public final class ShopRecipeIndex {
     }
 
     public static List<CraftRecipeDef> collectCraftingRecipes(Minecraft mc) {
-        List<CraftRecipeDef> result = new ArrayList<>();
         if (mc == null || mc.level == null) {
-            return result;
+            return List.of();
         }
+        boolean jeiLoaded = FabricLoader.getInstance().isModLoaded("jei");
+        Object jeiRuntime = jeiLoaded ? JeiAccess.runtimeOrNull() : null;
+        int recipeTaskSize = RecipeTasks.getAllRecipe().size();
+        if (cachedLevelRef.get() == mc.level
+                && cachedJeiRuntimeRef == jeiRuntime
+                && cachedRecipeTaskSize == recipeTaskSize
+                && !cachedRecipes.isEmpty()) {
+            return cachedRecipes;
+        }
+
+        List<CraftRecipeDef> result = new ArrayList<>();
         ContextMap context = SlotDisplayContext.fromLevel(mc.level);
-        if (FabricLoader.getInstance().isModLoaded("jei")
-                && JeiAccess.collect(context, result)) {
-            return result;
-        }
-        // 未安装 JEI 或 JEI 运行时尚未就绪时，回退至服务端同步到配方书的配方
-        for (WrapRecipe wrap : RecipeTasks.getAllRecipe().values()) {
-            if (wrap instanceof NetworkRecipe netRecipe) {
-                addFromDisplays(netRecipe.entry().display(), context, result);
-            } else {
-                addFromWrapRecipe(wrap, result);
+        Map<SlotDisplay, List<ItemStack>> displayCache = new IdentityHashMap<>();
+        boolean collectedFromJei = jeiLoaded && JeiAccess.collect(context, displayCache, result);
+        if (!collectedFromJei) {
+            // 未安装 JEI 或 JEI 运行时尚未就绪时，回退至服务端同步到配方书的配方
+            for (WrapRecipe wrap : RecipeTasks.getAllRecipe().values()) {
+                if (wrap instanceof NetworkRecipe netRecipe) {
+                    addFromDisplays(netRecipe.entry().display(), context, displayCache, result);
+                } else {
+                    addFromWrapRecipe(wrap, result);
+                }
             }
         }
-        return result;
+        ensureShulkerBoxFallbackRecipe(result);
+        cachedLevelRef = new WeakReference<>(mc.level);
+        cachedJeiRuntimeRef = jeiRuntime;
+        cachedRecipeTaskSize = recipeTaskSize;
+        cachedRecipes = List.copyOf(result);
+        return cachedRecipes;
+    }
+
+    private static void ensureShulkerBoxFallbackRecipe(List<CraftRecipeDef> out) {
+        String shulkerKey = ShopItemMatcher.toCacheKey(new ItemStack(Items.SHULKER_BOX));
+        for (CraftRecipeDef def : out) {
+            if (shulkerKey.equals(def.outputCacheKey())) {
+                return;
+            }
+        }
+        List<ItemStack> empty = List.of();
+        List<ItemStack> shell = List.of(new ItemStack(Items.SHULKER_SHELL));
+        List<ItemStack> chest = List.of(new ItemStack(Items.CHEST));
+        List<List<ItemStack>> slots = List.of(empty, shell, empty, empty, chest, empty, empty, shell, empty);
+        out.add(new CraftRecipeDef(new ItemStack(Items.SHULKER_BOX), shulkerKey, false, slots));
+    }
+
+    private static List<ItemStack> resolveDisplayCached(
+            SlotDisplay display, ContextMap context, Map<SlotDisplay, List<ItemStack>> displayCache) {
+        List<ItemStack> cached = displayCache.get(display);
+        if (cached != null) {
+            return cached;
+        }
+        List<ItemStack> resolved = normalizeOptions(display.resolveForStacks(context));
+        displayCache.put(display, resolved);
+        return resolved;
     }
 
     private static void addFromDisplays(
-            RecipeDisplay display, ContextMap context, List<CraftRecipeDef> out) {
+            RecipeDisplay display,
+            ContextMap context,
+            Map<SlotDisplay, List<ItemStack>> displayCache,
+            List<CraftRecipeDef> out) {
         if (display instanceof ShapedCraftingRecipeDisplay shaped) {
             List<ItemStack> outputs = shaped.result().resolveForStacks(context);
             if (outputs.isEmpty()) {
@@ -97,8 +150,7 @@ public final class ShopRecipeIndex {
             boolean hasAny = false;
             for (int r = 0; r < h; r++) {
                 for (int c = 0; c < w; c++) {
-                    List<ItemStack> resolved = raw.get(r * w + c).resolveForStacks(context);
-                    List<ItemStack> cleaned = normalizeOptions(resolved);
+                    List<ItemStack> cleaned = resolveDisplayCached(raw.get(r * w + c), context, displayCache);
                     if (!cleaned.isEmpty()) {
                         hasAny = true;
                         slots.set(r * gridW + c, cleaned);
@@ -125,7 +177,7 @@ public final class ShopRecipeIndex {
             }
             List<List<ItemStack>> nonEmpty = new ArrayList<>();
             for (SlotDisplay slot : raw) {
-                List<ItemStack> cleaned = normalizeOptions(slot.resolveForStacks(context));
+                List<ItemStack> cleaned = resolveDisplayCached(slot, context, displayCache);
                 if (cleaned.isEmpty()) {
                     return;
                 }
@@ -210,7 +262,14 @@ public final class ShopRecipeIndex {
             return ShopHelperJeiPlugin.runtime() != null;
         }
 
-        static boolean collect(ContextMap context, List<CraftRecipeDef> out) {
+        static Object runtimeOrNull() {
+            return ShopHelperJeiPlugin.runtime();
+        }
+
+        static boolean collect(
+                ContextMap context,
+                Map<SlotDisplay, List<ItemStack>> displayCache,
+                List<CraftRecipeDef> out) {
             IJeiRuntime runtime = ShopHelperJeiPlugin.runtime();
             if (runtime == null) {
                 return false;
@@ -220,7 +279,7 @@ public final class ShopRecipeIndex {
                     return;
                 }
                 for (RecipeDisplay display : holder.value().display()) {
-                    addFromDisplays(display, context, out);
+                    addFromDisplays(display, context, displayCache, out);
                 }
             };
             runtime.getRecipeManager()

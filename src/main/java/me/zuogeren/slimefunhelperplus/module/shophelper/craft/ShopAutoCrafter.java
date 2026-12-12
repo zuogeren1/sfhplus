@@ -130,6 +130,28 @@ public final class ShopAutoCrafter {
         return Math.min(cap, maxPerFill);
     }
 
+    /** 统计当前玩家背包槽位还能容纳多少个 {@code outputSample} 合成产物。 */
+    public static int countOutputCapacity(AbstractContainerMenu menu, ItemStack outputSample) {
+        if (menu == null || outputSample == null || outputSample.isEmpty()) {
+            return 0;
+        }
+        int maxStack = Math.max(1, outputSample.getMaxStackSize());
+        int capacity = 0;
+        for (int i = 0; i < menu.slots.size(); i++) {
+            Slot slot = menu.getSlot(i);
+            if (!(slot.container instanceof Inventory)) {
+                continue;
+            }
+            ItemStack cur = slot.getItem();
+            if (cur.isEmpty()) {
+                capacity += maxStack;
+            } else if (ShopItemMatcher.sameTradeItem(cur, outputSample)) {
+                capacity += Math.max(0, maxStack - cur.getCount());
+            }
+        }
+        return capacity;
+    }
+
     public static int countMatchingInPlayerSlots(AbstractContainerMenu menu, ItemStack sample) {
         if (menu == null || sample == null || sample.isEmpty()) {
             return 0;
