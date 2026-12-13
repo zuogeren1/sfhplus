@@ -17,6 +17,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.CraftingTableBlock;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -32,6 +33,11 @@ public final class ShopAutoCrafter {
 
     @Nullable
     public static BlockPos findNearbyCraftingTable(Minecraft mc) {
+        return findNearbyCraftingTable(mc, null);
+    }
+
+    @Nullable
+    public static BlockPos findNearbyCraftingTable(Minecraft mc, @Nullable Set<BlockPos> excluded) {
         if (mc == null || mc.player == null || mc.level == null) {
             return null;
         }
@@ -40,14 +46,17 @@ public final class ShopAutoCrafter {
         Vec3 eye = mc.player.getEyePosition();
         BlockPos best = null;
         double bestDist = MAX_REACH_SQR;
-        for (int dy = -2; dy <= 3; dy++) {
-            for (int dx = -4; dx <= 4; dx++) {
-                for (int dz = -4; dz <= 4; dz++) {
+        for (int dy = -3; dy <= 4; dy++) {
+            for (int dx = -5; dx <= 5; dx++) {
+                for (int dz = -5; dz <= 5; dz++) {
                     BlockPos pos = origin.offset(dx, dy, dz);
+                    if (excluded != null && excluded.contains(pos)) {
+                        continue;
+                    }
                     if (!(level.getBlockState(pos).getBlock() instanceof CraftingTableBlock)) {
                         continue;
                     }
-                    double d = eye.distanceToSqr(Vec3.atCenterOf(pos));
+                    double d = new AABB(pos).distanceToSqr(eye);
                     if (d <= bestDist) {
                         bestDist = d;
                         best = pos;

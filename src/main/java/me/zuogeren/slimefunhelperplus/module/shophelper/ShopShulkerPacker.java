@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
@@ -374,49 +375,91 @@ public final class ShopShulkerPacker {
         return total;
     }
 
-    /** 检查当前背包是否拥有至少 1 个箱子与 2 个潜影壳，且合成出的空潜影盒能放回背包。 */
-    public static boolean canCraftShulkerFromInventory(Minecraft mc) {
+    public static int countPlanks(Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return 0;
+        }
+        int total = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = mc.player.getInventory().getItem(i);
+            if (!s.isEmpty() && s.is(ItemTags.PLANKS) && ShopItemMatcher.getSlimefunId(s) == null) {
+                total += s.getCount();
+            }
+        }
+        return total;
+    }
+
+    public static int countLogs(Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return 0;
+        }
+        int total = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = mc.player.getInventory().getItem(i);
+            if (!s.isEmpty() && s.is(ItemTags.LOGS) && ShopItemMatcher.getSlimefunId(s) == null) {
+                total += s.getCount();
+            }
+        }
+        return total;
+    }
+
+    /** 背包当前是否拥有合成 1 个空潜影盒所需的原料（2 潜影壳 + 至少 1 箱子或等效 8 木板 / 2 原木）。 */
+    public static boolean hasShulkerCraftMaterials(Minecraft mc, boolean alsoNeedCraftingTable) {
         if (mc == null || mc.player == null) {
             return false;
         }
-        int chests = 0;
-        int shells = 0;
+        if (countShulkerShells(mc) < 2) {
+            return false;
+        }
+        int chests = countChests(mc);
+        int plankEquiv = countPlanks(mc) + countLogs(mc) * 4;
+        int planksNeeded = (chests >= 1 ? 0 : 8) + (alsoNeedCraftingTable ? 4 : 0);
+        return plankEquiv >= planksNeeded;
+    }
+
+    /** 检查当前背包是否拥有合成空潜影盒所需材料（含箱子/木板/原木 + 潜影壳），且合成产物能放回背包。 */
+    public static boolean canCraftShulkerFromInventory(Minecraft mc) {
+        return canCraftShulkerFromInventory(mc, false);
+    }
+
+    public static boolean canCraftShulkerFromInventory(Minecraft mc, boolean alsoNeedCraftingTable) {
+        if (!hasShulkerCraftMaterials(mc, alsoNeedCraftingTable)) {
+            return false;
+        }
+        int chests = countChests(mc);
         boolean hasFreeSlot = false;
-        boolean chestStackWillEmpty = false;
-        boolean shellStackWillEmpty = false;
+        boolean directSlotWillEmpty = false;
         for (int i = 0; i < 36; i++) {
             ItemStack s = mc.player.getInventory().getItem(i);
             if (s.isEmpty()) {
                 hasFreeSlot = true;
-                continue;
+                break;
             }
             if (ShopItemMatcher.getSlimefunId(s) != null) {
                 continue;
             }
-            if (s.is(Items.CHEST)) {
-                chests += s.getCount();
-                if (s.getCount() == 1) {
-                    chestStackWillEmpty = true;
-                }
-            } else if (s.is(Items.SHULKER_SHELL)) {
-                shells += s.getCount();
-                if (s.getCount() <= 2) {
-                    shellStackWillEmpty = true;
+            if (chests >= 1 && !alsoNeedCraftingTable) {
+                if ((s.is(Items.CHEST) && s.getCount() == 1)
+                        || (s.is(Items.SHULKER_SHELL) && s.getCount() <= 2)) {
+                    directSlotWillEmpty = true;
                 }
             }
         }
-        if (chests < 1 || shells < 2) {
-            return false;
-        }
-        return hasFreeSlot || chestStackWillEmpty || shellStackWillEmpty;
+        return hasFreeSlot || directSlotWillEmpty;
     }
 
-    /** 背包是否拥有箱子与潜影壳（包含通过脚下暂丢 1 格腾位后再合成的情况）。 */
-    public static boolean canCraftShulkerWithTempDrop(Minecraft mc, @Nullable Set<String> priorityBuyKeys) {
-        if (canCraftShulkerFromInventory(mc)) {
+    /** 背包是否拥有现场合成空潜影盒的材料（包含通过脚下暂丢 1 格腾位后再合成的情况）。 */
+    public static boolean canCraftShulkerWithTempDrop(
+            Minecraft mc, @Nullable Set<String> priorityBuyKeys) {
+        return canCraftShulkerWithTempDrop(mc, priorityBuyKeys, false);
+    }
+
+    public static boolean canCraftShulkerWithTempDrop(
+            Minecraft mc, @Nullable Set<String> priorityBuyKeys, boolean alsoNeedCraftingTable) {
+        if (canCraftShulkerFromInventory(mc, alsoNeedCraftingTable)) {
             return true;
         }
-        if (countChests(mc) < 1 || countShulkerShells(mc) < 2) {
+        if (!hasShulkerCraftMaterials(mc, alsoNeedCraftingTable)) {
             return false;
         }
         return findTempDropSlotForCraft(mc, priorityBuyKeys) >= 0;
@@ -424,12 +467,13 @@ public final class ShopShulkerPacker {
 
     /**
      * 当背包被非潜影盒物品填满时，寻找一个适合临时丢到脚下腾出空位的背包槽位（0..35）。
-     * 优先选择本轮刚购入的物品；绝不丢弃潜影盒、箱子、潜影壳、工作台或工具/装备。
+     * 优先选择本轮刚购入的物品；绝不丢弃潜影盒、箱子、潜影壳、工作台、必要木料或工具/装备。
      */
     public static int findTempDropSlotForCraft(Minecraft mc, @Nullable Set<String> priorityBuyKeys) {
         if (mc == null || mc.player == null) {
             return -1;
         }
+        boolean protectWood = countChests(mc) < 1;
         int bestSlot = -1;
         int bestScore = Integer.MIN_VALUE;
         for (int i = 0; i < 36; i++) {
@@ -438,7 +482,10 @@ public final class ShopShulkerPacker {
                 continue;
             }
             if (ShopItemMatcher.getSlimefunId(s) == null
-                    && (s.is(Items.CHEST) || s.is(Items.SHULKER_SHELL) || s.is(Items.CRAFTING_TABLE))) {
+                    && (s.is(Items.CHEST)
+                            || s.is(Items.SHULKER_SHELL)
+                            || s.is(Items.CRAFTING_TABLE)
+                            || (protectWood && (s.is(ItemTags.PLANKS) || s.is(ItemTags.LOGS))))) {
                 continue;
             }
             if (s.isDamageableItem() || s.has(DataComponents.TOOL)) {
