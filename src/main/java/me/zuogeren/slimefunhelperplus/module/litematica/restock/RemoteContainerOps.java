@@ -22,6 +22,65 @@ import org.jetbrains.annotations.Nullable;
 public final class RemoteContainerOps {
     private RemoteContainerOps() {}
 
+    /** 仅在起点到终点直线无碰撞（2 点序列）时执行单刻直传；遇墙时返回 false 交给分拍门字形/分段路线。 */
+    public static boolean executeDirectTeleport(
+            Minecraft mc, Vec3 from, Vec3 to, double maxDist) {
+        if (mc == null || mc.player == null || mc.getConnection() == null) {
+            return false;
+        }
+        if (from.distanceToSqr(to) <= 1.0E-4) {
+            return true;
+        }
+        List<Vec3> seq = MovTasks.generateTpSequence(from, to, false, maxDist, true);
+        if (seq.size() != 2) {
+            return false;
+        }
+        Vec3 target = seq.get(1);
+        boolean downward = target.y < from.y - 4.0D;
+        return executeDirectStep(mc, from, target, downward ? Boolean.FALSE : null, true);
+    }
+
+    /** 发送单段独立位移（独享本刻 20 包额度），供无墙直传与门字形穿墙传送各拍复用。 */
+    public static boolean executeDirectStep(
+            Minecraft mc,
+            Vec3 from,
+            Vec3 to,
+            @Nullable Boolean onGroundOverride,
+            boolean considerNoFall) {
+        if (mc == null || mc.player == null || mc.getConnection() == null) {
+            return false;
+        }
+        if (from.distanceToSqr(to) <= 1.0E-4) {
+            return true;
+        }
+        MovTasks.MovingContext context = MovTasks.createPlayerMovContext();
+        MovTasks.MovInfo info = new MovTasks.MovInfo(to, onGroundOverride, true, null);
+        List<MovTasks.StepActionBundle> bundles =
+                MovTasks.createMovingPacketsForMovSequence(context, List.of(info), false, considerNoFall);
+        boolean anyPacket = false;
+        for (MovTasks.StepActionBundle bundle : bundles) {
+            if (!bundle.packets.isEmpty() || !bundle.tasks.isEmpty() || !bundle.postTasks.isEmpty()) {
+                anyPacket = true;
+            }
+            bundle.run();
+        }
+        if (!anyPacket) {
+            return false;
+        }
+        if (mc.player.position().distanceToSqr(to) > 1.5) {
+            mc.player.setPos(from);
+            return false;
+        }
+        if (considerNoFall && to.y < from.y - 4.0D) {
+            PlayerNoFallStatusAccess noFall = PlayerNoFallStatusAccess.of(mc.player);
+            if (noFall != null) {
+                noFall.setForceNoFall(true);
+            }
+            mc.player.setOnGround(false);
+        }
+        return true;
+    }
+
     public static boolean executeSingleTickTeleport(
             Minecraft mc, Vec3 from, Vec3 to, double maxDist) {
         if (mc == null || mc.player == null || mc.getConnection() == null) {

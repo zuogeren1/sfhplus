@@ -37,35 +37,82 @@ public final class TeleportRoute {
         -16.0D, 24.0D, -24.0D
     };
 
+    private record ArchStep(Vec3 to, @Nullable Boolean onGroundOverride, int waitAfterTicks, boolean considerNoFall) {}
+
     private final Minecraft mc;
     private final Vec3 target;
+    private final ArrayDeque<ArchStep> archSteps = new ArrayDeque<>();
     private final ArrayDeque<Vec3> waypoints = new ArrayDeque<>();
+    private final boolean archMode;
     private double hopLimit;
     private int replans;
     @Nullable
     private Vec3 sentWaypoint;
     private int settleTicks;
+    @Nullable
+    private Vec3 sentArchPoint;
+    private int archWaitTicks;
+    private boolean holdingDoingTp;
 
-    private TeleportRoute(Minecraft mc, Vec3 target, double hopLimit) {
+    private TeleportRoute(Minecraft mc, Vec3 target, double hopLimit, boolean archMode) {
         this.mc = mc;
         this.target = target;
         this.hopLimit = hopLimit;
+        this.archMode = archMode;
     }
 
-    /** 规划从 {@code from} 到 {@code target} 的分段路线；找不到可行路线时返回 {@code null}。 */
+    /**
+     * 规划从 {@code from} 到 {@code target} 的路线：
+     * 优先尝试与宿主 ForwardTp 同款的 3 拍「门字形」穿墙传送（每拍独享 20 包额度并在间隔刻屏蔽重力/移动包），
+     * 找不到无障碍高度层或超距时退回多跳中转点分段规划。
+     */
     @Nullable
     public static TeleportRoute plan(Minecraft mc, Vec3 from, Vec3 target, double maxDist) {
         if (mc == null || mc.player == null || mc.level == null || from == null || target == null) {
             return null;
         }
         double hop = Math.max(MIN_HOP, Math.min(DEFAULT_HOP, maxDist));
+        List<Vec3> seq = MovTasks.generateTpSequence(from, target, false, maxDist, true);
+        if (seq.size() == 4) {
+            List<ArchStep> steps = buildArchSteps(seq);
+            if (!steps.isEmpty()) {
+                TeleportRoute route = new TeleportRoute(mc, target, hop, true);
+                route.archSteps.addAll(steps);
+                return route;
+            }
+        } else if (seq.size() == 2) {
+            TeleportRoute route = new TeleportRoute(mc, target, hop, false);
+            route.waypoints.add(seq.get(1));
+            return route;
+        }
         List<Vec3> points = computeWaypoints(mc, from, target, hop);
         if (points == null) {
             return null;
         }
-        TeleportRoute route = new TeleportRoute(mc, target, hop);
+        TeleportRoute route = new TeleportRoute(mc, target, hop, false);
         route.waypoints.addAll(points);
         return route;
+    }
+
+    private static List<ArchStep> buildArchSteps(List<Vec3> seq) {
+        Vec3 p1 = seq.get(0);
+        Vec3 p2 = seq.get(1);
+        Vec3 p3 = seq.get(2);
+        Vec3 p4 = seq.get(3);
+        List<ArchStep> raw = new ArrayList<>(3);
+        // 对齐宿主 ForwardTp（scheduleTpInternal）的 0 -> +2 -> +3 刻节拍：
+        // 第 0 拍垂直穿层后中间空 1 刻再水平平移，平移后下一刻立刻落到目标点
+        if (p1.distanceToSqr(p2) > 1.0E-4) {
+            raw.add(new ArchStep(p2, Boolean.FALSE, 1, true));
+        }
+        if (p2.distanceToSqr(p3) > 1.0E-4) {
+            raw.add(new ArchStep(p3, null, 0, false));
+        }
+        if (p3.distanceToSqr(p4) > 1.0E-4) {
+            boolean downward = p3.y > p4.y + 4.0D;
+            raw.add(new ArchStep(p4, downward ? Boolean.FALSE : null, 0, downward));
+        }
+        return raw;
     }
 
     /**
@@ -73,7 +120,7 @@ public final class TeleportRoute {
      */
     public static TeleportRoute verifying(Minecraft mc, Vec3 target, double maxDist) {
         double hop = Math.max(MIN_HOP, Math.min(DEFAULT_HOP, maxDist));
-        TeleportRoute route = new TeleportRoute(mc, target, hop);
+        TeleportRoute route = new TeleportRoute(mc, target, hop, false);
         route.sentWaypoint = target;
         route.settleTicks = settleTicksFor(mc);
         return route;
@@ -96,14 +143,33 @@ public final class TeleportRoute {
         return target;
     }
 
+    public boolean isArchRoute() {
+        return archMode && (!archSteps.isEmpty() || sentArchPoint != null);
+    }
+
     public int remainingHops() {
-        return waypoints.size() + (sentWaypoint != null ? 1 : 0);
+        return archSteps.size() + waypoints.size() + (sentWaypoint != null ? 1 : 0);
+    }
+
+    /** 中止路线并立即释放 doingTp，避免任务取消或退服后截断玩家正常移动发包。 */
+    public void cancel() {
+        releaseDoingTp();
+        archSteps.clear();
+        waypoints.clear();
+        sentWaypoint = null;
+        sentArchPoint = null;
+        archWaitTicks = 0;
+        settleTicks = 0;
     }
 
     /** 每个客户端刻调用一次。 */
     public State tick() {
         if (mc.player == null || mc.level == null) {
+            releaseDoingTp();
             return State.FAILED;
+        }
+        if (archWaitTicks > 0 || !archSteps.isEmpty()) {
+            return tickArch();
         }
         if (sentWaypoint != null) {
             if (settleTicks > 0) {
@@ -112,17 +178,18 @@ public final class TeleportRoute {
             }
             if (!hasArrived(sentWaypoint)) {
                 sentWaypoint = null;
-                return replan() ? State.RUNNING : State.FAILED;
+                return replan() ? State.RUNNING : finishFailed();
             }
             sentWaypoint = null;
         }
         Vec3 next = waypoints.peekFirst();
         if (next == null) {
+            releaseDoingTp();
             return State.DONE;
         }
         Vec3 from = mc.player.position();
         if (!RemoteContainerOps.executeSingleTickTeleport(mc, from, next, hopLimit)) {
-            return replan() ? State.RUNNING : State.FAILED;
+            return replan() ? State.RUNNING : finishFailed();
         }
         waypoints.pollFirst();
         sentWaypoint = next;
@@ -130,6 +197,66 @@ public final class TeleportRoute {
         RemoteContainerOps.keepAnchoredAtStandPos(mc);
         MovTasks.setupAutoResync(next);
         return State.RUNNING;
+    }
+
+    private State tickArch() {
+        if (archWaitTicks > 0) {
+            archWaitTicks--;
+            acquireDoingTp();
+            RemoteContainerOps.keepAnchoredAtStandPos(mc);
+            return State.RUNNING;
+        }
+        if (sentArchPoint != null && !hasArrived(sentArchPoint)) {
+            // 中间某一拍被服务端拉回，放弃门字形并从当前位置退回多跳分段路线
+            sentArchPoint = null;
+            archSteps.clear();
+            releaseDoingTp();
+            return replan() ? State.RUNNING : finishFailed();
+        }
+        ArchStep step = archSteps.pollFirst();
+        if (step == null) {
+            sentArchPoint = null;
+            releaseDoingTp();
+            return State.DONE;
+        }
+        // 发包前必须先放开 doingTp，否则宿主拦截器会把本拍发出的移动包吞掉
+        releaseDoingTp();
+        Vec3 from = mc.player.position();
+        if (!RemoteContainerOps.executeDirectStep(
+                mc, from, step.to(), step.onGroundOverride(), step.considerNoFall())) {
+            sentArchPoint = null;
+            archSteps.clear();
+            return replan() ? State.RUNNING : finishFailed();
+        }
+        RemoteContainerOps.keepAnchoredAtStandPos(mc);
+        if (!archSteps.isEmpty()) {
+            sentArchPoint = step.to();
+            archWaitTicks = step.waitAfterTicks();
+            acquireDoingTp();
+            return State.RUNNING;
+        }
+        sentArchPoint = null;
+        MovTasks.setupAutoResync(step.to());
+        sentWaypoint = step.to();
+        settleTicks = settleTicksFor(mc);
+        return State.RUNNING;
+    }
+
+    private void acquireDoingTp() {
+        MovTasks.doingTp = true;
+        holdingDoingTp = true;
+    }
+
+    private void releaseDoingTp() {
+        if (holdingDoingTp) {
+            MovTasks.doingTp = false;
+            holdingDoingTp = false;
+        }
+    }
+
+    private State finishFailed() {
+        releaseDoingTp();
+        return State.FAILED;
     }
 
     private boolean hasArrived(Vec3 point) {

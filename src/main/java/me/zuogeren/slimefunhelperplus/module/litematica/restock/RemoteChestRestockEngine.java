@@ -65,6 +65,12 @@ public final class RemoteChestRestockEngine {
         RETURN
     }
 
+    private enum TeleportOutcome {
+        ALREADY_AT_STAND,
+        TELEPORTED,
+        FAILED
+    }
+
     private final Minecraft mc = Minecraft.getInstance();
     private final PrinterRemoteRestockModule module;
     private final WithdrawnItemLedger ledger = new WithdrawnItemLedger();
@@ -257,6 +263,9 @@ public final class RemoteChestRestockEngine {
             if (already != null) {
                 return MaterialReservation.available(request, already);
             }
+        }
+        if (isHoming()) {
+            return pending(request);
         }
         if (phase != Phase.IDLE) {
             if (activeRequest != null && activeRequest.token() == request.token()) {
@@ -458,7 +467,6 @@ public final class RemoteChestRestockEngine {
         if (menu == null || menu == mc.player.inventoryMenu || pendingReturnEntry == null) {
             markChestCooldown(currentTargetChest, now);
             RemoteContainerOps.closeSilentContainerIfOpen(mc);
-            returnToAnchor();
             enterNextLegCooldown();
             return;
         }
@@ -471,7 +479,6 @@ public final class RemoteChestRestockEngine {
             showThrottledNotice(now, "§e[RemoteRestock] 归还容器已无空位，换下一个容器");
             markChestCooldown(currentTargetChest, now);
             RemoteContainerOps.closeSilentContainerIfOpen(mc);
-            returnToAnchor();
             enterNextLegCooldown();
             return;
         }
@@ -483,7 +490,6 @@ public final class RemoteChestRestockEngine {
             pendingReturnEntry = null;
             returnQueue.clear();
             RemoteContainerOps.closeSilentContainerIfOpen(mc);
-            returnToAnchor();
             enterNextLegCooldown();
             return;
         }
@@ -504,11 +510,11 @@ public final class RemoteChestRestockEngine {
         }
 
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
-        returnToAnchor();
         if (deposited > 0) {
             pendingReturnEntry = null;
             returnQueue.clear();
         }
+        // 归还后不先回原位置，停 1 刻同步位置后直接衔接前往取物容器或下一个归还容器
         enterNextLegCooldown();
     }
 
@@ -528,7 +534,6 @@ public final class RemoteChestRestockEngine {
         if (menu == null || menu == mc.player.inventoryMenu || activeRequest == null) {
             markChestCooldown(currentTargetChest, now);
             RemoteContainerOps.closeSilentContainerIfOpen(mc);
-            returnToAnchor();
             finishWithUnavailable();
             return;
         }
@@ -540,7 +545,6 @@ public final class RemoteChestRestockEngine {
         int allowedStacks = computeAllowedFetchStacks(freeSlots, activeRequest);
         if (allowedStacks <= 0) {
             RemoteContainerOps.closeSilentContainerIfOpen(mc);
-            returnToAnchor();
             finishWithUnavailable();
             return;
         }
@@ -594,7 +598,6 @@ public final class RemoteChestRestockEngine {
 
         RemoteContainerOps.updateContainerCache(module.getCache(), currentTargetChest, menu, topSize);
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
-        returnToAnchor();
 
         if (!fetchedAny) {
             markChestCooldown(currentTargetChest, now);
@@ -605,6 +608,8 @@ public final class RemoteChestRestockEngine {
             finishWithUnavailable();
             return;
         }
+
+        returnToAnchor();
 
         Item available = activeRequest.findAvailableItem(mc.player);
         releaseLease();
@@ -653,11 +658,12 @@ public final class RemoteChestRestockEngine {
             return false;
         }
         double maxDist = module.maxTeleportDistance.get();
+        Vec3 fromPos = mc.player.position();
         boolean failedAny = false;
         while (!returnQueue.isEmpty()) {
             ReturnCandidate candidate = returnQueue.removeFirst();
             BlockPos chestBlock = candidate.position().getFirst().getPos();
-            Vec3 standPos = SelectionChestFinder.findHoverStandPos(mc, chestBlock, anchorPos);
+            Vec3 standPos = SelectionChestFinder.findHoverStandPos(mc, chestBlock, fromPos);
             if (standPos == null) {
                 failedAny = true;
                 markChestCooldown(candidate.position(), now);
@@ -668,13 +674,14 @@ public final class RemoteChestRestockEngine {
             currentStandPos = standPos;
             currentLegKind = LegKind.RETURN;
             standRetries = 0;
-            if (!teleportFromAnchorTo(standPos, maxDist)) {
+            TeleportOutcome outcome = teleportToStandPos(standPos, maxDist);
+            if (outcome == TeleportOutcome.FAILED) {
                 if (!beginRouteToContainer(maxDist)) {
                     failedAny = true;
                     markChestCooldown(candidate.position(), now);
                     continue;
                 }
-            } else if (departedFromAnchor) {
+            } else if (outcome == TeleportOutcome.TELEPORTED) {
                 beginVerifyArrival(maxDist);
             }
             if (phase != Phase.TRAVEL_TO_CONTAINER) {
@@ -693,12 +700,13 @@ public final class RemoteChestRestockEngine {
             return false;
         }
         double maxDist = module.maxTeleportDistance.get();
+        Vec3 fromPos = mc.player.position();
         boolean failedAny = false;
         while (!fetchQueue.isEmpty() && attemptsRemaining > 0) {
             FetchCandidate candidate = fetchQueue.removeFirst();
             attemptsRemaining--;
             BlockPos chestBlock = candidate.position().getFirst().getPos();
-            Vec3 standPos = SelectionChestFinder.findHoverStandPos(mc, chestBlock, anchorPos);
+            Vec3 standPos = SelectionChestFinder.findHoverStandPos(mc, chestBlock, fromPos);
             if (standPos == null) {
                 failedAny = true;
                 markChestCooldown(candidate.position(), now);
@@ -709,13 +717,14 @@ public final class RemoteChestRestockEngine {
             currentStandPos = standPos;
             currentLegKind = LegKind.FETCH;
             standRetries = 0;
-            if (!teleportFromAnchorTo(standPos, maxDist)) {
+            TeleportOutcome outcome = teleportToStandPos(standPos, maxDist);
+            if (outcome == TeleportOutcome.FAILED) {
                 if (!beginRouteToContainer(maxDist)) {
                     failedAny = true;
                     markChestCooldown(candidate.position(), now);
                     continue;
                 }
-            } else if (departedFromAnchor) {
+            } else if (outcome == TeleportOutcome.TELEPORTED) {
                 beginVerifyArrival(maxDist);
             }
             if (phase != Phase.TRAVEL_TO_CONTAINER) {
@@ -729,7 +738,7 @@ public final class RemoteChestRestockEngine {
         return false;
     }
 
-    /** 单刻包传送失败后，规划中转点并逐跳传送到容器上方，到位后再开箱。 */
+    /** 无墙直传失败或遇墙时，规划 3 拍穿墙传送或中转点分段路线，到位后再开箱。 */
     private boolean beginRouteToContainer(double maxDist) {
         if (mc.player == null || currentStandPos == null) {
             return false;
@@ -738,15 +747,22 @@ public final class RemoteChestRestockEngine {
         if (planned == null) {
             return false;
         }
+        cancelRoute();
         route = planned;
         departedFromAnchor = true;
         phase = Phase.TRAVEL_TO_CONTAINER;
         BlockPos chestBlock = currentInteractPos;
-        showActiveProgress(
-                "§b[RemoteRestock] §3路径规划分段传送中 §7("
-                        + planned.remainingHops()
-                        + " 跳) §7→ §e"
-                        + (chestBlock != null ? chestBlock.toShortString() : ""));
+        if (planned.isArchRoute()) {
+            showActiveProgress(
+                    "§b[RemoteRestock] §3穿墙分拍传送中 §7→ §e"
+                            + (chestBlock != null ? chestBlock.toShortString() : ""));
+        } else {
+            showActiveProgress(
+                    "§b[RemoteRestock] §3路径规划分段传送中 §7("
+                            + planned.remainingHops()
+                            + " 跳) §7→ §e"
+                            + (chestBlock != null ? chestBlock.toShortString() : ""));
+        }
         return true;
     }
 
@@ -755,6 +771,7 @@ public final class RemoteChestRestockEngine {
         if (mc.player == null || currentStandPos == null) {
             return;
         }
+        cancelRoute();
         route = TeleportRoute.verifying(mc, currentStandPos, maxDist);
         phase = Phase.TRAVEL_TO_CONTAINER;
     }
@@ -769,6 +786,7 @@ public final class RemoteChestRestockEngine {
         if (state == TeleportRoute.State.RUNNING) {
             return;
         }
+        active.cancel();
         route = null;
         if (state == TeleportRoute.State.DONE) {
             openCurrentContainer();
@@ -832,7 +850,6 @@ public final class RemoteChestRestockEngine {
         showThrottledNotice(now, message);
         markChestCooldown(currentTargetChest, now);
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
-        returnToAnchor();
         if (currentLegKind == LegKind.RETURN) {
             if (!returnQueue.isEmpty() || prepareNextLruEntry(now)) {
                 enterNextLegCooldown();
@@ -873,7 +890,7 @@ public final class RemoteChestRestockEngine {
             if (from.distanceToSqr(home) <= 1.0E-4) {
                 RemoteContainerOps.alignAndAnchor(mc, home);
                 homeRouteTarget = null;
-            } else if (RemoteContainerOps.executeSingleTickTeleport(mc, from, home, maxDist)) {
+            } else if (RemoteContainerOps.executeDirectTeleport(mc, from, home, maxDist)) {
                 homeRoute = TeleportRoute.verifying(mc, home, maxDist);
                 MovTasks.setupAutoResync(home);
             } else {
@@ -892,7 +909,7 @@ public final class RemoteChestRestockEngine {
         if (state == TeleportRoute.State.RUNNING) {
             return;
         }
-        homeRoute = null;
+        cancelHomeRoute();
         homeRouteTarget = null;
         if (home != null) {
             RemoteContainerOps.alignAndAnchor(mc, home);
@@ -904,22 +921,22 @@ public final class RemoteChestRestockEngine {
         cooldownTicksLeft = 1;
     }
 
-    private boolean teleportFromAnchorTo(Vec3 targetStandPos, double maxDist) {
+    private TeleportOutcome teleportToStandPos(Vec3 targetStandPos, double maxDist) {
         if (mc.player == null) {
-            return false;
+            return TeleportOutcome.FAILED;
         }
         Vec3 from = mc.player.position();
         if (from.distanceToSqr(targetStandPos) <= 1.0E-4) {
-            departedFromAnchor = false;
-            return true;
+            // 已在落脚点（同箱或相邻箱直接可交互）时保留 departedFromAnchor，任务结束后仍需传回原位置
+            return TeleportOutcome.ALREADY_AT_STAND;
         }
-        if (!RemoteContainerOps.executeSingleTickTeleport(mc, from, targetStandPos, maxDist)) {
-            return false;
+        if (!RemoteContainerOps.executeDirectTeleport(mc, from, targetStandPos, maxDist)) {
+            return TeleportOutcome.FAILED;
         }
         departedFromAnchor = true;
         RemoteContainerOps.keepAnchoredAtStandPos(mc);
         MovTasks.setupAutoResync(targetStandPos);
-        return true;
+        return TeleportOutcome.TELEPORTED;
     }
 
     private void returnToAnchor() {
@@ -966,6 +983,7 @@ public final class RemoteChestRestockEngine {
 
     private void finishWithUnavailable() {
         MaterialRequest req = activeRequest;
+        returnToAnchor();
         releaseLease();
         phase = Phase.IDLE;
         if (req != null) {
@@ -973,7 +991,22 @@ public final class RemoteChestRestockEngine {
         }
     }
 
+    private void cancelRoute() {
+        if (route != null) {
+            route.cancel();
+            route = null;
+        }
+    }
+
+    private void cancelHomeRoute() {
+        if (homeRoute != null) {
+            homeRoute.cancel();
+            homeRoute = null;
+        }
+    }
+
     private void abortAndReturnHome() {
+        cancelRoute();
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
         returnToAnchor();
         releaseLease();
@@ -981,7 +1014,8 @@ public final class RemoteChestRestockEngine {
     }
 
     private void forceResetWithoutTeleport() {
-        homeRoute = null;
+        cancelRoute();
+        cancelHomeRoute();
         homeRouteTarget = null;
         homeDelayTicks = 0;
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
@@ -991,6 +1025,7 @@ public final class RemoteChestRestockEngine {
     }
 
     private void clearTaskState() {
+        cancelRoute();
         phase = Phase.IDLE;
         activeRequest = null;
         finishedReservation = null;
@@ -1002,7 +1037,6 @@ public final class RemoteChestRestockEngine {
         currentTargetChest = null;
         currentInteractPos = null;
         currentStandPos = null;
-        route = null;
         standRetries = 0;
         pendingReturnEntry = null;
         activeSelectionBoxes = List.of();

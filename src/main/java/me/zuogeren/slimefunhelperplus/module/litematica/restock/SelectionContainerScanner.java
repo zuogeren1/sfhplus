@@ -302,18 +302,22 @@ public final class SelectionContainerScanner {
                 if (standPos == null) {
                     continue;
                 }
-                if (!RemoteContainerOps.executeSingleTickTeleport(mc, curPos, standPos, maxDist)) {
+                if (!RemoteContainerOps.executeDirectTeleport(mc, curPos, standPos, maxDist)) {
                     TeleportRoute planned = TeleportRoute.plan(mc, curPos, standPos, maxDist);
                     if (planned == null) {
                         continue;
                     }
                     remaining.remove(i);
                     legReturnPos = curPos;
+                    if (route != null) {
+                        route.cancel();
+                    }
                     route = planned;
                     currentTarget = candidate;
                     currentTargetBlock = chestBlock;
                     phase = Phase.ROUTE_APPROACH;
-                    updateProgress("§b[RemoteRestock] §3路径规划分段传送 (" + progressFraction() + ") → §e" + chestBlock.toShortString());
+                    String label = planned.isArchRoute() ? "穿墙分拍传送" : "路径规划分段传送";
+                    updateProgress("§b[RemoteRestock] §3" + label + " (" + progressFraction() + ") → §e" + chestBlock.toShortString());
                     return;
                 }
                 remaining.remove(i);
@@ -533,7 +537,7 @@ public final class SelectionContainerScanner {
             Vec3 from = mc.player.position();
             double maxDist = Math.max(200.0, module.maxTeleportDistance.get());
             if (from.distanceToSqr(back) > 1.0E-4) {
-                if (RemoteContainerOps.executeSingleTickTeleport(mc, from, back, maxDist)) {
+                if (RemoteContainerOps.executeDirectTeleport(mc, from, back, maxDist)) {
                     route = TeleportRoute.verifying(mc, back, maxDist);
                 } else {
                     route = TeleportRoute.plan(mc, from, back, maxDist);
@@ -836,7 +840,10 @@ public final class SelectionContainerScanner {
         scanAnchorPos = null;
         scanAnchorBlockPos = null;
         legReturnPos = null;
-        route = null;
+        if (route != null) {
+            route.cancel();
+            route = null;
+        }
         routeBackTarget = null;
         currentTarget = null;
         currentTargetBlock = null;
