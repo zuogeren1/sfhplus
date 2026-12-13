@@ -62,19 +62,21 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
 
     private static final int SEARCH_X = 10;
     private static final int TOOLBAR_Y = 30;
-    private static final int SEARCH_W = 94;
+    private static final int SEARCH_W = 70;
     private static final int TOOL_H = 18;
-    private static final int SEL_ALL_X = 107;
-    private static final int SEL_NONE_X = 136;
+    private static final int SEL_ALL_X = 83;
+    private static final int SEL_NONE_X = 112;
     private static final int SEL_BTN_W = 26;
-    private static final int SHULKER_BTN_X = 165;
-    private static final int SHULKER_BTN_W = 114;
-    private static final int EXCLUDE_BTN_X = 282;
-    private static final int EXCLUDE_BTN_W = 54;
-    private static final int PROBE_BTN_X = 339;
-    private static final int PROBE_BTN_W = 56;
-    private static final int SCAN_BTN_X = 398;
-    private static final int SCAN_BTN_W = 52;
+    private static final int MISSING_BTN_X = 141;
+    private static final int MISSING_BTN_W = 44;
+    private static final int SHULKER_BTN_X = 188;
+    private static final int SHULKER_BTN_W = 98;
+    private static final int EXCLUDE_BTN_X = 289;
+    private static final int EXCLUDE_BTN_W = 50;
+    private static final int PROBE_BTN_X = 342;
+    private static final int PROBE_BTN_W = 54;
+    private static final int SCAN_BTN_X = 399;
+    private static final int SCAN_BTN_W = 51;
 
     private static final int LIST_X = 10;
     private static final int LIST_Y = 54;
@@ -127,6 +129,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         int plannedAmount;
         boolean planUsedStock;
         @Nullable ShopRecipePlanner.CraftPlan craftPlan;
+        @Nullable ShopRecipePlanner.PartialCraftTree partialTree;
 
         MaterialRow(
                 RowKind kind,
@@ -137,7 +140,8 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 int shortage,
                 int available,
                 int chestExcludedAmount,
-                @Nullable ShopRecipePlanner.CraftPlan craftPlan) {
+                @Nullable ShopRecipePlanner.CraftPlan craftPlan,
+                @Nullable ShopRecipePlanner.PartialCraftTree partialTree) {
             this.kind = kind;
             this.sample = sample.copyWithCount(1);
             this.cacheKey = cacheKey;
@@ -148,10 +152,26 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             this.chestExcludedAmount = Math.max(0, chestExcludedAmount);
             int netNeed = Math.max(0, shortage - this.chestExcludedAmount);
             this.selected = kind != RowKind.UNAVAILABLE && netNeed > 0;
-            this.treeExpanded = kind == RowKind.CRAFT_FROM_RAW && netNeed > 0;
             this.buyAmount = netNeed;
             this.plannedAmount = netNeed;
             this.craftPlan = craftPlan;
+            this.partialTree = partialTree;
+            this.treeExpanded = hasTree() && netNeed > 0;
+        }
+
+        boolean hasTree() {
+            return (kind == RowKind.CRAFT_FROM_RAW && craftPlan != null && !craftPlan.treeChildren().isEmpty())
+                    || (kind == RowKind.UNAVAILABLE && partialTree != null && !partialTree.treeChildren().isEmpty());
+        }
+
+        List<ShopRecipePlanner.PlanNode> treeChildren() {
+            if (kind == RowKind.CRAFT_FROM_RAW && craftPlan != null) {
+                return craftPlan.treeChildren();
+            }
+            if (kind == RowKind.UNAVAILABLE && partialTree != null) {
+                return partialTree.treeChildren();
+            }
+            return List.of();
         }
 
         int netDirectBuyAmount() {
@@ -159,14 +179,28 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         }
     }
 
+    private record MissingSource(String productName, int count) {}
+
+    private record MissingMaterialSummary(
+            String cacheKey,
+            ItemStack sample,
+            String displayName,
+            int totalCount,
+            List<MissingSource> sources) {}
+
     private record DisplayEntry(
-            MaterialRow row,
+            @Nullable MaterialRow row,
             @Nullable ShopRecipePlanner.PlanNode treeNode,
+            @Nullable MissingMaterialSummary missingSummary,
             int depth,
             boolean isLast,
             boolean[] ancestorLast) {
         boolean isTreeNode() {
             return treeNode != null;
+        }
+
+        boolean isMissingSummary() {
+            return missingSummary != null;
         }
 
         int height() {
@@ -187,8 +221,12 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
 
     private final List<MaterialRow> allRows = new ArrayList<>();
     private final List<MaterialRow> filteredRows = new ArrayList<>();
+    private final List<MissingMaterialSummary> allMissingSummaries = new ArrayList<>();
+    private final List<MissingMaterialSummary> filteredMissingSummaries = new ArrayList<>();
     private final List<DisplayEntry> displayEntries = new ArrayList<>();
     private final Map<MaterialRow, EditBox> rowQtyBoxes = new LinkedHashMap<>();
+
+    private boolean onlyMissingMaterials = false;
 
     @Nullable private ShopRecipePlanner planner;
     private ShopMaterialStock baseStock = ShopMaterialStock.empty();
@@ -262,11 +300,11 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             this.removeWidget(this.searchBox);
         }
         this.searchBox = HostControls.editBoxText(
-                panelX + SEARCH_X + 5,
+                panelX + SEARCH_X + 4,
                 panelY + TOOLBAR_Y + 5,
-                SEARCH_W - 10,
+                SEARCH_W - 8,
                 48,
-                Component.literal("搜索材料/ID"));
+                Component.literal("搜索材料"));
         this.searchBox.setTextColor(pal.ink());
         HostControls.setValueQuietly(this.searchBox, query, this::onSearchChanged);
         this.addRenderableWidget(this.searchBox);
@@ -279,7 +317,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         Map<MaterialRow, Integer> targetBoxY = new LinkedHashMap<>();
         for (VisibleSlot slot : visible) {
             DisplayEntry entry = slot.entry();
-            if (entry.isTreeNode() || entry.row().kind == RowKind.UNAVAILABLE) {
+            if (entry.isMissingSummary() || entry.isTreeNode() || entry.row() == null || entry.row().kind == RowKind.UNAVAILABLE) {
                 continue;
             }
             targetBoxY.put(entry.row(), panelY + slot.relY() + 10);
@@ -512,6 +550,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                         shortage,
                         entry.getCountAvailable(),
                         chestExcluded,
+                        null,
                         null);
                 if (netNeed > 0) {
                     ShopMaterialStock.ConsumeResult res = scanStock.consume(
@@ -540,6 +579,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                         pending.shortage(),
                         pending.available(),
                         pending.chestExcluded(),
+                        null,
                         null);
                 craftRows.add(row);
                 craftableCount++;
@@ -557,11 +597,14 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                         pending.shortage(),
                         pending.available(),
                         pending.chestExcluded(),
-                        plan);
+                        plan,
+                        null);
                 row.planUsedStock = !plan.reuseNeeds().isEmpty();
                 craftRows.add(row);
                 craftableCount++;
             } else if (!isUnobtainableCreativeMaterial(pending.stack())) {
+                ShopRecipePlanner.PartialCraftTree partialTree =
+                        planner.planPartialTree(pending.stack(), netNeed, scanStock);
                 unavailableRows.add(new MaterialRow(
                         RowKind.UNAVAILABLE,
                         pending.stack(),
@@ -571,7 +614,8 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                         pending.shortage(),
                         pending.available(),
                         pending.chestExcluded(),
-                        null));
+                        null,
+                        partialTree));
                 unavailableCount++;
             }
         }
@@ -580,8 +624,65 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         allRows.addAll(directRows);
         allRows.addAll(craftRows);
         allRows.addAll(unavailableRows);
+        rebuildMissingSummaries();
         recomputeBoxEstimate(scanStock);
         applyFilter();
+    }
+
+    /** 汇总所有不可补全项的不可购买上游原料（无配方的缺失基础物品按自身计入）。 */
+    private void rebuildMissingSummaries() {
+        allMissingSummaries.clear();
+        record Acc(String key, ItemStack sample, String name, Map<String, Integer> byProduct) {
+            int total() {
+                int sum = 0;
+                for (int c : byProduct.values()) {
+                    sum += c;
+                }
+                return sum;
+            }
+        }
+        Map<String, Acc> merged = new LinkedHashMap<>();
+        for (MaterialRow row : allRows) {
+            if (row.kind != RowKind.UNAVAILABLE || row.buyAmount <= 0) {
+                continue;
+            }
+            if (row.partialTree != null && !row.partialTree.missingNeeds().isEmpty()) {
+                for (ShopRecipePlanner.MissingNeed miss : row.partialTree.missingNeeds()) {
+                    if (miss.count() <= 0) {
+                        continue;
+                    }
+                    String key = miss.cacheKey();
+                    Acc acc = merged.computeIfAbsent(
+                            key,
+                            k -> new Acc(
+                                    k,
+                                    miss.sample().copyWithCount(1),
+                                    ShopItemMatcher.displayLabel(miss.sample()),
+                                    new LinkedHashMap<>()));
+                    acc.byProduct().merge(row.displayName, miss.count(), Integer::sum);
+                }
+            } else {
+                String key = row.cacheKey;
+                Acc acc = merged.computeIfAbsent(
+                        key,
+                        k -> new Acc(k, row.sample.copyWithCount(1), row.displayName, new LinkedHashMap<>()));
+                acc.byProduct().merge(row.displayName, row.buyAmount, Integer::sum);
+            }
+        }
+        for (Acc acc : merged.values()) {
+            List<MissingSource> sources = new ArrayList<>(acc.byProduct().size());
+            for (Map.Entry<String, Integer> e : acc.byProduct().entrySet()) {
+                sources.add(new MissingSource(e.getKey(), e.getValue()));
+            }
+            sources.sort(Comparator.comparingInt(MissingSource::count)
+                    .reversed()
+                    .thenComparing(MissingSource::productName));
+            allMissingSummaries.add(new MissingMaterialSummary(
+                    acc.key(), acc.sample(), acc.name(), acc.total(), List.copyOf(sources)));
+        }
+        allMissingSummaries.sort(Comparator.comparingInt(MissingMaterialSummary::totalCount)
+                .reversed()
+                .thenComparing(MissingMaterialSummary::displayName));
     }
 
     private void onSearchChanged(String text) {
@@ -592,21 +693,41 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
 
     private void applyFilter() {
         filteredRows.clear();
+        filteredMissingSummaries.clear();
         String trimmed = query == null ? "" : query.trim();
         for (MaterialRow row : allRows) {
             if (trimmed.isEmpty() || matchesRowSearch(row, trimmed)) {
                 filteredRows.add(row);
             }
         }
+        for (MissingMaterialSummary summary : allMissingSummaries) {
+            if (trimmed.isEmpty() || matchesMissingSummarySearch(summary, trimmed)) {
+                filteredMissingSummaries.add(summary);
+            }
+        }
         rebuildDisplayEntries();
+    }
+
+    private static boolean matchesMissingSummarySearch(MissingMaterialSummary summary, String needle) {
+        if (HostControls.nameMatch(summary.displayName(), needle)
+                || HostControls.nameMatch(summary.cacheKey(), needle)) {
+            return true;
+        }
+        for (MissingSource src : summary.sources()) {
+            if (HostControls.nameMatch(src.productName(), needle)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean matchesRowSearch(MaterialRow row, String needle) {
         if (HostControls.nameMatch(row.displayName, needle) || HostControls.nameMatch(row.cacheKey, needle)) {
             return true;
         }
-        if (row.craftPlan != null) {
-            return matchesNodeSearch(row.craftPlan.treeChildren(), needle);
+        List<ShopRecipePlanner.PlanNode> tree = row.treeChildren();
+        if (!tree.isEmpty()) {
+            return matchesNodeSearch(tree, needle);
         }
         return false;
     }
@@ -626,13 +747,16 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
 
     private void rebuildDisplayEntries() {
         displayEntries.clear();
-        for (MaterialRow row : filteredRows) {
-            displayEntries.add(new DisplayEntry(row, null, 0, false, new boolean[0]));
-            if (row.kind == RowKind.CRAFT_FROM_RAW
-                    && row.treeExpanded
-                    && row.craftPlan != null
-                    && !row.craftPlan.treeChildren().isEmpty()) {
-                appendTreeEntries(row, row.craftPlan.treeChildren(), 1, new boolean[0]);
+        if (onlyMissingMaterials) {
+            for (MissingMaterialSummary summary : filteredMissingSummaries) {
+                displayEntries.add(new DisplayEntry(null, null, summary, 0, false, new boolean[0]));
+            }
+        } else {
+            for (MaterialRow row : filteredRows) {
+                displayEntries.add(new DisplayEntry(row, null, null, 0, false, new boolean[0]));
+                if (row.treeExpanded && row.hasTree()) {
+                    appendTreeEntries(row, row.treeChildren(), 1, new boolean[0]);
+                }
             }
         }
         int maxScroll = maxScrollOffset();
@@ -649,7 +773,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         for (int i = 0; i < children.size(); i++) {
             ShopRecipePlanner.PlanNode child = children.get(i);
             boolean isLast = (i == children.size() - 1);
-            displayEntries.add(new DisplayEntry(owner, child, depth, isLast, ancestorLast));
+            displayEntries.add(new DisplayEntry(owner, child, null, depth, isLast, ancestorLast));
             if (!child.children().isEmpty()) {
                 boolean[] nextAncestors = new boolean[ancestorLast.length + 1];
                 System.arraycopy(ancestorLast, 0, nextAncestors, 0, ancestorLast.length);
@@ -728,11 +852,14 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         paintToolbarButton(
                 ctx, px + SEL_NONE_X, py + TOOLBAR_Y, SEL_BTN_W, TOOL_H, "全不", false,
                 inside(relX, relY, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H));
+        paintToolbarButton(
+                ctx, px + MISSING_BTN_X, py + TOOLBAR_Y, MISSING_BTN_W, TOOL_H, "仅缺失", onlyMissingMaterials,
+                inside(relX, relY, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H));
 
         boolean shulkerOn = ShopHelperModule.INSTANCE != null && ShopHelperModule.INSTANCE.autoPackShulker.get();
         String shulkerTxt = shulkerOn
                 ? "潜影盒:开 空" + emptyShulkerCount + "/需" + selectedBoxesNeeded
-                : "潜影盒:关 (需" + selectedBoxesNeeded + "盒)";
+                : "潜影盒:关(需" + selectedBoxesNeeded + "盒)";
         paintToolbarButton(
                 ctx, px + SHULKER_BTN_X, py + TOOLBAR_Y, SHULKER_BTN_W, TOOL_H, shulkerTxt, shulkerOn,
                 inside(relX, relY, SHULKER_BTN_X, TOOLBAR_Y, SHULKER_BTN_W, TOOL_H));
@@ -756,9 +883,13 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
 
     private void paintList(VDrawContext ctx, int px, int py, int relX, int relY) {
         EfCanvas.fill(ctx, px + LIST_X, py + LIST_Y, LIST_W, LIST_H, pal.panel());
-        if (filteredRows.isEmpty()) {
+        if (onlyMissingMaterials ? filteredMissingSummaries.isEmpty() : filteredRows.isEmpty()) {
             String msg;
-            if (totalCachedCount == 0 && directCount == 0 && craftableCount == 0 && unavailableCount == 0) {
+            if (onlyMissingMaterials) {
+                msg = allMissingSummaries.isEmpty()
+                        ? "当前没有不可购买的上游缺失材料"
+                        : "没有符合筛选条件的不可购买上游材料";
+            } else if (totalCachedCount == 0 && directCount == 0 && craftableCount == 0 && unavailableCount == 0) {
                 msg = "当前投影已无缺失材料";
             } else if (totalCachedCount == 0) {
                 msg = "当前服务器商店缓存为空，请先点击右上角「扫描商店」或手动浏览 /shop";
@@ -777,11 +908,18 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         List<VisibleSlot> visible = computeVisibleSlots();
         for (VisibleSlot slot : visible) {
             DisplayEntry entry = slot.entry();
+            if (entry.isMissingSummary()) {
+                paintMissingSummaryRow(ctx, px, py, relX, relY, slot);
+                continue;
+            }
             if (entry.isTreeNode()) {
                 paintTreeNodeRow(ctx, px, py, relX, relY, slot);
                 continue;
             }
             MaterialRow row = entry.row();
+            if (row == null) {
+                continue;
+            }
             int rx = px + LIST_X;
             int ry = py + slot.relY();
             int rowRelY = slot.relY();
@@ -810,13 +948,11 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             }
 
             ctx.drawItem(row.sample, rx + 24, ry + 6, 0, 0);
-            boolean hasTree = row.kind == RowKind.CRAFT_FROM_RAW
-                    && row.craftPlan != null
-                    && !row.craftPlan.treeChildren().isEmpty();
-            int textMaxW = row.kind == RowKind.UNAVAILABLE ? 270 : (hasTree ? 178 : 198);
+            boolean hasTree = row.hasTree();
+            int textMaxW = (row.kind == RowKind.UNAVAILABLE && !hasTree) ? 270 : (hasTree ? 178 : 198);
             String title = trimToWidth(row.displayName, textMaxW);
             int titleColor = row.kind == RowKind.UNAVAILABLE
-                    ? 0xFF8A8A8E
+                    ? (hasTree ? 0xFFC8B4AE : 0xFF8A8A8E)
                     : (row.selected ? pal.ink() : pal.ink2());
             EfCanvas.text(ctx, title, rx + 44, ry + 4, titleColor);
 
@@ -826,7 +962,21 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             if (row.buyAmount <= 0 && row.chestExcludedAmount > 0) {
                 sub = "缺 " + row.shortage + " · 周围箱子已备齐 ×" + row.chestExcludedAmount;
                 subColor = 0xFF6AE89E;
-            } else if (hasTree) {
+            } else if (row.kind == RowKind.UNAVAILABLE && row.partialTree != null) {
+                int buyKinds = row.partialTree.buyableNeeds().size();
+                int reuseKinds = row.partialTree.reuseNeeds().size();
+                int missKinds = row.partialTree.missingNeeds().size();
+                if (buyKinds > 0 && reuseKinds > 0) {
+                    sub = "缺 " + row.shortage + " · 复用" + reuseKinds + "+可购" + buyKinds + " · 缺" + missKinds + "不可购";
+                } else if (buyKinds > 0) {
+                    sub = "缺 " + row.shortage + " · 可购" + buyKinds + "种 · 缺" + missKinds + "种不可购";
+                } else if (reuseKinds > 0) {
+                    sub = "缺 " + row.shortage + " · 复用" + reuseKinds + "种 · 缺" + missKinds + "种不可购";
+                } else {
+                    sub = "缺 " + row.shortage + " · 含" + missKinds + "种不可购原料";
+                }
+                subColor = 0xFFD99A6C;
+            } else if (row.kind == RowKind.CRAFT_FROM_RAW && hasTree) {
                 int rawKinds = row.craftPlan.rawNeeds().size();
                 int reuseKinds = row.craftPlan.reuseNeeds().size();
                 if (rawKinds == 0 && reuseKinds > 0) {
@@ -860,6 +1010,42 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             EfCanvas.text(ctx, trimToWidth(sub, textMaxW), rx + 44, ry + 16, subColor);
 
             if (row.kind == RowKind.UNAVAILABLE) {
+                if (hasTree && row.partialTree != null) {
+                    paintToolbarButton(
+                            ctx,
+                            rx + EXPAND_REL_X,
+                            ry + 6,
+                            EXPAND_BTN_W,
+                            16,
+                            row.treeExpanded ? "▾" : "▸",
+                            row.treeExpanded,
+                            inside(relX, relY, LIST_X + EXPAND_REL_X, rowRelY + 6, EXPAND_BTN_W, 16));
+                    String topTag = "可合成 · 缺上游";
+                    EfCanvas.text(ctx, topTag, rx + LIST_W - 14 - EfCanvas.textWidth(topTag), ry + 4, 0xFFE88A66);
+                    boolean hasBuy = !row.partialTree.buyableNeeds().isEmpty();
+                    String bottomTag;
+                    int bottomColor;
+                    if (hasBuy) {
+                        if (row.partialTree.knownCost() > 0.0D || !row.partialTree.hasUnknownPrice()) {
+                            bottomTag = "可购 $"
+                                    + ShopItemMatcher.formatPrice(row.partialTree.knownCost())
+                                    + (row.partialTree.hasUnknownPrice() ? "+" : "");
+                            bottomColor = 0xFF8BE03C;
+                        } else {
+                            bottomTag = "可购原料待查价";
+                            bottomColor = pal.ink2();
+                        }
+                    } else if (!row.partialTree.reuseNeeds().isEmpty()) {
+                        bottomTag = "含库存复用";
+                        bottomColor = 0xFF6AE89E;
+                    } else {
+                        bottomTag = "原料均无售";
+                        bottomColor = 0xFFD46A6A;
+                    }
+                    EfCanvas.text(
+                            ctx, bottomTag, rx + LIST_W - 14 - EfCanvas.textWidth(bottomTag), ry + 16, bottomColor);
+                    continue;
+                }
                 String missingTag = "商店中不存在";
                 EfCanvas.text(
                         ctx,
@@ -944,6 +1130,51 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         }
     }
 
+    private void paintMissingSummaryRow(VDrawContext ctx, int px, int py, int relX, int relY, VisibleSlot slot) {
+        MissingMaterialSummary summary = slot.entry().missingSummary();
+        if (summary == null) {
+            return;
+        }
+        int rx = px + LIST_X;
+        int ry = py + slot.relY();
+        int rowRelY = slot.relY();
+        boolean hover = inside(relX, relY, LIST_X, rowRelY, LIST_W - 8, ROW_H - 1);
+        int rowBg = hover ? 0xFF281E20 : 0xFF1E1719;
+        EfCanvas.fill(ctx, rx + 1, ry + 1, LIST_W - 10, ROW_H - 2, rowBg);
+        EfCanvas.fill(ctx, rx + 1, ry + 1, 2, ROW_H - 2, 0xFFB85454);
+
+        ctx.drawItem(summary.sample(), rx + 12, ry + 6, 0, 0);
+
+        String topRight = "共需 " + summary.totalCount() + " 个";
+        int maxStack = Math.max(1, summary.sample().getMaxStackSize());
+        String stackText = formatStackSummary(summary.totalCount(), maxStack);
+        String bottomRight = summary.totalCount() > maxStack ? stackText + " · 不可购买" : "不可购买";
+        int rightW = Math.max(EfCanvas.textWidth(topRight), EfCanvas.textWidth(bottomRight));
+        int textMaxW = Math.max(80, LIST_W - 36 - 18 - rightW);
+
+        EfCanvas.text(ctx, trimToWidth(summary.displayName(), textMaxW), rx + 34, ry + 4, 0xFFF2D6D6);
+
+        String sub;
+        List<MissingSource> sources = summary.sources();
+        if (sources.size() == 1 && sources.get(0).productName().equals(summary.displayName())) {
+            sub = "投影直接缺失 · 商店中不存在";
+        } else {
+            StringBuilder sb = new StringBuilder("来源(").append(sources.size()).append("项): ");
+            for (int i = 0; i < sources.size(); i++) {
+                if (i > 0) {
+                    sb.append("、");
+                }
+                MissingSource src = sources.get(i);
+                sb.append(src.productName()).append("×").append(src.count());
+            }
+            sub = sb.toString();
+        }
+        EfCanvas.text(ctx, trimToWidth(sub, textMaxW), rx + 34, ry + 16, 0xFFA8A0A4);
+
+        EfCanvas.text(ctx, topRight, rx + LIST_W - 14 - EfCanvas.textWidth(topRight), ry + 4, 0xFFE89078);
+        EfCanvas.text(ctx, bottomRight, rx + LIST_W - 14 - EfCanvas.textWidth(bottomRight), ry + 16, 0xFFD46A6A);
+    }
+
     private void paintTreeNodeRow(VDrawContext ctx, int px, int py, int relX, int relY, VisibleSlot slot) {
         DisplayEntry entry = slot.entry();
         ShopRecipePlanner.PlanNode node = entry.treeNode();
@@ -956,14 +1187,31 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         int rowRelY = slot.relY();
         boolean hover = inside(relX, relY, LIST_X + 18, rowRelY, LIST_W - 26, TREE_ROW_H - 1);
 
-        int bg = owner.selected
-                ? (hover ? 0xFF212B2E : 0xFF192023)
-                : (hover ? 0xFF232327 : 0xFF1A1A1D);
+        boolean isUnavailableOwner = owner.kind == RowKind.UNAVAILABLE;
+        boolean bright = owner.selected || isUnavailableOwner;
+        int bg;
+        if (isUnavailableOwner) {
+            bg = node.unavailable()
+                    ? (hover ? 0xFF281D1E : 0xFF1F1718)
+                    : (hover ? 0xFF1F2723 : 0xFF181E1C);
+        } else {
+            bg = owner.selected
+                    ? (hover ? 0xFF212B2E : 0xFF192023)
+                    : (hover ? 0xFF232327 : 0xFF1A1A1D);
+        }
         EfCanvas.fill(ctx, rx + 18, ry, LIST_W - 27, TREE_ROW_H - 1, bg);
-        EfCanvas.fill(ctx, rx + 18, ry, 2, TREE_ROW_H - 1, owner.selected ? 0xFF428EA1 : 0xFF44484D);
+        int barColor;
+        if (node.unavailable()) {
+            barColor = node.children().isEmpty() ? 0xFFB85454 : 0xFFC28A4E;
+        } else if (isUnavailableOwner) {
+            barColor = 0xFF4F9A6E;
+        } else {
+            barColor = owner.selected ? 0xFF428EA1 : 0xFF44484D;
+        }
+        EfCanvas.fill(ctx, rx + 18, ry, 2, TREE_ROW_H - 1, barColor);
 
         int treeBaseX = rx + 24;
-        int lineColor = owner.selected ? 0xFF4C8090 : 0xFF55595E;
+        int lineColor = isUnavailableOwner ? 0xFF6B5A5C : (owner.selected ? 0xFF4C8090 : 0xFF55595E);
         boolean[] ancestors = entry.ancestorLast();
         for (int d = 1; d < entry.depth(); d++) {
             if (d - 1 < ancestors.length && !ancestors[d - 1]) {
@@ -991,19 +1239,27 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             } else {
                 rightTag = "复用 · 背包×" + node.reusedLooseCount();
             }
-            rightColor = owner.selected ? 0xFF6AE89E : 0xFF568B6E;
+            rightColor = bright ? 0xFF6AE89E : 0xFF568B6E;
+        } else if (node.unavailable()) {
+            if (node.children().isEmpty()) {
+                rightTag = reused > 0 ? "不可购买(缺" + remainingAcq + ")" : "不可购买";
+                rightColor = 0xFFD46A6A;
+            } else {
+                rightTag = "缺上游原料";
+                rightColor = 0xFFE8A866;
+            }
         } else if (node.fromShop()) {
-            String buyPrefix = reused > 0 ? "直购×" + remainingAcq : "直购";
+            String buyPrefix = reused > 0 ? "直购×" + remainingAcq : (isUnavailableOwner ? "可购" : "直购");
             if (node.cached() != null && node.cached().buyPrice >= 0.0D) {
                 rightTag = buyPrefix + " · $" + ShopItemMatcher.formatPrice(node.knownCost());
-                rightColor = owner.selected ? 0xFF8BE03C : 0xFF6A9450;
+                rightColor = bright ? 0xFF8BE03C : 0xFF6A9450;
             } else {
                 rightTag = buyPrefix + " · 待查价";
                 rightColor = pal.ink2();
             }
         } else {
             rightTag = reused > 0 ? "复用+合成" : "中间合成";
-            rightColor = owner.selected ? 0xFF66D4E8 : 0xFF568B96;
+            rightColor = bright ? 0xFF66D4E8 : 0xFF568B96;
         }
 
         int rightW = EfCanvas.textWidth(rightTag);
@@ -1012,14 +1268,19 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         String namePart = nodeLabel(node) + " ×" + node.requiredCount();
         if (reused > 0 && remainingAcq > 0) {
             namePart += " (复用" + reused + ")";
-        } else if (!node.fromShop() && node.producedCount() > node.requiredCount()) {
+        } else if (!node.fromShop() && !node.children().isEmpty() && node.producedCount() > node.requiredCount()) {
             namePart += " (产" + node.producedCount() + ")";
         }
-        int labelColor = (reused > 0 && remainingAcq == 0)
-                ? (owner.selected ? 0xFFCDEEE0 : pal.ink2())
-                : (node.fromShop()
-                        ? (owner.selected ? pal.ink() : pal.ink2())
-                        : (owner.selected ? 0xFFCDE7EE : pal.ink2()));
+        int labelColor;
+        if (node.unavailable()) {
+            labelColor = node.children().isEmpty() ? 0xFFE69A9A : 0xFFE8C89E;
+        } else if (reused > 0 && remainingAcq == 0) {
+            labelColor = bright ? 0xFFCDEEE0 : pal.ink2();
+        } else if (node.fromShop()) {
+            labelColor = bright ? pal.ink() : pal.ink2();
+        } else {
+            labelColor = bright ? 0xFFCDE7EE : pal.ink2();
+        }
         EfCanvas.text(ctx, trimToWidth(namePart, maxLabelW), textX, ry + 6, labelColor);
         EfCanvas.text(ctx, rightTag, rx + LIST_W - 14 - rightW, ry + 6, rightColor);
     }
@@ -1064,17 +1325,26 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             }
         }
 
-        String stats = "直购 "
-                + selectedDirect
-                + " · 合成 "
-                + selectedCraft
-                + " ("
-                + selectedCount
-                + "个)"
-                + (prepBoxes > 0 ? " +补" + prepBoxes + "盒" : "")
-                + " · 预计: $"
-                + ShopItemMatcher.formatPrice(estCost)
-                + (hasUnknownPrice ? "+" : "");
+        String stats;
+        if (onlyMissingMaterials) {
+            long totalMissingQty = 0;
+            for (MissingMaterialSummary s : filteredMissingSummaries) {
+                totalMissingQty += s.totalCount();
+            }
+            stats = "仅看不可购上游原料: " + filteredMissingSummaries.size() + " 种 / 共 " + totalMissingQty + " 个";
+        } else {
+            stats = "直购 "
+                    + selectedDirect
+                    + " · 合成 "
+                    + selectedCraft
+                    + " ("
+                    + selectedCount
+                    + "个)"
+                    + (prepBoxes > 0 ? " +补" + prepBoxes + "盒" : "")
+                    + " · 预计: $"
+                    + ShopItemMatcher.formatPrice(estCost)
+                    + (hasUnknownPrice ? "+" : "");
+        }
         EfCanvas.text(ctx, trimToWidth(stats, EXPORT_X - 16), px + 10, py + FOOTER_Y + 6, pal.ink());
 
         boolean hasExportable = hasExportableUnavailable();
@@ -1107,6 +1377,24 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     }
 
     private void paintTooltip(VDrawContext ctx, int mouseX, int mouseY, int relX, int relY) {
+        if (inside(relX, relY, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H)) {
+            List<Component> lines = new ArrayList<>();
+            lines.add(Component.literal(
+                    "§f仅显示不可购买的上游缺失材料（当前: " + (onlyMissingMaterials ? "§a开启" : "§7关闭") + "§f）"));
+            lines.add(Component.literal("§7开启后汇总展示所有合成树中不可购买的上游原料及无配方缺失材料总和。"));
+            if (allMissingSummaries.isEmpty()) {
+                lines.add(Component.literal("§a当前没有不可购买的上游缺失材料"));
+            } else {
+                long sum = 0;
+                for (MissingMaterialSummary s : allMissingSummaries) {
+                    sum += s.totalCount();
+                }
+                lines.add(Component.literal("§e当前汇总: §f" + allMissingSummaries.size() + " §e种 / 共 §f" + sum + " §e个"));
+                lines.add(Component.literal("§7开启状态下点击底部「导出MD」将直接导出本汇总表。"));
+            }
+            ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
+            return;
+        }
         if (inside(relX, relY, SHULKER_BTN_X, TOOLBAR_Y, SHULKER_BTN_W, TOOL_H)) {
             boolean shulkerOn = ShopHelperModule.INSTANCE != null && ShopHelperModule.INSTANCE.autoPackShulker.get();
             List<Component> lines = new ArrayList<>();
@@ -1203,6 +1491,37 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         for (VisibleSlot slot : visible) {
             int rowRelY = slot.relY();
             DisplayEntry entry = slot.entry();
+            if (entry.isMissingSummary()) {
+                if (!inside(relX, relY, LIST_X, rowRelY, LIST_W - 8, slot.height() - 1)) {
+                    continue;
+                }
+                MissingMaterialSummary summary = entry.missingSummary();
+                if (summary == null) {
+                    continue;
+                }
+                List<Component> lines = new ArrayList<>();
+                lines.add(Component.literal("§f" + summary.displayName()));
+                lines.add(Component.literal("§7ID: " + summary.cacheKey()));
+                int maxStack = Math.max(1, summary.sample().getMaxStackSize());
+                lines.add(Component.literal(
+                        "§c不可购买上游材料 · 总计需: §f"
+                                + summary.totalCount()
+                                + " 个 §7("
+                                + formatStackSummary(summary.totalCount(), maxStack)
+                                + ")"));
+                lines.add(Component.literal("§7需求来源明细:"));
+                int shown = 0;
+                for (MissingSource src : summary.sources()) {
+                    if (shown >= 10) {
+                        lines.add(Component.literal("§7  ... 等共 " + summary.sources().size() + " 项"));
+                        break;
+                    }
+                    lines.add(Component.literal("§7  - §f" + src.productName() + " §e×" + src.count()));
+                    shown++;
+                }
+                ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
+                return;
+            }
             if (entry.isTreeNode()) {
                 if (!inside(relX, relY, LIST_X + 18, rowRelY, LIST_W - 26, slot.height() - 1)) {
                     continue;
@@ -1224,6 +1543,19 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 int remAcq = Math.max(0, node.requiredCount() - node.reusedTotal());
                 if (remAcq == 0 && node.reusedTotal() > 0) {
                     lines.add(Component.literal("§a本项材料已全部从背包/潜影盒复用，无需购买"));
+                } else if (node.unavailable()) {
+                    if (node.children().isEmpty()) {
+                        lines.add(Component.literal("§c商店中不存在（不可购买）· 仍缺 " + remAcq + " 个"));
+                        lines.add(Component.literal("§7需手动获取该上游材料后，才可合成 §f" + entry.row().displayName));
+                    } else {
+                        lines.add(Component.literal("§e中间合成产物（下游含不可购原料）：§f预计产出 " + node.producedCount() + " 个"));
+                        if (node.knownCost() > 0.0D || !node.hasUnknownPrice()) {
+                            lines.add(Component.literal(
+                                    "§6其中可购原料合计: §a$"
+                                            + ShopItemMatcher.formatPrice(node.knownCost())
+                                            + (node.hasUnknownPrice() ? "+" : "")));
+                        }
+                    }
                 } else if (node.fromShop() && node.cached() != null) {
                     lines.add(Component.literal(
                             "§b商店直购: §f" + node.cached().shopTitle + " (#" + node.cached().slotIndex + ") · 需购 " + remAcq + " 个"));
@@ -1306,6 +1638,33 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 }
             } else if (row.kind == RowKind.CRAFT_FROM_RAW) {
                 lines.add(Component.literal("§e当前所需库存复用材料已被上方勾选项占用"));
+            } else if (row.kind == RowKind.UNAVAILABLE && row.partialTree != null) {
+                lines.add(Component.literal("§e商店未直售，可按合成树拆解（因含不可购上游材料暂不支持一键补全）"));
+                for (ShopRecipePlanner.ReuseNeed reuse : row.partialTree.reuseNeeds()) {
+                    lines.add(Component.literal(
+                            "§a  可复用: §f"
+                                    + ShopItemMatcher.displayLabel(reuse.sample())
+                                    + " ×"
+                                    + reuse.total()
+                                    + " §7(背包"
+                                    + reuse.looseCount()
+                                    + " / 潜影盒"
+                                    + reuse.shulkerCount()
+                                    + ")"));
+                }
+                for (ShopRecipePlanner.RawNeed need : row.partialTree.buyableNeeds()) {
+                    String rnName = need.cached().displayName != null && !need.cached().displayName.isBlank()
+                            ? need.cached().displayName
+                            : ShopItemMatcher.displayLabel(need.sample());
+                    String pricePart = need.cached().buyPrice >= 0.0D
+                            ? " §a($" + ShopItemMatcher.formatPrice(need.cached().buyPrice * need.count()) + ")"
+                            : " §7(待查价)";
+                    lines.add(Component.literal("§a  可购买: §f" + rnName + " ×" + need.count() + pricePart));
+                }
+                for (ShopRecipePlanner.MissingNeed miss : row.partialTree.missingNeeds()) {
+                    lines.add(Component.literal(
+                            "§c  不可购: §f" + ShopItemMatcher.displayLabel(miss.sample()) + " ×" + miss.count()));
+                }
             } else {
                 lines.add(Component.literal("§c商店中不存在"));
                 lines.add(Component.literal("§7当前服务器商店缓存及可用合成配方中均无法补全该物品"));
@@ -1355,6 +1714,13 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 row.selected = false;
             }
             recomputeAllocations();
+            return true;
+        }
+        if (inside(rx, ry, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H)) {
+            onlyMissingMaterials = !onlyMissingMaterials;
+            scrollOffset = 0;
+            rebuildDisplayEntries();
+            syncRowQtyBoxes();
             return true;
         }
         if (inside(rx, ry, SHULKER_BTN_X, TOOLBAR_Y, SHULKER_BTN_W, TOOL_H)) {
@@ -1412,17 +1778,23 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 continue;
             }
             DisplayEntry entry = slot.entry();
-            if (entry.isTreeNode()) {
+            if (entry.isMissingSummary() || entry.isTreeNode()) {
                 return true;
             }
             MaterialRow row = entry.row();
+            if (row == null) {
+                return true;
+            }
             if (row.kind == RowKind.UNAVAILABLE) {
+                if (row.hasTree()) {
+                    row.treeExpanded = !row.treeExpanded;
+                    rebuildDisplayEntries();
+                    syncRowQtyBoxes();
+                }
                 return true;
             }
             int localX = rx - LIST_X;
-            boolean hasTree = row.kind == RowKind.CRAFT_FROM_RAW
-                    && row.craftPlan != null
-                    && !row.craftPlan.treeChildren().isEmpty();
+            boolean hasTree = row.hasTree();
             if (hasTree && inside(localX, ry - rowRelY, EXPAND_REL_X, 6, EXPAND_BTN_W, 16)) {
                 row.treeExpanded = !row.treeExpanded;
                 rebuildDisplayEntries();
@@ -1496,6 +1868,10 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     }
 
     private void exportUnavailableToMarkdown() {
+        if (onlyMissingMaterials) {
+            exportMissingSummariesToMarkdown();
+            return;
+        }
         List<MaterialRow> rows = new ArrayList<>();
         for (MaterialRow row : allRows) {
             if (row.kind == RowKind.UNAVAILABLE && row.buyAmount > 0) {
@@ -1576,6 +1952,89 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                     "§a[ShopHelper] 已将 §f"
                             + rows.size()
                             + " §a项不可补全材料复制到剪贴板（写入文件失败: "
+                            + e.getMessage()
+                            + "）");
+        }
+    }
+
+    private void exportMissingSummariesToMarkdown() {
+        if (allMissingSummaries.isEmpty()) {
+            Debug.chat("§e[ShopHelper] 当前没有不可购买的上游缺失材料可导出");
+            return;
+        }
+        long totalQty = 0;
+        for (MissingMaterialSummary s : allMissingSummaries) {
+            totalQty += s.totalCount();
+        }
+        LocalDateTime now = LocalDateTime.now();
+        String title = materialList != null ? materialList.getTitle() : "";
+        StringBuilder md = new StringBuilder();
+        md.append("# 投影不可购买上游原料汇总\n\n");
+        if (title != null && !title.isBlank()) {
+            md.append("- 投影: ").append(title.trim()).append('\n');
+        }
+        md.append("- 服务器: `").append(serverKey).append("`\n");
+        md.append("- 导出时间: ").append(now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))).append('\n');
+        md.append("- 总计: ").append(allMissingSummaries.size()).append(" 种 / ").append(totalQty).append(" 个\n\n");
+        md.append("| 序号 | 原料名称 | 物品ID | 总计需求 | 组数换算 | 用途来源 |\n");
+        md.append("| --- | --- | --- | ---: | ---: | --- |\n");
+        for (int i = 0; i < allMissingSummaries.size(); i++) {
+            MissingMaterialSummary s = allMissingSummaries.get(i);
+            String name = escapeMarkdownCell(s.displayName());
+            String id = s.cacheKey() == null || s.cacheKey().isBlank() ? "-" : "`" + escapeMarkdownCell(s.cacheKey()) + "`";
+            String stacksStr = formatStackSummary(s.totalCount(), Math.max(1, s.sample().getMaxStackSize()));
+            StringBuilder srcBuf = new StringBuilder();
+            for (int j = 0; j < s.sources().size(); j++) {
+                if (j > 0) {
+                    srcBuf.append("、");
+                }
+                MissingSource src = s.sources().get(j);
+                srcBuf.append(src.productName()).append("×").append(src.count());
+            }
+            md.append("| ")
+                    .append(i + 1)
+                    .append(" | ")
+                    .append(name)
+                    .append(" | ")
+                    .append(id)
+                    .append(" | ")
+                    .append(s.totalCount())
+                    .append(" | ")
+                    .append(stacksStr)
+                    .append(" | ")
+                    .append(escapeMarkdownCell(srcBuf.toString()))
+                    .append(" |\n");
+        }
+        String markdown = md.toString();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.keyboardHandler != null) {
+            mc.keyboardHandler.setClipboard(markdown);
+        }
+        String baseName = ShopServerStore.sanitizeKey(
+                title == null || title.isBlank() ? "missing_upstream" : title);
+        String fileName = baseName + "_upstream_" + now.format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")) + ".md";
+        Path exportDir = FabricLoader.getInstance()
+                .getConfigDir()
+                .resolve("slimefunhelper-plus")
+                .resolve("shophelper")
+                .resolve("exports");
+        try {
+            Files.createDirectories(exportDir);
+            Path outFile = exportDir.resolve(fileName);
+            Files.writeString(outFile, markdown, StandardCharsets.UTF_8);
+            Debug.chat(
+                    "§a[ShopHelper] 已导出 §f"
+                            + allMissingSummaries.size()
+                            + " §a种不可购买上游原料（共 §e"
+                            + totalQty
+                            + " §a个）到剪贴板与 §b"
+                            + outFile.toAbsolutePath());
+        } catch (IOException e) {
+            Debug.info("[ShopHelper] 导出上游原料 Markdown 文件失败（已复制到剪贴板）: " + e.getMessage());
+            Debug.chat(
+                    "§a[ShopHelper] 已将 §f"
+                            + allMissingSummaries.size()
+                            + " §a种不可购买上游原料复制到剪贴板（写入文件失败: "
                             + e.getMessage()
                             + "）");
         }
@@ -1665,6 +2124,14 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 }
             } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan != null) {
                 for (ShopRecipePlanner.RawNeed need : row.craftPlan.rawNeeds()) {
+                    if (need.cached() != null && (!unpricedOnly || need.cached().buyPrice < 0.0D)) {
+                        deduped.putIfAbsent(
+                                need.cacheKey(),
+                                new SilentShopEngine.BuyRequest(need.sample(), 1, need.cached()));
+                    }
+                }
+            } else if (row.kind == RowKind.UNAVAILABLE && row.partialTree != null) {
+                for (ShopRecipePlanner.RawNeed need : row.partialTree.buyableNeeds()) {
                     if (need.cached() != null && (!unpricedOnly || need.cached().buyPrice < 0.0D)) {
                         deduped.putIfAbsent(
                                 need.cacheKey(),
