@@ -13,7 +13,7 @@
 | Minecraft | `26.1.2` / `26.2` / `26.3`（按游戏版本选择对应 jar） |
 | 运行环境 | Fabric Client（`Fabric Loader >= 0.19.5`，`Java >= 25`，需安装 `Fabric API`） |
 | 必装前置 | `SlimefunHelper` 宿主（`0.3.4` 需搭配宿主 `1.2.2.4` 及以上；如需配套官方 `SlimefunHelper-Backport`，请查看本仓库 [`official-backport`](https://github.com/zuogeren1/sfhplus/tree/official-backport) 分支） |
-| 可选联动 | `conflux-map`（兼容 `0.1.16` ~ `0.1.18`，未安装时地图联动部分自动跳过） |
+| 可选联动 | `conflux-map`（兼容 `0.1.16` ~ `0.1.18`）、`Litematica` + `MaLiLib`、`Litematica-Printer`（Hana/Yur1Ca 分支）、`JEI`、`Baritone`、`Quick Menu (Renewed)`（均未安装时对应联动自动跳过） |
 
 ---
 
@@ -36,9 +36,11 @@
 
 | 模块 | 所属分组 | 默认状态 | 说明 |
 | --- | --- | --- | --- |
-| `ShopHelper` | `Tasks` | 关闭 | 多商店全静默快捷买/卖、目录扫描缓存、价格探测与拼音/ID 搜索交易面板（`!!sh`） |
-| `NewClickGui` | `Tasks` | 触发打开 | 全新自绘界面，含模块化开关列表、`ALL` 全局分组、搜索、模块/全局配置页面与多种自绘控件；支持调节背景不透明度、界面动效、字体排版优化，也可开启「接管多人游戏界面的 ClickGui」用多人游戏右上角按钮打开 |
-| `Settings` | `Tasks` | 全局配置 | 集中管理插件统一设置，提供「模块语言」（`ENGLISH` / `CHINESE`）切换以及「重写宿主创造飞行」（默认关闭，还原原版创造飞行手感并兼容其他 mod 调速） |
+| `ShopHelper` | `Tasks` | 关闭 | 多商店全静默快捷买/卖、仅主动扫描写入目录缓存（防误录）、拼音/ID 搜索交易面板（`!!sh`，支持右键删除条目与价格悬浮提示）、投影材料列表一键商店补全（JEI 递归买料/库存复用自动合成、缺上游原料物展开合成树、空潜影盒暂存/估盒/现合、Baritone 自动收盒存箱、周围箱子排除与缺失材料 Markdown 导出） |
+| `RemoteRestock` | `Tasks` | 关闭 | 与 `Litematica-Printer` 联动的远程补货模块（仅安装 `Litematica` + `MaLiLib` + `Litematica-Printer` 时注册）：木棍选区独立容器缓存与自动扫盒（支持 Baritone / 优先传送）、悬停式远程取货、背包满 LRU 归还直连取物、按渲染层动态多取，以及三级传送（无墙 1 刻直传 → 3 拍门字形穿墙传送 → 分段路径规划） |
+| `Hotbar` | `Inv` | 默认关闭 | 扩展快捷栏：同时展示多条背包快捷栏（支持纵向与横向超长排版）、滚轮防抖切栏换手，并提供视觉固定整行交换、单格借位、单格交换与仅预选模式 |
+| `NewClickGui` | `Tasks` | 触发打开 | 全新自绘界面，含模块化开关列表、`ALL` 全局分组、搜索（含 Baritone 分类搜索框）、模块/全局配置页面与多种自绘控件；支持调节背景不透明度、界面动效、字体排版优化，也可开启「接管多人游戏界面的 ClickGui」用多人游戏右上角按钮打开 |
+| `Settings` | `Tasks` | 全局配置 | 集中管理插件统一设置，提供「模块语言」（`ENGLISH` / `CHINESE`）、「重写宿主创造飞行」（还原原版创造飞行手感并兼容其他 mod 调速）及「打印机放置使用数据包」（仅安装 Hana/Yur1Ca 分支 `Litematica-Printer` 时显示） |
 | `CustomModel` | `Render` | 默认关闭 | 加载本地 `.ysm` 自定义玩家模型替换自身外观（**仅本地自己可见，不向服务端或他人同步**）；内置模型选择页、动作预览与动画轮盘（当前仍在持续打磨中） |
 | `CarbonRender` | `Render` | 默认关闭 | 物品模型 GPU 实例化渲染（移植自 Carbon，以世界掉落物为主）：重复物品几何只上传一次并合并绘制；仅在 OpenGL 3.3 及以上启用，不支持或出错时自动退回原版，关闭后完全交还原版 |
 | `ConfluxMapHelper` | `Survival` | 按需启用 | 与 `conflux-map` 联动的地图增强模块：支持全屏地图右键菜单（自定义指令、自动补全、复制坐标、`/!!travel to`）、已加载区块边界绘制、旅行目标点同步、小地图连续缩放（`0.1` ~ `8`）、全屏地图内聊天输入框，以及将宿主标点显示或同步写入 Conflux 的 `SFH` 路径点分组 |
@@ -53,8 +55,10 @@
   - 统一存放插件各模块与 `NewClickGui` 的配置，不占用宿主配置目录。
   - 若升级自早期的独立配置（`conflux.yml` / `locator.yml`）或未拆仓前宿主配置中的 Conflux/定位栏配置，首次启动会自动迁移一次到 `config.yml`。
 - **自定义玩家模型目录**：`config/slimefunhelper-plus/models/`
-- **商店助手目录缓存**：`config/slimefunhelper-plus/shophelper/servers/`（按服务器地址隔离缓存商品目录与价格信息）
   - 将本地模型放入该目录（支持按子目录分类放置）后，在 `CustomModel` 配置页或模型选择界面即可浏览与切换。
+- **商店助手缓存与导出目录**：
+  - `config/slimefunhelper-plus/shophelper/servers/`：按服务器地址隔离缓存商品目录与价格信息；
+  - `config/slimefunhelper-plus/shophelper/exports/`：投影缺失且不可补全材料的一键 Markdown 导出文件。
 
 ---
 
