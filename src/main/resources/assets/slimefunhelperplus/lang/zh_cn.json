@@ -32,7 +32,7 @@
   "widget.click-gui.module-name.Tasks.ShopHelper": "ShopHelper",
   "widget.click-gui.module-name.Tasks.ShopHelper.tooltips": "多商店插件全静默快捷出售/购买助手，按服务器地址隔离缓存并支持 !!shophelper 命令",
   "shop-helper.enable": "商店助手",
-  "shop-helper.enable.tooltips": "启用全静默商店状态机、商店页被动缓存与快捷出售热键",
+  "shop-helper.enable.tooltips": "启用全静默商店状态机、主动目录扫描缓存与快捷出售热键",
   "shop-helper.hotkey": "开关快捷键",
   "shop-helper.shop-plugin": "商店插件类型",
   "shop-helper.shop-plugin.tooltips": "下拉选择当前服务器使用的商店插件（支持 DynamicShop 与 查看|购买/出售 翻页商店）",

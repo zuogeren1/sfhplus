@@ -32,7 +32,7 @@
   "widget.click-gui.module-name.Tasks.ShopHelper": "ShopHelper",
   "widget.click-gui.module-name.Tasks.ShopHelper.tooltips": "Silent server-shop quick sell/buy automation with per-server isolated cache and !!shophelper commands",
   "shop-helper.enable": "Enable ShopHelper",
-  "shop-helper.enable.tooltips": "Enable silent shop automation, passive catalog caching, and quick-sell hotkey",
+  "shop-helper.enable.tooltips": "Enable silent shop automation, active catalog scanning cache, and quick-sell hotkey",
   "shop-helper.hotkey": "Toggle Hotkey",
   "shop-helper.shop-plugin": "Shop Plugin",
   "shop-helper.shop-plugin.tooltips": "Select which shop plugin the current server uses",

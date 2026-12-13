@@ -409,7 +409,7 @@ public class ShopCatalogScreen extends GenericScreen {
     private void paintGrid(VDrawContext ctx, int px, int py) {
         if (entries.isEmpty()) {
             String msg = totalCachedCount == 0
-                    ? "当前服暂无商店缓存，请先点右上角「扫描」或执行 /shop 浏览"
+                    ? "当前服暂无商店缓存，请先点右上角「扫描」或执行 !!shophelper scan"
                     : "没有匹配的缓存商品（可切换搜索词或关闭「仅看背包」）";
             List<String> lines = EfCanvas.wrap(msg, 240);
             int ty = py + 110;

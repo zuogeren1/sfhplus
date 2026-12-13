@@ -1208,10 +1208,8 @@ public final class SilentShopEngine {
                 retriedOpenTradeClick = false;
             }
         }
-        if (!isNonShopContainerState()) {
-            pendingSlotSettleCapture = (nonEmptyTop == 0);
-            captureCatalogIfShop(menu, activeScreenTitle);
-        }
+        // 目录缓存只允许在模块主动扫描时写入，避免被动监听普通箱子或其它插件菜单导致误录
+        pendingSlotSettleCapture = isInspectActive() && !isNonShopContainerState() && nonEmptyTop == 0;
     }
 
     private boolean isNonShopContainerState() {
@@ -1336,7 +1334,6 @@ public final class SilentShopEngine {
             if (isInspectActive()) {
                 dumpContainerSnapshot("SetSlotSettle", chestMenu, activeScreenTitle);
             }
-            captureCatalogIfShop(chestMenu, activeScreenTitle);
         }
 
         if (!isRunning()) {
@@ -1545,8 +1542,8 @@ public final class SilentShopEngine {
 
         if (kind == ShopScreenKind.TRADE_WINDOW) {
             if (adapter.isTradingTarget(menu, target.sample, target.cachedHint)) {
+                captureTradeWindowPrice(menu, activeScreenTitle);
                 if (taskMode == TaskMode.PROBE_PRICE) {
-                    captureCatalogIfShop(menu, activeScreenTitle);
                     tradedItemKinds++;
                     advanceToNextTarget();
                     return;
@@ -1665,7 +1662,7 @@ public final class SilentShopEngine {
             abort("目录扫描需要处于商品列表页，请先录制入口步骤");
             return;
         }
-        captureCatalogIfShop(menu, activeScreenTitle);
+        captureCatalogDuringScan(menu, activeScreenTitle);
         scanVisitedPages.add(shopPageFingerprint(menu));
         if (!directionInitialized) {
             directionInitialized = true;
@@ -4625,8 +4622,22 @@ public final class SilentShopEngine {
         return false;
     }
 
-    private void captureCatalogIfShop(AbstractContainerMenu menu, String rawTitle) {
-        if (!module.isActive() || !(menu instanceof ChestMenu)) {
+    private boolean isCatalogScanCaptureState() {
+        return isRunning()
+                && state == State.LOCATING_ITEM
+                && taskMode == TaskMode.SCAN_CATALOG;
+    }
+
+    private boolean isTradePriceCaptureState() {
+        return isRunning()
+                && ((state == State.LOCATING_ITEM && taskMode == TaskMode.PROBE_PRICE)
+                        || ((state == State.LOCATING_ITEM || state == State.TRADING)
+                                && (taskMode == TaskMode.BUY || taskMode == TaskMode.SELL)));
+    }
+
+    /** 仅在模块主动查价或静默交易窗口内，更新已有商店缓存条目的买卖价与说明，绝不新增未知目录项。 */
+    private void captureTradeWindowPrice(AbstractContainerMenu menu, String rawTitle) {
+        if (!module.isActive() || !isTradePriceCaptureState() || !(menu instanceof ChestMenu)) {
             return;
         }
         if (activeScreenIsVanillaContainer
@@ -4636,37 +4647,48 @@ public final class SilentShopEngine {
         }
         ShopAdapter adapter = currentAdapter();
         Optional<ShopServerProfile.CachedShopItem> tradeMeta = adapter.extractTradeWindowMetadata(rawTitle, menu);
-        if (tradeMeta.isPresent()) {
-            ShopServerProfile.CachedShopItem meta = tradeMeta.get();
-            if (!meta.cacheKey.isEmpty()) {
-                ShopServerProfile profile = store.getCurrentProfile();
-                ShopServerProfile.CachedShopItem existing = profile.catalog.get(meta.cacheKey);
-                if (existing != null) {
-                    boolean dirty = false;
-                    if (meta.buyPrice >= 0.0D && meta.buyPrice != existing.buyPrice) {
-                        existing.buyPrice = meta.buyPrice;
-                        dirty = true;
-                    }
-                    if (meta.sellPrice >= 0.0D && meta.sellPrice != existing.sellPrice) {
-                        existing.sellPrice = meta.sellPrice;
-                        dirty = true;
-                    }
-                    if (!meta.loreLines.isEmpty() && !meta.loreLines.equals(existing.loreLines)) {
-                        existing.loreLines = new ArrayList<>(meta.loreLines);
-                        dirty = true;
-                    }
-                    if (dirty) {
-                        existing.updatedAtEpochMs = meta.updatedAtEpochMs;
-                        store.saveProfile(profile);
-                    }
-                } else {
-                    profile.catalog.put(meta.cacheKey, meta);
-                    store.saveProfile(profile);
-                }
-            }
+        if (tradeMeta.isEmpty()) {
             return;
         }
+        ShopServerProfile.CachedShopItem meta = tradeMeta.get();
+        if (meta.cacheKey.isEmpty()) {
+            return;
+        }
+        ShopServerProfile profile = store.getCurrentProfile();
+        ShopServerProfile.CachedShopItem existing = profile.catalog.get(meta.cacheKey);
+        if (existing == null) {
+            return;
+        }
+        boolean dirty = false;
+        if (meta.buyPrice >= 0.0D && meta.buyPrice != existing.buyPrice) {
+            existing.buyPrice = meta.buyPrice;
+            dirty = true;
+        }
+        if (meta.sellPrice >= 0.0D && meta.sellPrice != existing.sellPrice) {
+            existing.sellPrice = meta.sellPrice;
+            dirty = true;
+        }
+        if (!meta.loreLines.isEmpty() && !meta.loreLines.equals(existing.loreLines)) {
+            existing.loreLines = new ArrayList<>(meta.loreLines);
+            dirty = true;
+        }
+        if (dirty) {
+            existing.updatedAtEpochMs = meta.updatedAtEpochMs;
+            store.saveProfile(profile);
+        }
+    }
 
+    /** 仅允许在模块主动全店目录扫描（TaskMode.SCAN_CATALOG）时写入商品目录缓存，彻底避免误录普通容器。 */
+    private void captureCatalogDuringScan(AbstractContainerMenu menu, String rawTitle) {
+        if (!module.isActive() || !isCatalogScanCaptureState() || !(menu instanceof ChestMenu)) {
+            return;
+        }
+        if (activeScreenIsVanillaContainer
+                || isVanillaContainerTitle(null, rawTitle)
+                || isOtherModuleContainerBusy()) {
+            return;
+        }
+        ShopAdapter adapter = currentAdapter();
         String pageKey = rawTitle + "|" + shopPageFingerprint(menu);
         if (pageKey.equals(lastCapturedFingerprint)) {
             return;
