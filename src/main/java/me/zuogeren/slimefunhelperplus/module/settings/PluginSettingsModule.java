@@ -7,6 +7,7 @@ import me.matl114.managers.config.ConfigEnum;
 import me.matl114.managers.config.EnumRef;
 import me.matl114.managers.config.FlagRef;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
+import net.fabricmc.loader.api.FabricLoader;
 
 /**
  * SlimeFunHelper+ 插件的统一设置模块。
@@ -31,6 +32,14 @@ public class PluginSettingsModule extends BaseModule {
             .defaultValue(false)
             .build();
 
+    /** 是否在 Litematica-Printer (Hana) 放置方块时跳过本地预测直接发送放置包（仅安装该分支打印机时显示）。 */
+    public final FlagRef printerPlaceUsePacket = flagBuilder(root.add("printer-place-use-packet"))
+            .defaultValue(false)
+            .show(PluginSettingsModule::isHanaPrinterBranchLoaded)
+            .build();
+
+    private static volatile Boolean cachedHanaPrinterBranch;
+
     public PluginSettingsModule() {
         super("Settings");
         INSTANCE = this;
@@ -48,6 +57,51 @@ public class PluginSettingsModule extends BaseModule {
         return module != null
                 && module.vanillaCreativeFlight != null
                 && module.vanillaCreativeFlight.get();
+    }
+
+    /** 当前是否应让 Litematica-Printer (Hana) 使用数据包放置方块。 */
+    public static boolean isPrinterPlaceUsePacketEnabled() {
+        PluginSettingsModule module = INSTANCE;
+        return module != null
+                && module.printerPlaceUsePacket != null
+                && module.printerPlaceUsePacket.get()
+                && isHanaPrinterBranchLoaded();
+    }
+
+    /** 判断当前运行环境是否安装了移除 PRINT_USE_PACKET 后的 Hana/Yur1Ca 分支 Litematica-Printer。 */
+    public static boolean isHanaPrinterBranchLoaded() {
+        Boolean cached = cachedHanaPrinterBranch;
+        if (cached != null) {
+            return cached;
+        }
+        boolean detected = detectHanaPrinterBranch();
+        cachedHanaPrinterBranch = detected;
+        return detected;
+    }
+
+    private static boolean detectHanaPrinterBranch() {
+        if (!FabricLoader.getInstance().isModLoaded("litematica-printer")) {
+            return false;
+        }
+        try {
+            ClassLoader cl = PluginSettingsModule.class.getClassLoader();
+            Class.forName("me.aleksilassila.litematica.printer.runtime.RuntimeAccess", false, cl);
+            Class.forName(
+                    "me.aleksilassila.litematica.printer.mixin_extension.MultiPlayerGameModeExtension",
+                    false,
+                    cl);
+            Class.forName("me.aleksilassila.litematica.printer.printer.ActionManager", false, cl);
+            Class<?> placementCls = Class.forName(
+                    "me.aleksilassila.litematica.printer.config.Configs$Placement", false, cl);
+            try {
+                placementCls.getDeclaredField("PRINT_USE_PACKET");
+                return false;
+            } catch (NoSuchFieldException expected) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public enum LanguageMode implements ConfigEnum {

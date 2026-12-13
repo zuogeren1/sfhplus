@@ -6,7 +6,9 @@
 	"plugin": "me.zuogeren.slimefunhelperplus.module.litematica.mixin.LitematicaMixinPlugin",
 	"client": [
 		"GuiBaseButtonAccessor",
-		"LitematicaMaterialListMixin"
+		"LitematicaMaterialListMixin",
+		"PrinterActionManagerMixin",
+		"PrinterRuntimeMixin"
 	],
 	"injectors": {
 		"defaultRequire": 0

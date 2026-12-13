@@ -68,7 +68,13 @@ public final class PluginModuleNames {
                     "module-toggle.shop-helper.enable",
                     "shop-helper.enable",
                     "ShopHelper",
-                    "商店助手"));
+                    "商店助手"),
+            new ModuleNameSpec(
+                    "PrinterRemoteRestock",
+                    "module-toggle.printer-remote-restock.enable",
+                    "printer-remote-restock.enable",
+                    "PrinterRemoteRestock",
+                    "打印远程补货"));
 
     private static final Map<String, ModuleNameSpec> BY_MODULE_ID = new LinkedHashMap<>();
     private static final Map<String, ModuleNameSpec> BY_TOGGLE_KEY = new LinkedHashMap<>();

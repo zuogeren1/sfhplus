@@ -1,0 +1,243 @@
+package me.zuogeren.slimefunhelperplus.module.litematica.restock;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import me.matl114.hacks.MovTasks;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * 单刻包传送失败后的备选方案：先规划一串无碰撞的中转点，再逐跳分段传送，
+ * 每跳之后等待服务端回弹窗口、确认真的到位才发下一跳，回弹时按更短的跳距重新规划。
+ */
+public final class TeleportRoute {
+    public enum State {
+        RUNNING,
+        DONE,
+        FAILED
+    }
+
+    /** 单跳的默认最大水平距离，比宿主单刻包传送上限保守很多。 */
+    public static final double DEFAULT_HOP = 48.0D;
+
+    private static final int MIN_SETTLE_TICKS = 2;
+    private static final int MAX_SETTLE_TICKS = 8;
+    private static final int MAX_REPLANS = 3;
+    private static final double MIN_HOP = 12.0D;
+    private static final int MAX_WAYPOINTS = 64;
+    private static final double ARRIVE_HORIZONTAL_SQR = 2.25D;
+    private static final double ARRIVE_VERTICAL = 3.0D;
+    private static final double[] STEP_FRACTIONS = {1.0D, 0.75D, 0.5D, 0.3D};
+    private static final double[] LATERAL_OFFSETS = {0.0D, 3.0D, -3.0D, 6.0D, -6.0D, 10.0D, -10.0D};
+    private static final double[] VERTICAL_OFFSETS = {
+        0.0D, 1.0D, -1.0D, 2.0D, -2.0D, 3.0D, -3.0D, 4.0D, -4.0D, 6.0D, -6.0D, 8.0D, -8.0D, 12.0D, -12.0D, 16.0D,
+        -16.0D, 24.0D, -24.0D
+    };
+
+    private final Minecraft mc;
+    private final Vec3 target;
+    private final ArrayDeque<Vec3> waypoints = new ArrayDeque<>();
+    private double hopLimit;
+    private int replans;
+    @Nullable
+    private Vec3 sentWaypoint;
+    private int settleTicks;
+
+    private TeleportRoute(Minecraft mc, Vec3 target, double hopLimit) {
+        this.mc = mc;
+        this.target = target;
+        this.hopLimit = hopLimit;
+    }
+
+    /** 规划从 {@code from} 到 {@code target} 的分段路线；找不到可行路线时返回 {@code null}。 */
+    @Nullable
+    public static TeleportRoute plan(Minecraft mc, Vec3 from, Vec3 target, double maxDist) {
+        if (mc == null || mc.player == null || mc.level == null || from == null || target == null) {
+            return null;
+        }
+        double hop = Math.max(MIN_HOP, Math.min(DEFAULT_HOP, maxDist));
+        List<Vec3> points = computeWaypoints(mc, from, target, hop);
+        if (points == null) {
+            return null;
+        }
+        TeleportRoute route = new TeleportRoute(mc, target, hop);
+        route.waypoints.addAll(points);
+        return route;
+    }
+
+    /**
+     * 单刻包传送已经发出的情况：不再发包，只等回弹窗口并确认到位，失败时从当前位置重新规划分段路线。
+     */
+    public static TeleportRoute verifying(Minecraft mc, Vec3 target, double maxDist) {
+        double hop = Math.max(MIN_HOP, Math.min(DEFAULT_HOP, maxDist));
+        TeleportRoute route = new TeleportRoute(mc, target, hop);
+        route.sentWaypoint = target;
+        route.settleTicks = settleTicksFor(mc);
+        return route;
+    }
+
+    /** 按当前延迟估算服务端回弹包最晚何时到达。 */
+    private static int settleTicksFor(Minecraft mc) {
+        int latencyMs = 0;
+        if (mc.getConnection() != null && mc.player != null) {
+            PlayerInfo info = mc.getConnection().getPlayerInfo(mc.player.getUUID());
+            if (info != null) {
+                latencyMs = info.getLatency();
+            }
+        }
+        int ticks = (int) Math.ceil(latencyMs / 50.0D) + 1;
+        return Math.max(MIN_SETTLE_TICKS, Math.min(MAX_SETTLE_TICKS, ticks));
+    }
+
+    public Vec3 target() {
+        return target;
+    }
+
+    public int remainingHops() {
+        return waypoints.size() + (sentWaypoint != null ? 1 : 0);
+    }
+
+    /** 每个客户端刻调用一次。 */
+    public State tick() {
+        if (mc.player == null || mc.level == null) {
+            return State.FAILED;
+        }
+        if (sentWaypoint != null) {
+            if (settleTicks > 0) {
+                settleTicks--;
+                return State.RUNNING;
+            }
+            if (!hasArrived(sentWaypoint)) {
+                sentWaypoint = null;
+                return replan() ? State.RUNNING : State.FAILED;
+            }
+            sentWaypoint = null;
+        }
+        Vec3 next = waypoints.peekFirst();
+        if (next == null) {
+            return State.DONE;
+        }
+        Vec3 from = mc.player.position();
+        if (!RemoteContainerOps.executeSingleTickTeleport(mc, from, next, hopLimit)) {
+            return replan() ? State.RUNNING : State.FAILED;
+        }
+        waypoints.pollFirst();
+        sentWaypoint = next;
+        settleTicks = settleTicksFor(mc);
+        RemoteContainerOps.keepAnchoredAtStandPos(mc);
+        MovTasks.setupAutoResync(next);
+        return State.RUNNING;
+    }
+
+    private boolean hasArrived(Vec3 point) {
+        Vec3 pos = mc.player.position();
+        double dx = pos.x - point.x;
+        double dz = pos.z - point.z;
+        return dx * dx + dz * dz <= ARRIVE_HORIZONTAL_SQR && Math.abs(pos.y - point.y) <= ARRIVE_VERTICAL;
+    }
+
+    private boolean replan() {
+        if (++replans > MAX_REPLANS) {
+            return false;
+        }
+        hopLimit = Math.max(MIN_HOP, hopLimit * 0.6D);
+        List<Vec3> points = computeWaypoints(mc, mc.player.position(), target, hopLimit);
+        if (points == null) {
+            return false;
+        }
+        waypoints.clear();
+        waypoints.addAll(points);
+        return true;
+    }
+
+    @Nullable
+    private static List<Vec3> computeWaypoints(Minecraft mc, Vec3 from, Vec3 target, double hopLimit) {
+        List<Vec3> result = new ArrayList<>();
+        Vec3 cur = from;
+        for (int i = 0; i < MAX_WAYPOINTS; i++) {
+            if (hopFeasible(cur, target, hopLimit)) {
+                result.add(target);
+                return result;
+            }
+            Vec3 next = pickIntermediate(mc, cur, target, hopLimit);
+            if (next == null) {
+                return null;
+            }
+            result.add(next);
+            cur = next;
+        }
+        return null;
+    }
+
+    private static boolean hopFeasible(Vec3 a, Vec3 b, double hopLimit) {
+        double dx = b.x - a.x;
+        double dz = b.z - a.z;
+        if (dx * dx + dz * dz > hopLimit * hopLimit) {
+            return false;
+        }
+        return !MovTasks.generateTpSequence(a, b, false, hopLimit, true).isEmpty();
+    }
+
+    @Nullable
+    private static Vec3 pickIntermediate(Minecraft mc, Vec3 cur, Vec3 target, double hopLimit) {
+        double dx = target.x - cur.x;
+        double dz = target.z - cur.z;
+        double remainH = Math.sqrt(dx * dx + dz * dz);
+        if (remainH < 1.0E-3D) {
+            return null;
+        }
+        double dirX = dx / remainH;
+        double dirZ = dz / remainH;
+        double perpX = -dirZ;
+        double perpZ = dirX;
+        for (double fraction : STEP_FRACTIONS) {
+            if (fraction >= 1.0D && remainH <= hopLimit) {
+                continue;
+            }
+            double step = Math.min(hopLimit, remainH) * fraction;
+            if (step < 2.0D) {
+                continue;
+            }
+            double baseY = cur.y + (target.y - cur.y) * Math.min(1.0D, step / remainH);
+            for (double lateral : LATERAL_OFFSETS) {
+                double px = cur.x + dirX * step + perpX * lateral;
+                double pz = cur.z + dirZ * step + perpZ * lateral;
+                for (double dy : VERTICAL_OFFSETS) {
+                    Vec3 candidate = new Vec3(px, baseY + dy, pz);
+                    if (!isUsableStandPoint(mc, candidate)) {
+                        continue;
+                    }
+                    double cx = target.x - candidate.x;
+                    double cz = target.z - candidate.z;
+                    if (Math.sqrt(cx * cx + cz * cz) > remainH - 1.0D) {
+                        continue;
+                    }
+                    if (hopFeasible(cur, candidate, hopLimit)) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isUsableStandPoint(Minecraft mc, Vec3 pos) {
+        if (mc.level == null || mc.player == null) {
+            return false;
+        }
+        int bx = (int) Math.floor(pos.x);
+        int bz = (int) Math.floor(pos.z);
+        if (!mc.level.getChunkSource().hasChunk(bx >> 4, bz >> 4)) {
+            return false;
+        }
+        double minY = mc.level.getMinY() + 1;
+        double maxY = mc.level.getMinY() + mc.level.getHeight() - 3;
+        if (pos.y < minY || pos.y > maxY) {
+            return false;
+        }
+        return !MovTasks.ENGIN.checkEnvironmentCollision(mc.player, pos, true);
+    }
+}
