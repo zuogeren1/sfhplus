@@ -203,6 +203,16 @@ public final class HostControls {
         }
 
         @Override
+        public boolean keyPressed(KeyEvent event) {
+            if (super.keyPressed(event)) {
+                return true;
+            }
+            // GenericScreen 在子控件未消费按键时会因背包键(E)关闭界面，聚焦输入期间拦截该键避免打字时误关
+            return this.canConsumeInput()
+                    && Minecraft.getInstance().options.keyInventory.matches(event);
+        }
+
+        @Override
         public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
             int button = KeyCode.toGlfwMouseButton(event.button());
             if (button == 1 && tryRightClickClear(this, event.x(), event.y(), 3, 4)) {

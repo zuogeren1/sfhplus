@@ -34,6 +34,7 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.Block;
@@ -55,6 +56,7 @@ public class BaritonePage extends GenericScreen {
     private final EndfieldTabBar tabBar = new EndfieldTabBar();
 
     private int barH = BAR_H;
+    private static final int SEARCH_H = 22;
     private static final int FOOT_H = 14;
     private static final int ROW_H = 18;
     private static final int PAD = 14;
@@ -73,6 +75,13 @@ public class BaritonePage extends GenericScreen {
     private final boolean available;
 
     private final List<Entry> entries;
+
+    /** 搜索词与过滤缓存：避免每帧重复做拼音匹配。 */
+    private String query = "";
+    private String shownQuery = "";
+    private List<Entry> shownCache;
+    /** 原版输入框，只负责收字与画字；框体由 paintSearch 画。 */
+    private EditBox searchBox;
 
     private int winX;
     private int winY;
@@ -116,8 +125,8 @@ public class BaritonePage extends GenericScreen {
     private double dragMin;
     private double dragMax;
 
-    /** 一个设置项：Baritone 的设置名与它唯一的读写入口。 */
-    private record Entry(String name, ValueAccessor<?> accessor) {}
+    /** 一个设置项：原表中的 1-based 序号、Baritone 设置名与它唯一的读写入口。 */
+    private record Entry(int index, String name, ValueAccessor<?> accessor) {}
 
     /** 一帧内布局出来的一行：序号是它在设置表里的位置，y 已经是屏幕绝对坐标。 */
     private record Row(int index, int y, Entry entry) {}
@@ -191,7 +200,7 @@ public class BaritonePage extends GenericScreen {
             }
             for (Map.Entry<String, ValueAccessor<?>> pair : all.entrySet()) {
                 if (pair.getKey() != null && pair.getValue() != null) {
-                    out.add(new Entry(pair.getKey(), pair.getValue()));
+                    out.add(new Entry(out.size() + 1, pair.getKey(), pair.getValue()));
                 }
             }
         } catch (Throwable ignored) {
@@ -321,17 +330,51 @@ public class BaritonePage extends GenericScreen {
                 .drag(this::drag, () -> dragEntry != null)
                 .scroll(this::wheel)
                 .addTo(this);
+
+        if (available) {
+            int boxX = winX + 8;
+            int prefixW = Ef.trackedWidth("//", 1) + 4;
+            EditBox box = HostControls.editBox(
+                    boxX + 4 + prefixW,
+                    searchTop() + 6,
+                    Math.max(24, searchWidth() - 8 - prefixW),
+                    48,
+                    "搜索 Baritone 设置");
+            HostControls.setValueQuietly(box, query, text -> {
+                query = text;
+                scroll = 0;
+                dropdown = null;
+                palettePanel.close();
+                editor.close();
+            });
+            this.searchBox = box;
+            this.addRenderableWidget(box);
+        } else {
+            this.searchBox = null;
+        }
     }
 
     // ------------------------------------------------------------------ 布局
 
-    private int bodyTop() {
+    private int searchTop() {
         return winY + barH;
+    }
+
+    private int searchHeight() {
+        return available ? SEARCH_H : 0;
+    }
+
+    private int searchWidth() {
+        return Math.min(240, Math.max(120, winW / 3));
+    }
+
+    private int bodyTop() {
+        return searchTop() + searchHeight();
     }
 
     /** 正文一直铺到页脚上沿：中间留空的那几像素没有任何绘制，会透出背后的世界。 */
     private int bodyHeight() {
-        return winH - barH - FOOT_H;
+        return Math.max(1, winH - barH - searchHeight() - FOOT_H);
     }
 
     private int textX() {
@@ -375,17 +418,42 @@ public class BaritonePage extends GenericScreen {
         return "color:" + entry.name();
     }
 
+    /** 搜索后的设置清单：支持英文设置名子串与中文/拼音匹配，按词缓存。 */
+    private List<Entry> shown() {
+        String q = query.trim();
+        if (q.isEmpty()) {
+            return entries;
+        }
+        if (shownCache != null && shownQuery.equals(q)) {
+            return shownCache;
+        }
+        String needle = q.toLowerCase(Locale.ROOT);
+        List<Entry> out = new ArrayList<>();
+        for (Entry entry : entries) {
+            if (entry.name().toLowerCase(Locale.ROOT).contains(needle)
+                    || HostControls.nameMatch(label(entry), needle)) {
+                out.add(entry);
+            }
+        }
+        shownQuery = q;
+        shownCache = out;
+        return out;
+    }
+
     private void buildRows() {
         rows.clear();
         contentLeft = winX + PAD;
         contentWidth = winW - PAD * 2;
 
+        List<Entry> visible = shown();
+        totalHeight = visible.size() * ROW_H;
+        scroll = Math.max(0, Math.min(maxScroll(), scroll));
+
         int y = bodyTop() - scroll;
-        for (int i = 0; i < entries.size(); i++) {
-            rows.add(new Row(i + 1, y, entries.get(i)));
+        for (Entry entry : visible) {
+            rows.add(new Row(entry.index(), y, entry));
             y += ROW_H;
         }
-        totalHeight = (y + scroll) - bodyTop();
     }
 
     private int maxScroll() {
@@ -400,6 +468,7 @@ public class BaritonePage extends GenericScreen {
         hovered = null;
 
         paintBar(ctx, p, mouseX, mouseY);
+        paintSearch(ctx, p);
         paintBody(ctx, p, mouseX, mouseY);
         paintDropdown(ctx, p, mouseX, mouseY);
         paintFooter(ctx, p);
@@ -413,6 +482,37 @@ public class BaritonePage extends GenericScreen {
         tabBar.paint(ctx, p, winX, winY, winW, "Baritone", light(), mouseX, mouseY);
     }
 
+    private void paintSearch(VDrawContext ctx, EfCanvas.Palette p) {
+        if (!available) {
+            return;
+        }
+        int y = searchTop();
+        Ef.fill(ctx, winX, y, winW, SEARCH_H, p.panel());
+        Ef.rule(ctx, winX, y + SEARCH_H - 1, winW, p.rule());
+
+        int boxX = winX + 8;
+        int boxW = searchWidth();
+        boolean focused = searchBox != null && searchBox.isFocused();
+        Ef.fill(ctx, boxX, y + 4, boxW, 13, p.paper());
+        Ef.cutOutline(ctx, boxX, y + 4, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
+        if (focused) {
+            Ef.fill(ctx, boxX + 1, y + 15, boxW - 2, 2, p.trace());
+        }
+        Ef.tracked(ctx, "//", boxX + 4, y + 6, p.ink2(), 1);
+        if (searchBox != null) {
+            searchBox.setTextColor(p.ink());
+        }
+
+        int avail = winX + winW - 8 - (boxX + boxW + 12);
+        if (avail > 48) {
+            String right = query.trim().isEmpty()
+                    ? "共 " + entries.size() + " 项"
+                    : "命中 " + shown().size() + " / " + entries.size() + " 项";
+            right = Ef.ellipsis(right, avail);
+            Ef.text(ctx, right, winX + winW - 8 - Ef.textWidth(right), y + 7, p.ink2());
+        }
+    }
+
     private void paintBody(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
         int top = bodyTop();
         int height = bodyHeight();
@@ -424,8 +524,12 @@ public class BaritonePage extends GenericScreen {
                 paintNote(ctx, p, "这台机器上没有可用的 Baritone API，这一页的设置项读不出来。");
                 return;
             }
-            if (rows.isEmpty()) {
+            if (entries.isEmpty()) {
                 paintNote(ctx, p, "Baritone 没有给出任何可以显示的设置项。");
+                return;
+            }
+            if (rows.isEmpty()) {
+                paintNote(ctx, p, "没有匹配「" + query.trim() + "」的 Baritone 设置项。");
                 return;
             }
             for (Row row : rows) {
@@ -511,7 +615,7 @@ public class BaritonePage extends GenericScreen {
     private void paintText(VDrawContext ctx, EfCanvas.Palette p, Row row, String text, int mouseX, int mouseY) {
         int fx = fieldX();
         int fy = row.y() + FieldEditor.FIELD_TOP;
-        boolean editing = editor.isOpenFor(fieldKey(row.entry()));
+        boolean editing = editor.isOpenFor(textKey(row.entry()));
         boolean over = !editing && mouseX >= fx && mouseX < fx + TEXT_W
                 && mouseY >= fy && mouseY < fy + FieldEditor.FIELD_H;
         EndfieldWidgets.paintValueSlot(ctx, p, fx, fy, TEXT_W, FieldEditor.FIELD_H, editing, over);
@@ -587,7 +691,7 @@ public class BaritonePage extends GenericScreen {
     private int dropTop(int height) {
         int top = dropY;
         if (top + height > winY + winH - FOOT_H) {
-            top = Math.max(winY + BAR_H, dropY + ROW_H - height);
+            top = Math.max(bodyTop(), dropY + ROW_H - height);
         }
         return top;
     }
@@ -633,6 +737,9 @@ public class BaritonePage extends GenericScreen {
 
     private void paintFooter(VDrawContext ctx, EfCanvas.Palette p) {
         String left = available ? entries.size() + " 项设置  │  已开启 " + enabledCount() + " 项" : "Baritone 不可用";
+        if (available && !query.trim().isEmpty()) {
+            left = left + "  │  命中 " + shown().size() + " 项";
+        }
         String hint = null;
         if (available) {
             hint = "点开关切换 │ 拖滑杆改数值 │ 点数字手输 │ 右键重置";
@@ -733,6 +840,11 @@ public class BaritonePage extends GenericScreen {
                 GuiStyles.switchTab(this, hit, settings);
                 return true;
             }
+            return false;
+        }
+
+        if (available && my >= searchTop() && my < bodyTop()) {
+            // 搜索框这一行留给原版 EditBox，避免被 GenericScreen 把焦点改回画布控件
             return false;
         }
 
