@@ -140,6 +140,17 @@ public final class ShopServerStore {
         saveProfile(profile);
     }
 
+    public synchronized boolean removeCatalogItem(ShopServerProfile profile, String cacheKey) {
+        if (profile == null || profile.catalog == null || cacheKey == null || cacheKey.isEmpty()) {
+            return false;
+        }
+        if (profile.catalog.remove(cacheKey) == null) {
+            return false;
+        }
+        saveProfile(profile);
+        return true;
+    }
+
     /** 按关键词（物品 ID / 粘液 ID / 显示名 / 拼音首字母）在当前服务器缓存里搜索最匹配的商品。 */
     public synchronized List<ShopServerProfile.CachedShopItem> searchCatalog(
             ShopServerProfile profile, String rawQuery) {

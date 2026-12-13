@@ -95,6 +95,15 @@ public class ShopCatalogScreen extends GenericScreen {
     private static final int SELL_BTN_H = 16;
     private static final int QUICK_SELL_BTN_Y = 238;
 
+    private static final int CTX_MENU_W = 74;
+    private static final int CTX_MENU_PAD = 2;
+    private static final int CTX_MENU_ITEM_H = 18;
+
+    private record ContextMenuAction(String id, String label, int textColor, int hoverBg) {}
+
+    private static final List<ContextMenuAction> CONTEXT_ACTIONS = List.of(
+            new ContextMenuAction("delete", "删除", 0xFFFF8A8A, 0xFF5A2424));
+
     private static final class CatalogEntry {
         final ShopServerProfile.CachedShopItem cached;
         final ItemStack sample;
@@ -143,6 +152,10 @@ public class ShopCatalogScreen extends GenericScreen {
     private boolean catalogComplete = false;
     private int totalCachedCount = 0;
     private String serverKey = "local";
+    private boolean contextMenuOpen = false;
+    private int contextMenuX = 0;
+    private int contextMenuY = 0;
+    @Nullable private CatalogEntry contextMenuEntry = null;
 
     public ShopCatalogScreen(ShopHelperModule module) {
         super(Component.literal("ShopHelper"), PANEL_W, PANEL_H);
@@ -248,6 +261,7 @@ public class ShopCatalogScreen extends GenericScreen {
     }
 
     private void reloadEntries() {
+        closeContextMenu();
         ShopServerStore store = module.getStore();
         SilentShopEngine engine = module.getEngine();
         ShopServerProfile profile = store.getCurrentProfile();
@@ -342,7 +356,11 @@ public class ShopCatalogScreen extends GenericScreen {
         paintGrid(ctx, px, py);
         paintPager(ctx, px, py, mouseX, mouseY);
         paintSidebar(ctx, px, py, mouseX, mouseY);
-        paintHoverTooltip(ctx, mouseX, mouseY);
+        if (contextMenuOpen) {
+            paintContextMenu(ctx, mouseX, mouseY);
+        } else {
+            paintHoverTooltip(ctx, mouseX, mouseY);
+        }
     }
 
     private void paintHeader(VDrawContext ctx, int px, int py, int mx, int my) {
@@ -773,29 +791,147 @@ public class ShopCatalogScreen extends GenericScreen {
     }
 
     private void updateHover(int mouseX, int mouseY) {
+        if (contextMenuOpen) {
+            hoveredCell = -1;
+            return;
+        }
         int mx = mouseX - panelX;
         int my = mouseY - panelY;
-        hoveredCell = -1;
+        hoveredCell = findGridCellIndex(mx, my);
+    }
+
+    private int findGridCellIndex(int mx, int my) {
         if (mx < GRID_X || my < GRID_Y) {
-            return;
+            return -1;
         }
         int base = page * PER_PAGE;
         for (int i = 0; i < PER_PAGE && base + i < entries.size(); i++) {
             int cx = GRID_X + (i % GRID_COLS) * (CELL_SIZE + CELL_GAP);
             int cy = GRID_Y + (i / GRID_COLS) * (CELL_SIZE + CELL_GAP);
             if (inside(mx, my, cx, cy, CELL_SIZE, CELL_SIZE)) {
-                hoveredCell = i;
-                return;
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int contextMenuHeight() {
+        return CTX_MENU_PAD * 2 + CONTEXT_ACTIONS.size() * CTX_MENU_ITEM_H;
+    }
+
+    private void closeContextMenu() {
+        this.contextMenuOpen = false;
+        this.contextMenuEntry = null;
+    }
+
+    private void openContextMenu(CatalogEntry entry, double mouseX, double mouseY) {
+        int menuW = CTX_MENU_W;
+        int menuH = contextMenuHeight();
+        int rawX = (int) Math.floor(mouseX);
+        int rawY = (int) Math.floor(mouseY);
+        int maxRight = Math.min(this.width - 4, panelX + SIDE_X + 20);
+        int x = (rawX + menuW > maxRight) ? Math.max(4, rawX - menuW) : Math.max(4, rawX);
+        int maxBottom = Math.min(this.height - 4, panelY + PANEL_H - 4);
+        int y = (rawY + menuH > maxBottom) ? Math.max(4, rawY - menuH) : Math.max(4, rawY);
+        this.contextMenuX = x;
+        this.contextMenuY = y;
+        this.contextMenuEntry = entry;
+        this.contextMenuOpen = true;
+        this.hoveredCell = -1;
+    }
+
+    private void paintContextMenu(VDrawContext ctx, int mouseX, int mouseY) {
+        if (contextMenuEntry == null) {
+            closeContextMenu();
+            return;
+        }
+        int menuW = CTX_MENU_W;
+        int menuH = contextMenuHeight();
+        int mx = contextMenuX;
+        int my = contextMenuY;
+        EfCanvas.fill(ctx, mx - 1, my - 1, menuW + 2, menuH + 2, 0xFF4A4A4A);
+        EfCanvas.cutFill(ctx, mx, my, menuW, menuH, 0xFF1E1E1E, 2, EfCanvas.Corner.BR);
+        for (int i = 0; i < CONTEXT_ACTIONS.size(); i++) {
+            ContextMenuAction action = CONTEXT_ACTIONS.get(i);
+            int itemX = mx + CTX_MENU_PAD;
+            int itemY = my + CTX_MENU_PAD + i * CTX_MENU_ITEM_H;
+            int itemW = menuW - CTX_MENU_PAD * 2;
+            boolean hot = inside(mouseX, mouseY, itemX, itemY, itemW, CTX_MENU_ITEM_H);
+            int bg = hot ? action.hoverBg() : 0xFF282828;
+            int fg = hot ? 0xFFFFFFFF : action.textColor();
+            EfCanvas.fill(ctx, itemX, itemY, itemW, CTX_MENU_ITEM_H, bg);
+            if (hot) {
+                EfCanvas.fill(ctx, itemX, itemY, 2, CTX_MENU_ITEM_H, action.textColor());
+            }
+            EfCanvas.text(ctx, action.label(), itemX + 10, itemY + (CTX_MENU_ITEM_H - 8) / 2, fg);
+        }
+    }
+
+    private void executeContextAction(String actionId, CatalogEntry entry) {
+        if ("delete".equals(actionId)) {
+            int prevSelected = this.selectedIndex;
+            ShopServerProfile profile = module.getStore().getCurrentProfile();
+            if (module.getStore().removeCatalogItem(profile, entry.cached.cacheKey)) {
+                reloadEntries();
+                if (!entries.isEmpty() && prevSelected >= 0) {
+                    this.selectedIndex = Math.min(prevSelected, entries.size() - 1);
+                }
+                saveViewState();
             }
         }
     }
 
     private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+        int absX = (int) Math.floor(mouseX);
+        int absY = (int) Math.floor(mouseY);
+        if (contextMenuOpen) {
+            int menuW = CTX_MENU_W;
+            int menuH = contextMenuHeight();
+            if (inside(absX, absY, contextMenuX, contextMenuY, menuW, menuH)) {
+                if (button == 0) {
+                    int itemX = contextMenuX + CTX_MENU_PAD;
+                    int itemW = menuW - CTX_MENU_PAD * 2;
+                    for (int i = 0; i < CONTEXT_ACTIONS.size(); i++) {
+                        int itemY = contextMenuY + CTX_MENU_PAD + i * CTX_MENU_ITEM_H;
+                        if (inside(absX, absY, itemX, itemY, itemW, CTX_MENU_ITEM_H)) {
+                            CatalogEntry target = contextMenuEntry;
+                            String actionId = CONTEXT_ACTIONS.get(i).id();
+                            closeContextMenu();
+                            if (target != null) {
+                                executeContextAction(actionId, target);
+                            }
+                            return true;
+                        }
+                    }
+                }
+                return true;
+            }
+            closeContextMenu();
+            if (button != 1) {
+                return true;
+            }
+        }
+        int mx = absX - panelX;
+        int my = absY - panelY;
+        if (button == 1) {
+            if (mx >= 0 && my >= 0 && mx < PANEL_W && my < PANEL_H
+                    && !inside(mx, my, SEARCH_X, SEARCH_Y, SEARCH_W, SEARCH_H)
+                    && !inside(mx, my, QTY_X, QTY_Y, QTY_W, QTY_H)) {
+                int cell = findGridCellIndex(mx, my);
+                if (cell >= 0) {
+                    int idx = page * PER_PAGE + cell;
+                    if (idx >= 0 && idx < entries.size()) {
+                        selectedIndex = idx;
+                        openContextMenu(entries.get(idx), mouseX, mouseY);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
         if (button != 0) {
             return false;
         }
-        int mx = (int) Math.floor(mouseX) - panelX;
-        int my = (int) Math.floor(mouseY) - panelY;
         if (mx < 0 || my < 0 || mx >= PANEL_W || my >= PANEL_H) {
             return false;
         }
@@ -835,14 +971,10 @@ public class ShopCatalogScreen extends GenericScreen {
             return true;
         }
 
-        int base = page * PER_PAGE;
-        for (int i = 0; i < PER_PAGE && base + i < entries.size(); i++) {
-            int cx = GRID_X + (i % GRID_COLS) * (CELL_SIZE + CELL_GAP);
-            int cy = GRID_Y + (i / GRID_COLS) * (CELL_SIZE + CELL_GAP);
-            if (inside(mx, my, cx, cy, CELL_SIZE, CELL_SIZE)) {
-                selectedIndex = base + i;
-                return true;
-            }
+        int cell = findGridCellIndex(mx, my);
+        if (cell >= 0) {
+            selectedIndex = page * PER_PAGE + cell;
+            return true;
         }
 
         CatalogEntry selected = selectedEntry();
@@ -903,6 +1035,9 @@ public class ShopCatalogScreen extends GenericScreen {
     }
 
     private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+        if (contextMenuOpen) {
+            closeContextMenu();
+        }
         if (pageCount() <= 1 || amount == 0.0D) {
             return false;
         }

@@ -6,12 +6,14 @@ import java.util.Optional;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopPluginType;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerProfile;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemLore;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -105,7 +107,31 @@ public class DynamicShopAdapter implements ShopAdapter {
         ItemStack close = menu.getSlot(SHOP_CLOSE_SLOT).getItem();
         ItemStack page = menu.getSlot(SHOP_PAGE_SLOT).getItem();
         ItemStack info = menu.getSlot(SHOP_INFO_SLOT).getItem();
-        return !close.isEmpty() && !page.isEmpty() && !info.isEmpty();
+        return isGuiControlOrFiller(close)
+                && isGuiControlOrFiller(page)
+                && isGuiControlOrFiller(info);
+    }
+
+    /**
+     * 判断槽位物品是否为插件界面的按钮或背景填充板（排除普通储物物品与潜影盒，
+     * 防止满箱潜影盒/杂物的 54 格大箱子被误判为商店分页）。
+     */
+    public static boolean isGuiControlOrFiller(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
+        String path = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+        if (path.endsWith("shulker_box") || stack.has(DataComponents.CONTAINER)) {
+            return false;
+        }
+        if (stack.get(DataComponents.CUSTOM_NAME) != null) {
+            return true;
+        }
+        ItemLore lore = stack.get(DataComponents.LORE);
+        if (lore != null && !lore.lines().isEmpty()) {
+            return true;
+        }
+        return path.endsWith("_glass_pane") || "glass_pane".equals(path) || "barrier".equals(path);
     }
 
     private static boolean isQuickSellWindow(AbstractContainerMenu menu) {

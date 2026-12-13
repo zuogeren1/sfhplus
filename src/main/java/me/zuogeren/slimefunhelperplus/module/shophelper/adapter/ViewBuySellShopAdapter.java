@@ -90,9 +90,25 @@ public class ViewBuySellShopAdapter implements ShopAdapter {
         if (menu.slots.size() < CHEST_54) {
             return false;
         }
-        return !menu.getSlot(DEFAULT_PREV_SLOT).getItem().isEmpty()
-                || !menu.getSlot(DEFAULT_NEXT_SLOT).getItem().isEmpty()
-                || !menu.getSlot(49).getItem().isEmpty();
+        boolean hasNavOrCenterControl =
+                DynamicShopAdapter.isGuiControlOrFiller(menu.getSlot(DEFAULT_PREV_SLOT).getItem())
+                        || DynamicShopAdapter.isGuiControlOrFiller(menu.getSlot(DEFAULT_NEXT_SLOT).getItem())
+                        || DynamicShopAdapter.isGuiControlOrFiller(menu.getSlot(49).getItem());
+        if (!hasNavOrCenterControl) {
+            return false;
+        }
+        int uiSlots = 0;
+        for (int i = SHOP_ITEM_SLOTS; i < CHEST_54; i++) {
+            ItemStack stack = menu.getSlot(i).getItem();
+            if (stack.isEmpty()) {
+                continue;
+            }
+            if (!DynamicShopAdapter.isGuiControlOrFiller(stack)) {
+                return false;
+            }
+            uiSlots++;
+        }
+        return uiSlots >= 2;
     }
 
     @Override

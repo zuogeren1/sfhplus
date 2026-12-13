@@ -11,7 +11,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
@@ -115,23 +114,6 @@ public final class ShopBaritoneCollector {
             }
         }
         return (currentHotbar >= 0 && currentHotbar < 9) ? currentHotbar : 0;
-    }
-
-    public static void lookAtCenter(LocalPlayer player, BlockPos pos) {
-        if (player == null || pos == null) {
-            return;
-        }
-        Vec3 target = Vec3.atCenterOf(pos);
-        Vec3 eye = player.getEyePosition();
-        double dx = target.x - eye.x;
-        double dy = target.y - eye.y;
-        double dz = target.z - eye.z;
-        double horiz = Math.sqrt(dx * dx + dz * dz);
-        float yaw = (float) (Mth.atan2(dz, dx) * (180.0D / Math.PI)) - 90.0F;
-        float pitch = (float) -(Mth.atan2(dy, horiz) * (180.0D / Math.PI));
-        player.setYRot(yaw);
-        player.setYHeadRot(yaw);
-        player.setXRot(Mth.clamp(pitch, -90.0F, 90.0F));
     }
 
     public static Direction bestBreakFace(LocalPlayer player, BlockPos pos) {

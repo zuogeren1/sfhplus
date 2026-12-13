@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -24,6 +25,7 @@ import me.matl114.hacks.utils.move.goal.IPathGoal;
 import me.matl114.hooks.BaritoneHooks;
 import me.matl114.managers.Tasks;
 import me.matl114.utils.Debug;
+import me.zuogeren.slimefunhelperplus.module.litematica.restock.PrinterRemoteRestockModule;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.DynamicShopAdapter;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopAdapter;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopClickStep;
@@ -33,6 +35,7 @@ import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopAutoCrafter;
 import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopMaterialStock;
 import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipeIndex;
 import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner;
+import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -41,6 +44,8 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
@@ -272,6 +277,7 @@ public final class SilentShopEngine {
     private int nearbyScanItemCount = 0;
 
     private final ChatProgressBar progressBar = new ChatProgressBar("slimefunhelperplus:shophelper_progress");
+    private final BaritonePathGuard baritoneGuard = new BaritonePathGuard();
 
     // 背包内非空潜影盒材料取出状态
     private final List<ExtractTarget> extractQueue = new ArrayList<>();
@@ -328,6 +334,83 @@ public final class SilentShopEngine {
     private boolean pendingSlotSettleCapture = false;
     private int lastManualSlotPacketTick = -100;
     private String lastCapturedFingerprint = "";
+    private boolean activeScreenIsVanillaContainer = false;
+
+    private static final Set<String> VANILLA_CONTAINER_TRANSLATION_KEYS = Set.of(
+            "container.chest",
+            "container.chestDouble",
+            "container.enderchest",
+            "container.barrel",
+            "container.shulkerBox",
+            "container.hopper",
+            "container.dispenser",
+            "container.dropper",
+            "container.furnace",
+            "container.blast_furnace",
+            "container.smoker",
+            "container.brewing",
+            "container.crafting",
+            "container.repair",
+            "container.crafter",
+            "container.enchant",
+            "container.grindstone_title",
+            "container.cartography_table",
+            "container.loom",
+            "container.stonecutter",
+            "container.upgrade",
+            "container.beacon",
+            "container.lectern");
+
+    private static final Set<String> VANILLA_CONTAINER_LITERAL_NAMES = Set.of(
+            "箱子",
+            "大型箱子",
+            "大箱子",
+            "陷阱箱",
+            "末影箱",
+            "木桶",
+            "潜影盒",
+            "漏斗",
+            "投掷器",
+            "发射器",
+            "熔炉",
+            "高炉",
+            "烟熏炉",
+            "酿造台",
+            "工作台",
+            "合成",
+            "铁砧",
+            "附魔台",
+            "砂轮",
+            "制图台",
+            "织布机",
+            "切石机",
+            "锻造台",
+            "信标",
+            "合成器",
+            "chest",
+            "large chest",
+            "double chest",
+            "trapped chest",
+            "ender chest",
+            "barrel",
+            "shulker box",
+            "hopper",
+            "dropper",
+            "dispenser",
+            "furnace",
+            "blast furnace",
+            "smoker",
+            "brewing stand",
+            "crafting",
+            "anvil",
+            "enchant",
+            "grindstone",
+            "cartography table",
+            "loom",
+            "stonecutter",
+            "smithing table",
+            "beacon",
+            "crafter");
 
     public SilentShopEngine(ShopHelperModule module, ShopServerStore store) {
         this.module = module;
@@ -1001,7 +1084,9 @@ public final class SilentShopEngine {
         Screen screen = event.context();
         if (screen instanceof AbstractContainerScreen<?> containerScreen) {
             activeContainerId = containerScreen.getMenu().containerId;
-            activeScreenTitle = containerScreen.getTitle().getString();
+            Component title = containerScreen.getTitle();
+            activeScreenTitle = title.getString();
+            activeScreenIsVanillaContainer = isVanillaContainerTitle(title, activeScreenTitle);
             if (isRunning() && silentInterceptEnabled) {
                 event.cancel();
             }
@@ -1069,7 +1154,9 @@ public final class SilentShopEngine {
     public void onOpenScreenPacket(Event<ClientboundOpenScreenPacket> event) {
         ClientboundOpenScreenPacket packet = event.context();
         activeContainerId = packet.getContainerId();
-        activeScreenTitle = packet.getTitle().getString();
+        Component title = packet.getTitle();
+        activeScreenTitle = title.getString();
+        activeScreenIsVanillaContainer = isVanillaContainerTitle(title, activeScreenTitle);
         lastCapturedFingerprint = "";
         if (isInspectActive() || debugTrace) {
             String msg = "OpenScreen id=" + activeContainerId + " title=\"" + activeScreenTitle + "\"";
@@ -1236,6 +1323,7 @@ public final class SilentShopEngine {
         }
         activeContainerId = -1;
         activeScreenTitle = "";
+        activeScreenIsVanillaContainer = false;
     }
 
     public void onTick() {
@@ -2781,7 +2869,6 @@ public final class SilentShopEngine {
         }
         cancelCollectBaritone();
         ShopBaritoneCollector.selectAndEquipBestTool(mc, collectTargetShulkerPos);
-        ShopBaritoneCollector.lookAtCenter(mc.player, collectTargetShulkerPos);
         Direction face = ShopBaritoneCollector.bestBreakFace(mc.player, collectTargetShulkerPos);
         if (!collectBreakStarted) {
             collectBreakStarted = mc.gameMode.startDestroyBlock(collectTargetShulkerPos, face);
@@ -2975,7 +3062,6 @@ public final class SilentShopEngine {
             return;
         }
         closeSilentContainerIfOpen();
-        ShopBaritoneCollector.lookAtCenter(mc.player, targetChestPos);
         state = State.COLLECTING_OPEN_CHEST;
         collectStoreWaitingSettle = false;
         collectStoreSlotIndex = -1;
@@ -3104,6 +3190,7 @@ public final class SilentShopEngine {
     }
 
     private void setCollectBaritoneGoal(IPathGoal goal, @Nullable Vec3 goalVec) {
+        baritoneGuard.engage();
         BaritoneHooks.getInstance().setBaritoneCurrentGoal(goal);
         baritoneCollectGoalActive = true;
         lastBaritoneGoalVec = goalVec;
@@ -3117,6 +3204,7 @@ public final class SilentShopEngine {
             }
             baritoneCollectGoalActive = false;
         }
+        baritoneGuard.release();
         lastBaritoneGoalVec = null;
     }
 
@@ -3195,7 +3283,6 @@ public final class SilentShopEngine {
 
     private void openNearbyScanContainer(BlockPos pos) {
         closeSilentContainerIfOpen();
-        ShopBaritoneCollector.lookAtCenter(mc.player, pos);
         state = State.SCAN_CHEST_OPEN;
         beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
         ShopBaritoneCollector.openContainer(mc, pos);
@@ -4149,12 +4236,18 @@ public final class SilentShopEngine {
         ShopScreenKind kind = adapter.classify(rawTitle, menu);
         if (kind == ShopScreenKind.START_PAGE
                 && hasCustomPageOverride()
+                && !activeScreenIsVanillaContainer
+                && !isVanillaContainerTitle(null, rawTitle)
                 && DynamicShopAdapter.getTopSize(menu) >= 54
                 && !ViewBuySellShopAdapter.isTradeWindow(rawTitle, menu)) {
             int prev = module.prevPageSlot.get();
             int next = module.nextPageSlot.get();
-            boolean hasPrev = prev >= 0 && prev < menu.slots.size() && !menu.getSlot(prev).getItem().isEmpty();
-            boolean hasNext = next >= 0 && next < menu.slots.size() && !menu.getSlot(next).getItem().isEmpty();
+            boolean hasPrev = prev >= 0
+                    && prev < menu.slots.size()
+                    && DynamicShopAdapter.isGuiControlOrFiller(menu.getSlot(prev).getItem());
+            boolean hasNext = next >= 0
+                    && next < menu.slots.size()
+                    && DynamicShopAdapter.isGuiControlOrFiller(menu.getSlot(next).getItem());
             if (hasPrev || hasNext) {
                 return ShopScreenKind.SHOP_PAGE;
             }
@@ -4499,8 +4592,46 @@ public final class SilentShopEngine {
         }
     }
 
+    private static boolean isOtherModuleContainerBusy() {
+        PrinterRemoteRestockModule restock = PrinterRemoteRestockModule.INSTANCE;
+        return restock != null
+                && (restock.getEngine().isBusy() || restock.getScanner().isRunning());
+    }
+
+    public static boolean isVanillaContainerTitle(@Nullable Component title, @Nullable String rawTitle) {
+        if (title != null && title.getContents() instanceof TranslatableContents tc) {
+            String key = tc.getKey();
+            if (key != null && (key.startsWith("container.") || VANILLA_CONTAINER_TRANSLATION_KEYS.contains(key))) {
+                return true;
+            }
+        }
+        String plain = ShopItemMatcher.stripColor(
+                rawTitle != null ? rawTitle : (title != null ? title.getString() : "")).trim();
+        if (plain.isEmpty()) {
+            return false;
+        }
+        String lower = plain.toLowerCase(Locale.ROOT);
+        if (VANILLA_CONTAINER_LITERAL_NAMES.contains(lower)) {
+            return true;
+        }
+        for (String key : VANILLA_CONTAINER_TRANSLATION_KEYS) {
+            String localized = ShopItemMatcher.stripColor(Component.translatable(key).getString())
+                    .trim()
+                    .toLowerCase(Locale.ROOT);
+            if (!localized.isEmpty() && localized.equals(lower)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void captureCatalogIfShop(AbstractContainerMenu menu, String rawTitle) {
         if (!module.isActive() || !(menu instanceof ChestMenu)) {
+            return;
+        }
+        if (activeScreenIsVanillaContainer
+                || isVanillaContainerTitle(null, rawTitle)
+                || isOtherModuleContainerBusy()) {
             return;
         }
         ShopAdapter adapter = currentAdapter();
