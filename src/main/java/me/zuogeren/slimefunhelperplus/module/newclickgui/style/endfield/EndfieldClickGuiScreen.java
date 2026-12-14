@@ -20,6 +20,8 @@ import me.matl114.hacks.modules.HackModules;
 import me.matl114.hacks.modules.task.ClickGui;
 import me.matl114.managers.config.FlagRef;
 import me.matl114.utils.ChatUtils;
+import me.zuogeren.slimefunhelperplus.favorites.ModuleFavorites;
+import me.zuogeren.slimefunhelperplus.favorites.StarIcon;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.hostgui.HostEditors;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
@@ -68,6 +70,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     private final Map<String, Integer> scrollTop = new HashMap<>();
     private final Map<String, List<BaseModule>> moduleCache = new HashMap<>();
     private final Map<BaseModule, List<String>> tipCache = new HashMap<>();
+    private int cachedFavVersion = -1;
     private String group;
     private BaseModule selected;
     /** 搜索词；空串表示不过滤。 */
@@ -109,8 +112,15 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             this.group = saved;
         } else {
             this.group = groups.isEmpty() ? "" : groups.get(0);
-            if (ALL_MODULES.equals(this.group) && groups.size() > 1) {
-                this.group = groups.get(1);
+            for (String candidate : groups) {
+                if (ALL_MODULES.equals(candidate)) {
+                    continue;
+                }
+                if (ModuleFavorites.GROUP_NAME.equals(candidate) && modulesOf(candidate).isEmpty()) {
+                    continue;
+                }
+                this.group = candidate;
+                break;
             }
         }
         List<BaseModule> first = modulesOf(this.group);
@@ -145,8 +155,13 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return null;
     }
 
-    /** 模块清单按分组缓存：每帧重建 160 多个元素的 Stream 会白烧 CPU。 */
+    /** 模块清单按分组缓存，并在收藏变更时自动失效；所有分组内收藏模块永远置顶。 */
     private List<BaseModule> modulesOf(String name) {
+        int favVersion = ModuleFavorites.version();
+        if (cachedFavVersion != favVersion) {
+            moduleCache.clear();
+            cachedFavVersion = favVersion;
+        }
         List<BaseModule> cached = moduleCache.get(name);
         if (cached != null) {
             return cached;
@@ -160,25 +175,34 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             for (ViewModuleGroup view : HackModules.getViewGroups()) {
                 flat.addAll(view.getModules());
             }
-            list = flat.stream().filter(BaseModule::shouldShowInGui).toList();
+            list = ModuleFavorites.sortFavoritesFirst(
+                    flat.stream().filter(BaseModule::shouldShowInGui).toList());
         } else {
             ModuleGroup moduleGroup = groupOf(name);
-            list = moduleGroup == null
+            List<BaseModule> raw = moduleGroup == null
                     ? List.of()
                     : moduleGroup.getModules().stream().filter(BaseModule::shouldShowInGui).toList();
+            list = ModuleFavorites.GROUP_NAME.equals(name)
+                    ? raw
+                    : ModuleFavorites.sortFavoritesFirst(raw);
         }
         moduleCache.put(name, list);
         return list;
     }
 
-    /** 分组清单来自宿主模块表，但只读一遍：每帧重建会白白分配。首项是伪分组 ALL。 */
+    /** 分组清单来自宿主模块表，但只读一遍：首项是伪分组 ALL，紧随其后的是「收藏」视图组。 */
     private List<String> groupNames() {
         if (groupNames == null) {
             List<String> names = new ArrayList<>();
             names.add(ALL_MODULES);
+            if (groupOf(ModuleFavorites.GROUP_NAME) != null) {
+                names.add(ModuleFavorites.GROUP_NAME);
+            }
             names.addAll(HackModules.main.getModuleGroups().keySet());
             for (ViewModuleGroup view : HackModules.getViewGroups()) {
-                names.add(view.getName());
+                if (!ModuleFavorites.GROUP_NAME.equals(view.getName())) {
+                    names.add(view.getName());
+                }
             }
             groupNames = names;
         }
@@ -308,26 +332,23 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return count;
     }
 
-    /** 真实分组（不含 ALL 伪分组）：统计总数时不能把摊平后的清单再算一遍。 */
+    /** 真实分组（不含 ALL 与收藏视图）：用于分组数展示。 */
     private List<String> realGroupNames() {
-        List<String> names = groupNames();
-        return names.size() > 1 ? names.subList(1, names.size()) : List.of();
+        List<String> out = new ArrayList<>();
+        for (String name : groupNames()) {
+            if (!ALL_MODULES.equals(name) && !ModuleFavorites.GROUP_NAME.equals(name)) {
+                out.add(name);
+            }
+        }
+        return out;
     }
 
     private int totalEnabled() {
-        int count = 0;
-        for (String name : realGroupNames()) {
-            count += enabledOf(modulesOf(name));
-        }
-        return count;
+        return enabledOf(modulesOf(ALL_MODULES));
     }
 
     private int totalModules() {
-        int count = 0;
-        for (String name : realGroupNames()) {
-            count += modulesOf(name).size();
-        }
-        return count;
+        return modulesOf(ALL_MODULES).size();
     }
 
     private int scrollOf(String name) {
@@ -516,6 +537,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             return "ALL";
         }
         return switch (name) {
+            case ModuleFavorites.GROUP_NAME -> "收藏";
             case "Chat" -> "聊天";
             case "Combat" -> "战斗";
             case "Extra" -> "额外";
@@ -648,9 +670,14 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         }
 
         if (modules.isEmpty()) {
-            String empty = query.isEmpty()
-                    ? "这个分组里还没有模块。"
-                    : "没有匹配「" + query + "」的模块，换个词试试。";
+            String empty;
+            if (!query.isEmpty()) {
+                empty = "没有匹配「" + query + "」的模块，换个词试试。";
+            } else if (ModuleFavorites.GROUP_NAME.equals(group)) {
+                empty = "还没有收藏的模块，点开模块配置右上角星星即可收藏。";
+            } else {
+                empty = "这个分组里还没有模块。";
+            }
             Ef.text(ctx, empty, 12, HEAD_H + 6, p.ink2());
         }
 
@@ -714,6 +741,12 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             boolean chipHover = hover && mouseX >= chipX - 3 && mouseX <= chipX + chipW + 3;
 
             int nameX = tx + tagW + 6;
+            if (ModuleFavorites.isFavorite(module)) {
+                int starSize = 9;
+                int starY = y + (rh - starSize) / 2;
+                StarIcon.draw(ctx, nameX, starY, starSize, true, Ef.alpha(StarIcon.COLOR_STARRED, alpha));
+                nameX += starSize + 4;
+            }
             int nameW = Math.max(10, chipX - nameX - 10);
             String cn = moduleLabel(module);
             String en = module.getName();

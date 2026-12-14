@@ -323,5 +323,8 @@
   "printer-remote-restock.clear-cache-hotkey.tooltips": "Clear this module's own container cache in the current dimension and reset chest cooldowns without touching host ChestHistory",
   "widget.click-gui.module-name.Tasks.PrinterRemoteRestock": "PrinterRemoteRestock",
   "widget.click-gui.module-name.Tasks.PrinterRemoteRestock.tooltips": "Teleport-restock full stacks from cached chests inside Litematica selection for Litematica-Printer",
-  "module-toggle.printer-remote-restock.enable": "PrinterRemoteRestock"
+  "module-toggle.printer-remote-restock.enable": "PrinterRemoteRestock",
+  "widget.click-gui.module-group-name.Favorites": "Favorites",
+  "widget.click-gui.favorite.star": "Favorite this module",
+  "widget.click-gui.favorite.unstar": "Remove from favorites"
 }

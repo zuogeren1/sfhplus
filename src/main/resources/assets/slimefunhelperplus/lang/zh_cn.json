@@ -323,5 +323,8 @@
   "printer-remote-restock.clear-cache-hotkey.tooltips": "清空当前维度下本模块独立的扫盒/开箱缓存并重置空箱冷却，不影响宿主原版容器缓存（ChestHistory）",
   "widget.click-gui.module-name.Tasks.PrinterRemoteRestock": "PrinterRemoteRestock",
   "widget.click-gui.module-name.Tasks.PrinterRemoteRestock.tooltips": "从 Litematica 木棍选区内已缓存容器包传送远程整组补货",
-  "module-toggle.printer-remote-restock.enable": "PrinterRemoteRestock"
+  "module-toggle.printer-remote-restock.enable": "PrinterRemoteRestock",
+  "widget.click-gui.module-group-name.Favorites": "收藏",
+  "widget.click-gui.favorite.star": "收藏此模块",
+  "widget.click-gui.favorite.unstar": "取消收藏"
 }

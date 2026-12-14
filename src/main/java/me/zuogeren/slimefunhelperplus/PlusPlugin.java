@@ -7,6 +7,7 @@ import me.matl114.plugins.api.PluginContext;
 import me.matl114.plugins.api.PluginHosts;
 import me.matl114.plugins.api.SlimefunHelperPlugin;
 import me.matl114.utils.Debug;
+import me.zuogeren.slimefunhelperplus.favorites.ModuleFavorites;
 import me.zuogeren.slimefunhelperplus.module.carbon.CarbonModule;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
@@ -86,6 +87,12 @@ public class PlusPlugin implements SlimefunHelperPlugin {
                 && loader.isModLoaded("litematica-printer")) {
             registerInto(context, "Tasks", PrinterRemoteRestockModule::new);
         }
+        // 收藏分组：聚合视图，自动出现在原版 ClickGui 与 NewClickGui
+        context.modules()
+                .registerViewGroup(
+                        PLUGIN_ID,
+                        ModuleFavorites.GROUP_NAME,
+                        ModuleFavorites::resolveFavoriteModules);
         // 聚合视图：重载后旧实例已被移除，过滤掉它们，否则这一列会显示一堆点不动的死模块
         context.modules()
                 .registerViewGroup(

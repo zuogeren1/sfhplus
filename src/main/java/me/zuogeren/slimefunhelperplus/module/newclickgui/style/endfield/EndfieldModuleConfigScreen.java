@@ -60,6 +60,8 @@ import me.matl114.managers.input.MultiKeyBind;
 import net.minecraft.client.gui.components.EditBox;
 import me.matl114.utils.ChatUtils;
 import me.matl114.utils.config.AttrKeyValue;
+import me.zuogeren.slimefunhelperplus.favorites.ModuleFavorites;
+import me.zuogeren.slimefunhelperplus.favorites.StarIcon;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.hostgui.HostEditors;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
@@ -267,6 +269,9 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
 
     /** 这一帧鼠标停在注册表正则的预览按钮上。 */
     private String regexPreviewHover;
+
+    /** 这一帧鼠标停在顶部栏右上角的收藏星星按钮上。 */
+    private boolean favoriteHover;
 
     /** 模块自己塞进来的控件：按 {@link #customKey} 缓存，位置由 buildRows 排。 */
     private final List<DrawableWidget> customWidgets = new ArrayList<>();
@@ -880,6 +885,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         editorHover = null;
         itemTemplateHover = false;
         regexPreviewHover = null;
+        favoriteHover = false;
         // 统一在每帧画前把输入框字体颜色对齐当前主题，浅色纸面下才不会发白看不见
         editor.setTextColor(p.ink());
 
@@ -915,20 +921,61 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         Ef.text(ctx, headerTitle, titleX, winY + 6, Ef.BAR_INK);
         Ef.trackedWide(ctx, latin, titleX + Ef.textWidth(headerTitle) + 8, winY + 7, Ef.BAR_INK2, 1, 1.2F);
 
-        if (module == null || module.getBindFlag() == null) {
+        if (module == null) {
+            return;
+        }
+        Box starBox = favoriteStarBox();
+        if (starBox != null) {
+            boolean starred = ModuleFavorites.isFavorite(module);
+            boolean starHot = mouseX >= starBox.x && mouseX < starBox.x + starBox.w
+                    && mouseY >= starBox.y && mouseY < starBox.y + starBox.h;
+            if (starHot) {
+                favoriteHover = true;
+                Ef.cutFill(ctx, starBox.x, starBox.y, starBox.w, starBox.h, Ef.BAR_RULE, Ef.CUT);
+            }
+            int iconSize = 10;
+            int ix = starBox.x + (starBox.w - iconSize) / 2;
+            int iy = starBox.y + (starBox.h - iconSize) / 2;
+            int color = starred
+                    ? (starHot ? StarIcon.COLOR_STARRED_HOVER : StarIcon.COLOR_STARRED)
+                    : (starHot ? StarIcon.COLOR_UNSTARRED_HOVER : Ef.BAR_INK2);
+            StarIcon.draw(ctx, ix, iy, iconSize, starred, color);
+        }
+        Box stateBox = bindChipBox();
+        if (stateBox == null) {
             return;
         }
         boolean on = module.getBindFlag().get();
         String state = on ? "启用" : "停用";
-        int stateW = Ef.textWidth(state) + 8;
-        int stateX = winX + winW - 8 - stateW;
         if (on) {
-            Ef.fill(ctx, stateX, winY + 5, stateW, 12, Ef.BAR_INK);
-            Ef.text(ctx, state, stateX + 4, winY + 6, Ef.BAR_BG);
+            Ef.fill(ctx, stateBox.x, stateBox.y, stateBox.w, stateBox.h, Ef.BAR_INK);
+            Ef.text(ctx, state, stateBox.x + 4, stateBox.y + 1, Ef.BAR_BG);
         } else {
-            Ef.dashedOutline(ctx, stateX, winY + 5, stateW, 12, Ef.BAR_INK2);
-            Ef.text(ctx, state, stateX + 4, winY + 6, Ef.BAR_INK2);
+            Ef.dashedOutline(ctx, stateBox.x, stateBox.y, stateBox.w, stateBox.h, Ef.BAR_INK2);
+            Ef.text(ctx, state, stateBox.x + 4, stateBox.y + 1, Ef.BAR_INK2);
         }
+    }
+
+    /** 顶部命令栏右上角收藏星星的矩形；非模块页或不可显示在 ClickGui 中的模块返回 null。 */
+    private Box favoriteStarBox() {
+        if (tabKey != null || module == null || !module.shouldShowInGui()) {
+            return null;
+        }
+        int starW = 14;
+        int starH = 12;
+        return new Box(winX + winW - 8 - starW, winY + 5, starW, starH);
+    }
+
+    /** 顶部命令栏「启用/停用」块的矩形（有收藏星时向左让位）。 */
+    private Box bindChipBox() {
+        if (tabKey != null || module == null || module.getBindFlag() == null) {
+            return null;
+        }
+        String state = module.getBindFlag().get() ? "启用" : "停用";
+        int stateW = Ef.textWidth(state) + 8;
+        Box starBox = favoriteStarBox();
+        int rightEdge = starBox != null ? starBox.x - 6 : winX + winW - 8;
+        return new Box(rightEdge - stateW, winY + 5, stateW, 12);
     }
 
     private void paintBody(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
@@ -2075,6 +2122,12 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     private static final String DUMMY_TOOLTIP = "\u0000none";
 
     private void paintTooltip(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
+        if (favoriteHover && module != null) {
+            favoriteHover = false;
+            String tip = ModuleFavorites.isFavorite(module) ? "取消收藏" : "收藏此模块";
+            Ef.tooltip(ctx, p, List.of(tip), mouseX, mouseY, this.width, this.height);
+            return;
+        }
         if (formatArgumentHover != null) {
             // 参数提示优先：它盖住的那一行本来也不该出别的说明
             List<String> lines = new ArrayList<>();
@@ -2451,17 +2504,24 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
                 back();
                 return true;
             }
-            // 非模块页（好友/宏/快捷键…）没有启用块，命令栏只处理返回
-            FlagRef bindFlag = module == null ? null : module.getBindFlag();
-            if (bindFlag == null) {
-                return false;
+            Box starBox = favoriteStarBox();
+            if (starBox != null
+                    && button == 0
+                    && mx >= starBox.x
+                    && mx < starBox.x + starBox.w
+                    && my >= starBox.y
+                    && my < starBox.y + starBox.h) {
+                ModuleFavorites.toggle(module);
+                return true;
             }
-            boolean on = bindFlag.get();
-            String state = on ? "启用" : "停用";
-            int stateW = Ef.textWidth(state) + 8;
-            int stateX = winX + winW - 8 - stateW;
-            if (mx >= stateX && mx <= stateX + stateW) {
-                bindFlag.toggle();
+            // 非模块页（好友/宏/快捷键…）没有启用块，命令栏只处理返回与收藏星
+            Box stateBox = bindChipBox();
+            if (stateBox != null
+                    && mx >= stateBox.x
+                    && mx <= stateBox.x + stateBox.w
+                    && my >= stateBox.y
+                    && my <= stateBox.y + stateBox.h) {
+                module.getBindFlag().toggle();
                 return true;
             }
             return false;
