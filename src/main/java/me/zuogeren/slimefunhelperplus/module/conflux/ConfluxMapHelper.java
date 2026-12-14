@@ -15,8 +15,10 @@ import me.matl114.hacks.api.ModulePath;
 import me.matl114.hacks.modules.chat.InGuiChatBox;
 import me.matl114.hacks.utils.config.*;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHooks;
+import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxCompletedStructures;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuContext;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuTarget;
+import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxStructureTarget;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxTravelWaypointSyncHolder;
 import me.zuogeren.slimefunhelperplus.module.conflux.markers.ConfluxMarkerSource;
 import me.zuogeren.slimefunhelperplus.module.conflux.waypoints.ConfluxWaypointManager;
@@ -533,7 +535,21 @@ public class ConfluxMapHelper extends BaseModule {
                 .put("y", String.valueOf(target.y()))
                 .put("z", String.valueOf(target.z()))
                 .build();
-        // 固定条目放在最前：ConfluxMenuOverlay.MAX_ENTRIES = 4，排在用户自己配的条目后面会被挤掉
+        // 固定条目放在最前，避免排在用户自定义指令后被 MAX_ENTRIES 截断
+        ConfluxStructureTarget structure = target.structure();
+        if (structure != null) {
+            boolean completed = ConfluxCompletedStructures.isCompleted(structure);
+            String markKey = completed
+                    ? "message.module.conflux-map-helper.right-click-command.structure-unmark-done"
+                    : "message.module.conflux-map-helper.right-click-command.structure-mark-done";
+            String markName = ChatUtils.textToPlainString(Component.translatable(markKey));
+            event.context.add(new ConfluxMenuContext(markName, (clicked) -> {
+                ConfluxStructureTarget clickedStructure = clicked != null && clicked.structure() != null
+                        ? clicked.structure()
+                        : structure;
+                ConfluxCompletedStructures.toggleCompleted(clickedStructure);
+            }));
+        }
         if (enableTravelCommand.get()) {
             String travelName = ChatUtils.textToPlainString(Component.translatable(
                     "message.module.conflux-map-helper.right-click-command.travel",

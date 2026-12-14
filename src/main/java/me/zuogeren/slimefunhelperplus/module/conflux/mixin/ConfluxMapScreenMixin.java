@@ -1,5 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.conflux.mixin;
 
+import cn.net.rms.confluxmap.core.predict.StructureIndex;
 import cn.net.rms.confluxmap.core.task.SessionGuard;
 import cn.net.rms.confluxmap.mc.ui.GuiDraw;
 import cn.net.rms.confluxmap.mc.ui.screen.FullscreenMapLocationMenu;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.OptionalInt;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHooks;
+import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxCompletedStructures;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMapOverlay;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuButtonSpec;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuContext;
@@ -18,6 +20,7 @@ import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuOverlay;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuRowHost;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuTarget;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxStateAccess;
+import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxStructureTarget;
 import me.matl114.utils.Debug;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -323,9 +326,30 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
      * 所以补背景必须放在第一段（放在后面会盖住已经画好的按钮），数字提示反而必须放到第三段
      * （放在第一段会被按钮的背景覆盖）。
      */
+    @Inject(method = "renderContents", at = @At("HEAD"), require = 0)
+    private void slimefunhelper$onRenderContentsHead(
+            GuiDraw draw, int mouseX, int mouseY, float tickDelta, CallbackInfo ci) {
+        try {
+            if (!ConfluxMapHooks.getInstance().isEnabled()) {
+                ConfluxCompletedStructures.endScreenContext();
+                return;
+            }
+            SessionGuard.Session session = slimefunhelper$viewSession();
+            if (session == null || session.dimension() == null) {
+                ConfluxCompletedStructures.endScreenContext();
+                return;
+            }
+            String dimensionId = session.dimension().namespace() + ":" + session.dimension().path();
+            ConfluxCompletedStructures.beginScreenContext(slimefunhelper$worldKey(session), dimensionId);
+        } catch (Throwable ignored) {
+            ConfluxCompletedStructures.endScreenContext();
+        }
+    }
+
     @Inject(method = "renderContents", at = @At("RETURN"), require = 1)
     private void slimefunhelper$onRenderContentsReturn(
             GuiDraw draw, int mouseX, int mouseY, float tickDelta, CallbackInfo ci) {
+        ConfluxCompletedStructures.endScreenContext();
         try {
             this.slimefunhelper$extraRowsShown = 0;
             if (slimefunhelper$bounds() == null || draw == null) {
@@ -506,8 +530,10 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
         String dimensionId = "minecraft:overworld";
         String worldPath = "overworld";
+        String worldKey = "/";
         try {
             SessionGuard.Session session = slimefunhelper$viewSession();
+            worldKey = slimefunhelper$worldKey(session);
             if (session != null && session.dimension() != null) {
                 dimensionId = session.dimension().namespace() + ":" + session.dimension().path();
                 worldPath = session.dimension().path();
@@ -515,9 +541,27 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         } catch (Throwable e) {
             slimefunhelper$warnOnce("read conflux session dimension", e);
         }
+        ConfluxStructureTarget structureTarget = null;
+        try {
+            Object rawStructure = ConfluxStateAccess.structure(this);
+            if (rawStructure instanceof StructureIndex.Marker marker && marker.type() != null) {
+                structureTarget = new ConfluxStructureTarget(
+                        worldKey, dimensionId, marker.type().id(), marker.blockX(), marker.blockZ());
+            }
+        } catch (Throwable ignored) {
+        }
         int x = target.blockX();
         int z = target.blockZ();
-        return new ConfluxMenuTarget(dimensionId, worldPath, x, slimefunhelper$resolveTargetY(target), z);
+        return new ConfluxMenuTarget(
+                dimensionId, worldPath, x, slimefunhelper$resolveTargetY(target), z, structureTarget);
+    }
+
+    @Unique
+    private static String slimefunhelper$worldKey(SessionGuard.Session session) {
+        if (session == null || session.world() == null) {
+            return "/";
+        }
+        return ConfluxCompletedStructures.buildWorldKey(session.world().serverId(), session.world().worldId());
     }
 
     /** 目标 Y = 地面 + 1；拿不到就用玩家当前 Y，再不行退回他们面板的 y */

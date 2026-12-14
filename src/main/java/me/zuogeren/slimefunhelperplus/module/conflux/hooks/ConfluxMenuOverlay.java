@@ -45,7 +45,7 @@ public class ConfluxMenuOverlay {
     /** 居中文字右缘与数字提示左缘之间至少留出的间隔 */
     public static final int HOTKEY_TEXT_GAP = 2;
     /** 最多条目数，对应我们可能占到的行数 */
-    public static final int MAX_ENTRIES = 4;
+    public static final int MAX_ENTRIES = 6;
 
     /**
      * 单键能表达的最大槽位号（只有数字键 1~9 是单键）。

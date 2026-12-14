@@ -160,6 +160,8 @@
   "message.module.conflux-map-helper.right-click-command.suggest": "[SFH] 补全 %s",
   "message.module.conflux-map-helper.right-click-command.travel": "[SFH] 前往 %s",
   "message.module.conflux-map-helper.right-click-command.copy-coords": "[SFH] 复制坐标",
+  "message.module.conflux-map-helper.right-click-command.structure-mark-done": "[SFH] 标记已完成",
+  "message.module.conflux-map-helper.right-click-command.structure-unmark-done": "[SFH] 取消已完成",
   "message.module.conflux-map-helper.right-click-command.pos": "<坐标>",
   "message.module.conflux-map-helper.right-click-command.pos_str": "<位置>",
   "message.module.conflux-map-helper.right-click-command.pos_x": "<x>",

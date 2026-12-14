@@ -160,6 +160,8 @@
   "message.module.conflux-map-helper.right-click-command.suggest": "[SFH] Suggest %s",
   "message.module.conflux-map-helper.right-click-command.travel": "[SFH] Travel to %s",
   "message.module.conflux-map-helper.right-click-command.copy-coords": "[SFH] Copy Coordinates",
+  "message.module.conflux-map-helper.right-click-command.structure-mark-done": "[SFH] Mark Completed",
+  "message.module.conflux-map-helper.right-click-command.structure-unmark-done": "[SFH] Unmark Completed",
   "message.module.conflux-map-helper.right-click-command.pos": "<pos>",
   "message.module.conflux-map-helper.right-click-command.pos_str": "<pos_str>",
   "message.module.conflux-map-helper.right-click-command.pos_x": "<x>",

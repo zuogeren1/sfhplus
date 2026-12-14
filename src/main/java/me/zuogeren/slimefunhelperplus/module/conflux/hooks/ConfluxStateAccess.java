@@ -33,6 +33,8 @@ public final class ConfluxStateAccess {
 
     private static final String TARGET_FIELD = "locationMenuTarget";
 
+    private static final String STRUCTURE_FIELD = "locationMenuStructure";
+
     private static final Map<Class<?>, Binding> BINDINGS = new ConcurrentHashMap<>();
 
     private ConfluxStateAccess() {}
@@ -89,6 +91,11 @@ public final class ConfluxStateAccess {
     /** 当前位置菜单指向的目标（{@code FullscreenMapLocationMenu$Target}），菜单没开时返回 {@code null} */
     public static Object target(Object screen) {
         return read(binding(screen), Binding::targetField, screen);
+    }
+
+    /** 当前位置菜单命中的种子预测结构点（{@code StructureIndex$Marker}），未命中或老版本返回 {@code null} */
+    public static Object structure(Object screen) {
+        return read(binding(screen), Binding::structureField, screen);
     }
 
     /** 关掉位置菜单；拿不到方法就是无操作 */
@@ -233,6 +240,7 @@ public final class ConfluxStateAccess {
                 owner,
                 declaredField(ownerClass, BOUNDS_FIELD),
                 declaredField(ownerClass, TARGET_FIELD),
+                declaredField(ownerClass, STRUCTURE_FIELD),
                 declaredMethod(ownerClass, "dismissLocationMenu"),
                 declaredMethod(screenClass, "viewSession"),
                 declaredMethod(screenClass, "viewingLiveSession"),
@@ -266,6 +274,7 @@ public final class ConfluxStateAccess {
         final Field owner;
         final Field bounds;
         final Field target;
+        final Field structure;
         final Method dismiss;
         final Method viewSession;
         final Method viewingLiveSession;
@@ -277,6 +286,7 @@ public final class ConfluxStateAccess {
                 Field owner,
                 Field bounds,
                 Field target,
+                Field structure,
                 Method dismiss,
                 Method viewSession,
                 Method viewingLiveSession,
@@ -286,6 +296,7 @@ public final class ConfluxStateAccess {
             this.owner = owner;
             this.bounds = bounds;
             this.target = target;
+            this.structure = structure;
             this.dismiss = dismiss;
             this.viewSession = viewSession;
             this.viewingLiveSession = viewingLiveSession;
@@ -300,6 +311,10 @@ public final class ConfluxStateAccess {
 
         Field targetField() {
             return target;
+        }
+
+        Field structureField() {
+            return structure;
         }
 
         Field centerXField() {

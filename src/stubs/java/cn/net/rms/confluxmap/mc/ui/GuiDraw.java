@@ -18,6 +18,8 @@ public class GuiDraw {
 
     public void fill(int x1, int y1, int x2, int y2, int color) {}
 
+    public void fillRect(float x1, float y1, float x2, float y2, int color) {}
+
     public int drawTextWithShadow(Font font, String text, float x, float y, int color) {
         return 0;
     }

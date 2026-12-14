@@ -20,8 +20,29 @@ package cn.net.rms.confluxmap.core.predict;
 public final class StructureIndex {
     private StructureIndex() {}
 
-    /** 右键位置菜单里命中的结构点；菜单没命中结构点时该参数为 {@code null} */
+    /** 结构类型枚举桩（javap 实测 0.1.17 ~ 0.1.20 一致） */
+    public enum StructureType {
+        ;
+
+        public String id() {
+            return "";
+        }
+    }
+
+    /** 右键位置菜单与地图渲染使用的结构点（javap 实测 0.1.17 ~ 0.1.20 一致） */
     public static final class Marker {
         private Marker() {}
+
+        public StructureType type() {
+            return null;
+        }
+
+        public int blockX() {
+            return 0;
+        }
+
+        public int blockZ() {
+            return 0;
+        }
     }
 }
