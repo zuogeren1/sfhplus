@@ -22,7 +22,24 @@ import org.jetbrains.annotations.Nullable;
 public final class RemoteContainerOps {
     private RemoteContainerOps() {}
 
-    /** 仅在起点到终点直线无碰撞（2 点序列）时执行单刻直传；遇墙时返回 false 交给分拍门字形/分段路线。 */
+    /** 判断从 {@code from} 到 {@code to} 的直线段是否在距离上限内且无碰撞阻挡。 */
+    public static boolean isClearDirectSegment(Vec3 from, Vec3 to, double maxDist) {
+        if (from == null || to == null) {
+            return false;
+        }
+        if (from.distanceToSqr(to) <= 1.0E-4) {
+            return true;
+        }
+        if (from.distanceTo(to) > maxDist) {
+            return false;
+        }
+        return MovTasks.generateTpSequence(from, to, false, maxDist, true).size() == 2;
+    }
+
+    /**
+     * 优先按「先水平后垂直」两段完成单刻包传送：先水平平移到 {@code (to.x, from.y, to.z)}，
+     * 再垂直移动到 {@code to}；任一段存在阻挡或总距离超出单刻上限时返回 false 交给 {@link TeleportRoute}。
+     */
     public static boolean executeDirectTeleport(
             Minecraft mc, Vec3 from, Vec3 to, double maxDist) {
         if (mc == null || mc.player == null || mc.getConnection() == null) {
@@ -31,13 +48,52 @@ public final class RemoteContainerOps {
         if (from.distanceToSqr(to) <= 1.0E-4) {
             return true;
         }
-        List<Vec3> seq = MovTasks.generateTpSequence(from, to, false, maxDist, true);
-        if (seq.size() != 2) {
+        Vec3 mid = new Vec3(to.x, from.y, to.z);
+        boolean hasHoriz = from.distanceToSqr(mid) > 1.0E-4;
+        boolean hasVert = mid.distanceToSqr(to) > 1.0E-4;
+        if (!hasHoriz || !hasVert) {
+            if (!isClearDirectSegment(from, to, maxDist)) {
+                return false;
+            }
+            boolean downward = to.y < from.y - 4.0D;
+            return executeDirectStep(mc, from, to, downward ? Boolean.FALSE : null, true);
+        }
+        double totalLen = from.distanceTo(mid) + mid.distanceTo(to);
+        if (totalLen > maxDist) {
             return false;
         }
-        Vec3 target = seq.get(1);
-        boolean downward = target.y < from.y - 4.0D;
-        return executeDirectStep(mc, from, target, downward ? Boolean.FALSE : null, true);
+        if (!isClearDirectSegment(from, mid, maxDist) || !isClearDirectSegment(mid, to, maxDist)) {
+            return false;
+        }
+        boolean downward = to.y < from.y - 4.0D;
+        MovTasks.MovingContext context = MovTasks.createPlayerMovContext();
+        List<MovTasks.MovInfo> movInfos = List.of(
+                new MovTasks.MovInfo(mid, null, true, null),
+                new MovTasks.MovInfo(to, downward ? Boolean.FALSE : null, true, null));
+        List<MovTasks.StepActionBundle> bundles =
+                MovTasks.createMovingPacketsForMovSequence(context, movInfos, false, true);
+        boolean anyPacket = false;
+        for (MovTasks.StepActionBundle bundle : bundles) {
+            if (!bundle.packets.isEmpty() || !bundle.tasks.isEmpty() || !bundle.postTasks.isEmpty()) {
+                anyPacket = true;
+            }
+            bundle.run();
+        }
+        if (!anyPacket) {
+            return false;
+        }
+        if (mc.player.position().distanceToSqr(to) > 1.5) {
+            mc.player.setPos(from);
+            return false;
+        }
+        if (downward) {
+            PlayerNoFallStatusAccess noFall = PlayerNoFallStatusAccess.of(mc.player);
+            if (noFall != null) {
+                noFall.setForceNoFall(true);
+            }
+            mc.player.setOnGround(false);
+        }
+        return true;
     }
 
     /** 发送单段独立位移（独享本刻 20 包额度），供无墙直传与门字形穿墙传送各拍复用。 */

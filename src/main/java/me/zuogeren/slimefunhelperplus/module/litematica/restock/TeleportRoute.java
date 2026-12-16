@@ -23,6 +23,8 @@ public final class TeleportRoute {
     /** 单跳的默认最大水平距离，比宿主单刻包传送上限保守很多。 */
     public static final double DEFAULT_HOP = 48.0D;
 
+    /** 先水平后垂直失败时，向上抬升再水平平移再垂直落下的固定抬升高度。 */
+    private static final double LIFT_HEIGHT = 10.0D;
     private static final int MIN_SETTLE_TICKS = 2;
     private static final int MAX_SETTLE_TICKS = 8;
     private static final int MAX_REPLANS = 3;
@@ -44,6 +46,7 @@ public final class TeleportRoute {
     private final ArrayDeque<ArchStep> archSteps = new ArrayDeque<>();
     private final ArrayDeque<Vec3> waypoints = new ArrayDeque<>();
     private final boolean archMode;
+    private boolean triedLift10;
     private double hopLimit;
     private int replans;
     @Nullable
@@ -63,8 +66,12 @@ public final class TeleportRoute {
 
     /**
      * 规划从 {@code from} 到 {@code target} 的路线：
-     * 优先尝试与宿主 ForwardTp 同款的 3 拍「门字形」穿墙传送（每拍独享 20 包额度并在间隔刻屏蔽重力/移动包），
-     * 找不到无障碍高度层或超距时退回多跳中转点分段规划。
+     * <ol>
+     *   <li>优先尝试分拍「先水平后垂直」（单段无碰撞、仅因总长超单刻额度时）；</li>
+     *   <li>若被阻挡则升级为「先向上传 10 格 → 水平传送 → 垂直传送」3 拍门字形；</li>
+     *   <li>再回退到宿主 ForwardTp 动态高度门字形；</li>
+     *   <li>最后退回多跳中转点分段规划。</li>
+     * </ol>
      */
     @Nullable
     public static TeleportRoute plan(Minecraft mc, Vec3 from, Vec3 target, double maxDist) {
@@ -72,26 +79,101 @@ public final class TeleportRoute {
             return null;
         }
         double hop = Math.max(MIN_HOP, Math.min(DEFAULT_HOP, maxDist));
+
+        // 1. 先水平后垂直（分拍版，用于两段各自无碰撞但总长超过单刻 20 包的情况）
+        List<ArchStep> lSteps = tryBuildHorizThenVertSteps(from, target, maxDist);
+        if (lSteps != null) {
+            TeleportRoute route = new TeleportRoute(mc, target, hop, true);
+            route.archSteps.addAll(lSteps);
+            return route;
+        }
+
+        // 2. 向上抬升 10 格 -> 水平传送 -> 垂直传送
+        List<ArchStep> liftSteps = tryBuildLift10Steps(mc, from, target, maxDist);
+        if (liftSteps != null) {
+            TeleportRoute route = new TeleportRoute(mc, target, hop, true);
+            route.triedLift10 = true;
+            route.archSteps.addAll(liftSteps);
+            return route;
+        }
+
+        // 3. 兜底：宿主自动搜索全高度层的动态门字形 / 直线
         List<Vec3> seq = MovTasks.generateTpSequence(from, target, false, maxDist, true);
         if (seq.size() == 4) {
             List<ArchStep> steps = buildArchSteps(seq);
             if (!steps.isEmpty()) {
                 TeleportRoute route = new TeleportRoute(mc, target, hop, true);
+                route.triedLift10 = true;
                 route.archSteps.addAll(steps);
                 return route;
             }
         } else if (seq.size() == 2) {
             TeleportRoute route = new TeleportRoute(mc, target, hop, false);
+            route.triedLift10 = true;
             route.waypoints.add(seq.get(1));
             return route;
         }
+
+        // 4. 终极兜底：多跳中转点分段规划
         List<Vec3> points = computeWaypoints(mc, from, target, hop);
         if (points == null) {
             return null;
         }
         TeleportRoute route = new TeleportRoute(mc, target, hop, false);
+        route.triedLift10 = true;
         route.waypoints.addAll(points);
         return route;
+    }
+
+    @Nullable
+    private static List<ArchStep> tryBuildHorizThenVertSteps(Vec3 from, Vec3 target, double maxDist) {
+        Vec3 mid = new Vec3(target.x, from.y, target.z);
+        boolean hasHoriz = from.distanceToSqr(mid) > 1.0E-4;
+        boolean hasVert = mid.distanceToSqr(target) > 1.0E-4;
+        if (!hasHoriz || !hasVert) {
+            return null;
+        }
+        if (!RemoteContainerOps.isClearDirectSegment(from, mid, maxDist)
+                || !RemoteContainerOps.isClearDirectSegment(mid, target, maxDist)) {
+            return null;
+        }
+        boolean downward = mid.y > target.y + 4.0D;
+        return List.of(
+                new ArchStep(mid, null, 0, false),
+                new ArchStep(target, downward ? Boolean.FALSE : null, 0, downward));
+    }
+
+    @Nullable
+    private static List<ArchStep> tryBuildLift10Steps(
+            Minecraft mc, Vec3 from, Vec3 target, double maxDist) {
+        if (mc == null || mc.player == null || mc.level == null) {
+            return null;
+        }
+        double liftY = from.y + LIFT_HEIGHT;
+        if (liftY > mc.level.getMaxY() - 2) {
+            return null;
+        }
+        Vec3 up = new Vec3(from.x, liftY, from.z);
+        Vec3 horiz = new Vec3(target.x, liftY, target.z);
+        if (Math.abs(up.y - from.y) > maxDist
+                || up.distanceTo(horiz) > maxDist
+                || Math.abs(horiz.y - target.y) > maxDist) {
+            return null;
+        }
+        // 要求抬升后的落脚点不卡实体方块，且高空水平平移段无阻挡
+        if (!isPlayerBoxClearAt(mc, up) || !RemoteContainerOps.isClearDirectSegment(up, horiz, maxDist)) {
+            return null;
+        }
+        List<ArchStep> steps = buildArchSteps(List.of(from, up, horiz, target));
+        return steps.isEmpty() ? null : steps;
+    }
+
+    private static boolean isPlayerBoxClearAt(Minecraft mc, Vec3 pos) {
+        if (mc.player == null || mc.level == null) {
+            return false;
+        }
+        Vec3 delta = pos.subtract(mc.player.position());
+        return mc.level.noCollision(mc.player, mc.player.getBoundingBox().move(delta));
     }
 
     private static List<ArchStep> buildArchSteps(List<Vec3> seq) {
@@ -269,6 +351,18 @@ public final class TeleportRoute {
     private boolean replan() {
         if (++replans > MAX_REPLANS) {
             return false;
+        }
+        // 单刻「先水平后垂直」或分拍 L 形被服务端回弹时，优先升级为「先向上传 10 格 -> 水平 -> 垂直」
+        if (!triedLift10) {
+            triedLift10 = true;
+            double liftMaxDist = Math.max(hopLimit, 190.0D);
+            List<ArchStep> liftSteps = tryBuildLift10Steps(mc, mc.player.position(), target, liftMaxDist);
+            if (liftSteps != null) {
+                archSteps.clear();
+                waypoints.clear();
+                archSteps.addAll(liftSteps);
+                return true;
+            }
         }
         hopLimit = Math.max(MIN_HOP, hopLimit * 0.6D);
         List<Vec3> points = computeWaypoints(mc, mc.player.position(), target, hopLimit);
