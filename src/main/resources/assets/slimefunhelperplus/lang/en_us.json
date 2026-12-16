@@ -313,6 +313,8 @@
   "printer-remote-restock.swap-with-lru-on-full.tooltips": "When inventory is full, return the least-recently-used item previously withdrawn by this module back to its chest before fetching (never touches player's own items)",
   "printer-remote-restock.dynamic-render-layer-fetch": "Dynamic fetch by render layer",
   "printer-remote-restock.dynamic-render-layer-fetch.tooltips": "When inventory has more than 10 empty slots, counts missing blocks of the requested material in the current Litematica render layer and fetches multiple stacks per visit",
+  "printer-remote-restock.lock-camera-on-restock": "Keep camera in place while restocking",
+  "printer-remote-restock.lock-camera-on-restock.tooltips": "Lock the main camera at your original position during remote fetch/return teleports to prevent visual flicker while still allowing free look",
   "printer-remote-restock.scan-travel-mode": "Scan Travel Mode",
   "printer-remote-restock.scan-travel-mode.tooltips": "Movement mode during selection container auto-scan: Baritone Pathing (default, paths to each chest and back without breaking/placing blocks) or Teleport First (uses Baritone when out of teleport range)",
   "printer-remote-restock.rescan-cached-containers": "Rescan already cached containers",

@@ -80,6 +80,11 @@ public class PrinterRemoteRestockModule extends BaseModule {
             .defaultValue(true)
             .build();
 
+    /** 远程取物传送期间将摄像机固定在玩家原位，避免画面来回闪烁。 */
+    public final FlagRef lockCameraOnRestock = flagBuilder(root.add("lock-camera-on-restock"))
+            .defaultValue(true)
+            .build();
+
     /** 扫盒时的移动方式：默认全程由 Baritone 寻路，也可切换为优先包传送（超距再走 Baritone）。 */
     public final EnumRef<ScanTravelMode> scanTravelMode = builder(
                     root.add("scan-travel-mode"), ScanTravelMode.class)

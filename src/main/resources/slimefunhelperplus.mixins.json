@@ -18,7 +18,8 @@
 		"AbilitiesFlyingSpeedAccessor",
 		"FlightCreativeRewriteMixin",
 		"EditBoxRightClickClearMixin",
-		"ChatProgressBarMixin"
+		"ChatProgressBarMixin",
+		"CameraLockMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

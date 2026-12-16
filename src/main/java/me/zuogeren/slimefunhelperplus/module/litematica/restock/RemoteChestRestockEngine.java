@@ -18,6 +18,7 @@ import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFi
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.ReturnCandidate;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopBaritoneCollector;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
+import me.zuogeren.slimefunhelperplus.util.RestockCameraLock;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -206,6 +207,10 @@ public final class RemoteChestRestockEngine {
         }
         long now = currentGameTick();
         tickHomeRoute();
+        if (phase == Phase.IDLE && !isHoming() && !departedFromAnchor && RestockCameraLock.isLocked()) {
+            RestockCameraLock.requestUnlockAfterTicks(1);
+        }
+        RestockCameraLock.tickAutoUnlock();
         ledger.tickUsage(mc, now);
         pruneExpiredCooldowns(now);
 
@@ -338,6 +343,9 @@ public final class RemoteChestRestockEngine {
         this.departedFromAnchor = false;
         this.attemptsRemaining = MAX_CHEST_TRIES_PER_REQUEST;
         this.cooldownTicksLeft = 0;
+        if (module.lockCameraOnRestock.get()) {
+            RestockCameraLock.lock(mc.player.getEyePosition());
+        }
 
         if (needSwapSpace) {
             if (!startNextReturnLeg(now)) {
@@ -1016,6 +1024,7 @@ public final class RemoteChestRestockEngine {
     }
 
     private void forceResetWithoutTeleport() {
+        RestockCameraLock.unlockImmediate();
         cancelRoute();
         cancelHomeRoute();
         homeRouteTarget = null;

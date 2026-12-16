@@ -131,6 +131,10 @@ public final class RemoteContainerOps {
             return;
         }
         mc.player.setPos(pos);
+        // 同步上一帧插值起点，避免摄像机解锁首帧从箱子位置拉回原位产生闪帧
+        mc.player.xo = pos.x;
+        mc.player.yo = pos.y;
+        mc.player.zo = pos.z;
         keepAnchoredAtStandPos(mc);
         MovTasks.setupAutoResync(pos);
     }

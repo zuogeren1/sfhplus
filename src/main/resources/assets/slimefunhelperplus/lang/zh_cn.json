@@ -313,6 +313,8 @@
   "printer-remote-restock.swap-with-lru-on-full.tooltips": "仅归还由本模块从选区取出的最久未用材料回原箱（或同选区空箱），不触碰玩家自带物品",
   "printer-remote-restock.dynamic-render-layer-fetch": "渲染层缺料动态多拿",
   "printer-remote-restock.dynamic-render-layer-fetch.tooltips": "当背包空位大于 10 格时，自动统计当前投影渲染层仍缺多少该材料并按需一次多拿几组（最多约占可用空位的一半），减少频繁往返开箱",
+  "printer-remote-restock.lock-camera-on-restock": "取物时摄像机留在原地",
+  "printer-remote-restock.lock-camera-on-restock.tooltips": "远程取物与归还传送期间将主摄像机锁定在原位不动，避免画面来回闪烁（期间仍可自由转动视角）",
   "printer-remote-restock.scan-travel-mode": "扫盒移动方式",
   "printer-remote-restock.scan-travel-mode.tooltips": "设置一键自动扫盒时的移动方式：\n全程 Baritone 寻路（默认）：自动寻路走到各箱子旁开箱并走回起点（禁止挖/垫方块）；\n优先包传送：传送距离内直接包传送扫盒，仅超距时改用 Baritone",
   "printer-remote-restock.rescan-cached-containers": "扫盒时重扫已缓存容器",
