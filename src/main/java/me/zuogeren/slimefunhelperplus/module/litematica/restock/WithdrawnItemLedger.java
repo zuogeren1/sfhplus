@@ -91,16 +91,23 @@ public final class WithdrawnItemLedger {
             return;
         }
         Inventory inv = mc.player.getInventory();
+        int selectedSlot = inv.getSelectedSlot();
+        ItemStack mainHand = (selectedSlot >= 0 && selectedSlot < 9) ? inv.getItem(selectedSlot) : ItemStack.EMPTY;
+        ItemStack offhand = inv.getItem(40);
         Iterator<Map.Entry<Item, Entry>> it = entries.entrySet().iterator();
         while (it.hasNext()) {
             Entry entry = it.next().getValue();
             int cur = countMainInventoryItem(inv, entry.item);
-            boolean inOffhand = !inv.getItem(40).isEmpty() && inv.getItem(40).is(entry.item);
+            boolean inMainHand = !mainHand.isEmpty() && mainHand.is(entry.item);
+            boolean inOffhand = !offhand.isEmpty() && offhand.is(entry.item);
             if (cur < entry.lastObservedInvCount) {
                 entry.lastUsedTick = gameTick;
                 if (cur < entry.protectedCount) {
                     entry.protectedCount = cur;
                 }
+            } else if (inMainHand || inOffhand) {
+                // 主手/副手正在持有的方块视为当前活跃材料，防止被误判为最久未用
+                entry.lastUsedTick = gameTick;
             }
             entry.lastObservedInvCount = cur;
             if (cur == 0 && !inOffhand) {
@@ -117,20 +124,27 @@ public final class WithdrawnItemLedger {
         if (mc.player == null || entries.isEmpty()) {
             return List.of();
         }
+        Inventory inv = mc.player.getInventory();
+        int selectedSlot = inv.getSelectedSlot();
+        ItemStack mainHand = (selectedSlot >= 0 && selectedSlot < 9) ? inv.getItem(selectedSlot) : ItemStack.EMPTY;
+        Item mainHandItem = mainHand.isEmpty() ? null : mainHand.getItem();
+
         List<Entry> list = new ArrayList<>();
         for (Entry entry : entries.values()) {
             if (excludePredicate != null && excludePredicate.test(entry.item)) {
                 continue;
             }
-            if (findReturnableSlot(mc.player.getInventory(), entry) >= 0) {
+            if (findReturnableSlot(inv, entry) >= 0) {
                 list.add(entry);
             }
         }
-        list.sort(Comparator.comparingLong(e -> e.lastUsedTick));
+        // 主手当前持有的材料强制排在所有其他候选之后，仅在其他材料都不可归还时才作为兜底
+        list.sort(Comparator.comparingInt((Entry e) -> e.item == mainHandItem ? 1 : 0)
+                .thenComparingLong(e -> e.lastUsedTick));
         return list;
     }
 
-    /** 查找一个可整组 `QUICK_MOVE` 归还且不会动到玩家原本自带物品的槽位（优先非快捷栏）。 */
+    /** 查找一个可整组 `QUICK_MOVE` 归还且不会动到玩家原本自带物品的槽位（主背包 > 非主手快捷栏 > 主手格）。 */
     public static int findReturnableSlot(Inventory inv, Entry entry) {
         if (inv == null || entry == null) {
             return -1;
@@ -153,7 +167,11 @@ public final class WithdrawnItemLedger {
         if (bestSlot >= 0) {
             return bestSlot;
         }
+        int selectedSlot = inv.getSelectedSlot();
         for (int i = 0; i < 9; i++) {
+            if (i == selectedSlot) {
+                continue;
+            }
             ItemStack s = inv.getItem(i);
             if (!s.isEmpty() && s.is(entry.item) && s.getCount() <= returnable) {
                 if (s.getCount() > bestCount) {
@@ -162,7 +180,16 @@ public final class WithdrawnItemLedger {
                 }
             }
         }
-        return bestSlot;
+        if (bestSlot >= 0) {
+            return bestSlot;
+        }
+        if (selectedSlot >= 0 && selectedSlot < 9) {
+            ItemStack s = inv.getItem(selectedSlot);
+            if (!s.isEmpty() && s.is(entry.item) && s.getCount() <= returnable) {
+                return selectedSlot;
+            }
+        }
+        return -1;
     }
 
     public static int countMainInventoryItem(@Nullable Inventory inv, Item item) {

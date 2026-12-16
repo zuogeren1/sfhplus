@@ -628,6 +628,8 @@ public final class RemoteChestRestockEngine {
 
     private boolean prepareLruReturnPlan(
             MaterialRequest request, List<IntBox> boxes, double maxDist, long now) {
+        // 先即时同步一次背包消耗与主手物品，避免同 tick 刚放完主手方块就因 PreTick 时序差被误选为最久未用
+        ledger.tickUsage(mc, now);
         List<WithdrawnItemLedger.Entry> lru = ledger.getLruCandidates(
                 mc, item -> request.accepts(item));
         for (WithdrawnItemLedger.Entry entry : lru) {
