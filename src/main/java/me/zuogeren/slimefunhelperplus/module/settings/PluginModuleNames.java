@@ -74,7 +74,13 @@ public final class PluginModuleNames {
                     "module-toggle.printer-remote-restock.enable",
                     "printer-remote-restock.enable",
                     "PrinterRemoteRestock",
-                    "打印远程补货"));
+                    "打印远程补货"),
+            new ModuleNameSpec(
+                    "AutoBeeydFarm",
+                    "module-toggle.auto-beeyd-farm.enable",
+                    "auto-beeyd-farm.enable",
+                    "AutoBeeydFarm",
+                    "自动蜂场"));
 
     private static final Map<String, ModuleNameSpec> BY_MODULE_ID = new LinkedHashMap<>();
     private static final Map<String, ModuleNameSpec> BY_TOGGLE_KEY = new LinkedHashMap<>();

@@ -8,6 +8,7 @@ import me.matl114.plugins.api.PluginHosts;
 import me.matl114.plugins.api.SlimefunHelperPlugin;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.favorites.ModuleFavorites;
+import me.zuogeren.slimefunhelperplus.module.beeydfarm.AutoBeeydFarmModule;
 import me.zuogeren.slimefunhelperplus.module.carbon.CarbonModule;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
@@ -69,6 +70,8 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Render", CustomModelModule::new);
         // 真身注册进宿主的 Survival 组，翻译键/开关沿用宿主那一套
         registerInto(context, "Survival", ConfluxMapHelper::new);
+        // 自动蜂场：投影选区或密闭蜂房内 Baritone 自动巡逻采蜜与箱子存取闭环
+        registerInto(context, "Survival", AutoBeeydFarmModule::new);
         // 定位栏坐标反推挂到 Render 组（宿主的名单 NameList 也在这组，行由宿主排版）
         registerInto(context, "Render", LocatorTrackModule::new);
         // 朋友的酒：纯渲染层效果，同样挂 Render 组
