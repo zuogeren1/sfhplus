@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import me.matl114.hacks.api.BaseModule;
-import me.matl114.hacks.api.BaseModule.WrapperConfigRef;
+import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.hacks.api.ModuleGroup;
 import me.matl114.hacks.modules.HackModules;
 import me.matl114.managers.config.KeyBindRef;

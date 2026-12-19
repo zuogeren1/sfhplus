@@ -1,7 +1,7 @@
 package me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.pages;
 
 import java.util.List;
-import me.matl114.hacks.api.BaseModule.WrapperConfigRef;
+import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.hacks.modules.task.ModuleSettings;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;

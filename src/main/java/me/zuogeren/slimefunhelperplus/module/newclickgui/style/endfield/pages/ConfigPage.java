@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.api.BaseModule.WrapperConfigRef;
+import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.managers.config.Config;
 import me.matl114.managers.config.ConfigEnum;
 import me.matl114.managers.config.DoubleRef;

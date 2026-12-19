@@ -13,7 +13,7 @@ import java.util.function.Function;
 import me.matl114.gui.GenericScreen;
 import me.matl114.gui.basic.DrawableWidget;
 import me.matl114.hacks.api.BaseModule;
-import me.matl114.hacks.api.BaseModule.WrapperConfigRef;
+import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.hacks.api.ModuleGroup;
 import me.matl114.hacks.api.ViewModuleGroup;
 import me.matl114.hacks.modules.HackModules;

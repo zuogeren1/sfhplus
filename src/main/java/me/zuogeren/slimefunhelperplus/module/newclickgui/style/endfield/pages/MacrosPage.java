@@ -2,7 +2,7 @@ package me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.pages;
 
 import java.util.ArrayList;
 import java.util.List;
-import me.matl114.hacks.api.BaseModule.WrapperConfigRef;
+import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.hacks.modules.task.BindCommand;
 import me.matl114.hacks.modules.task.EventCommand;
 import me.matl114.hacks.utils.config.PrimitivePairList;

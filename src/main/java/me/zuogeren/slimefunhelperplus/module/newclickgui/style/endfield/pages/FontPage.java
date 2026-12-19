@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Locale;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.hacks.MainTasks;
-import me.matl114.hacks.api.BaseModule.WrapperConfigRef;
+import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.hacks.modules.task.TextFont;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.PageActions.Action;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;

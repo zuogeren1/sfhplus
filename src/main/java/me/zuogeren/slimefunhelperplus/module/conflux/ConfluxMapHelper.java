@@ -248,7 +248,7 @@ public class ConfluxMapHelper extends BaseModule {
     }
 
     @Override
-    public <W> void unregisterAll() {
+    public void unregisterAll() {
         super.unregisterAll();
         loadedChunkEdges.clear();
         travelWaypointSync.removeNow();

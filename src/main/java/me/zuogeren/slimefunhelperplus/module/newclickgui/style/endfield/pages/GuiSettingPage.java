@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 import me.matl114.gui.interfaces.ElementFactories;
 import me.matl114.gui.interfaces.ElementStyle;
 import me.matl114.gui.interfaces.ElementType;
-import me.matl114.hacks.api.BaseModule.WrapperConfigRef;
+import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.hacks.utils.config.GuiSetting;
 import me.matl114.hacks.utils.config.StringEnum;
 import me.matl114.hacks.utils.config.WrapColor;

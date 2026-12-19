@@ -2,7 +2,7 @@ package me.zuogeren.slimefunhelperplus.module.newclickgui.core;
 
 import java.util.Collections;
 import java.util.List;
-import me.matl114.hacks.api.BaseModule.WrapperConfigRef;
+import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.hacks.utils.config.BoundedPrimitiveMap;
 import me.matl114.hacks.utils.config.EntityTypeEntrySet;
 import me.matl114.hacks.utils.config.EntrySet;
