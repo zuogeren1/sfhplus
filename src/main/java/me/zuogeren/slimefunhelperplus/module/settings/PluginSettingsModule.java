@@ -38,6 +38,12 @@ public class PluginSettingsModule extends BaseModule {
             .show(PluginSettingsModule::isHanaPrinterBranchLoaded)
             .build();
 
+    /** 是否在 Litematica-Printer (Hana) 挖掘模式中接入宿主双挖槽位（需同时开启宿主 MineExtra 双挖）。 */
+    public final FlagRef printerMineDoubleBreak = flagBuilder(root.add("printer-mine-double-break"))
+            .defaultValue(false)
+            .show(PluginSettingsModule::isHanaPrinterBranchLoaded)
+            .build();
+
     private static volatile Boolean cachedHanaPrinterBranch;
 
     public PluginSettingsModule() {
@@ -65,6 +71,15 @@ public class PluginSettingsModule extends BaseModule {
         return module != null
                 && module.printerPlaceUsePacket != null
                 && module.printerPlaceUsePacket.get()
+                && isHanaPrinterBranchLoaded();
+    }
+
+    /** 当前是否应在 Litematica-Printer (Hana) 挖掘模式中启用宿主双挖适配。 */
+    public static boolean isPrinterMineDoubleBreakEnabled() {
+        PluginSettingsModule module = INSTANCE;
+        return module != null
+                && module.printerMineDoubleBreak != null
+                && module.printerMineDoubleBreak.get()
                 && isHanaPrinterBranchLoaded();
     }
 

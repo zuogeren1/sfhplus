@@ -39,7 +39,9 @@ public class LitematicaMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (mixinClassName != null && mixinClassName.endsWith("PrinterActionManagerMixin")) {
+        if (mixinClassName != null
+                && (mixinClassName.endsWith("PrinterActionManagerMixin")
+                        || mixinClassName.endsWith("PrinterMineHandlerMixin"))) {
             return hanaPrinterBranch;
         }
         if (mixinClassName != null && mixinClassName.endsWith("PrinterRuntimeMixin")) {

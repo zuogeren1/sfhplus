@@ -20,6 +20,8 @@
   "settings.vanilla-creative-flight.tooltips": "使用原版创造飞行物理重写宿主 Flight 的 CREATIVE 模式（保留防踢与飞行挖掘修复）。\n未开启宿主「覆写飞行速度」时不再强行覆盖飞行速度，允许 Tweakeroo 等其他 mod 自由调节。",
   "settings.printer-place-use-packet": "打印机放置使用数据包",
   "settings.printer-place-use-packet.tooltips": "仅在安装 Hana/Yur1Ca 分支的 Litematica-Printer 时显示。\n开启后打印放置方块将跳过客户端本地预测并直接发送放置数据包，有助于减少幽灵方块并改善限包服务器表现。",
+  "settings.printer-mine-double-break": "打印机挖掘启用宿主双挖",
+  "settings.printer-mine-double-break.tooltips": "仅在安装 Hana/Yur1Ca 分支的 Litematica-Printer 时显示。\n开启后（且宿主 MineExtra 已启用双挖）会将生存模式多 tick 挖掘任务转交宿主副槽双挖，使打印机可以同时推进下一个方块。",
   "configenum.sfhplus-module-language.english": "英文",
   "configenum.sfhplus-module-language.chinese": "中文",
   "configenum.sfhplus-shop-plugin.dynamic_shop": "DynamicShop",
