@@ -80,7 +80,13 @@ public final class PluginModuleNames {
                     "module-toggle.auto-beeyd-farm.enable",
                     "auto-beeyd-farm.enable",
                     "AutoBeeydFarm",
-                    "自动蜂场"));
+                    "自动蜂场"),
+            new ModuleNameSpec(
+                    "AfkBot",
+                    "module-toggle.afk-bot.enable",
+                    "afk-bot.enable",
+                    "AfkBot",
+                    "后台挂机"));
 
     private static final Map<String, ModuleNameSpec> BY_MODULE_ID = new LinkedHashMap<>();
     private static final Map<String, ModuleNameSpec> BY_TOGGLE_KEY = new LinkedHashMap<>();

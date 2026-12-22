@@ -8,6 +8,7 @@ import me.matl114.plugins.api.PluginHosts;
 import me.matl114.plugins.api.SlimefunHelperPlugin;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.favorites.ModuleFavorites;
+import me.zuogeren.slimefunhelperplus.module.afkbot.AfkBotModule;
 import me.zuogeren.slimefunhelperplus.module.beeydfarm.AutoBeeydFarmModule;
 import me.zuogeren.slimefunhelperplus.module.carbon.CarbonModule;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
@@ -83,6 +84,8 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Tasks", PluginSettingsModule::new);
         // 商店助手：多商店插件静默快捷出售 / 购买与按服隔离缓存
         registerInto(context, "Tasks", ShopHelperModule::new);
+        // 后台挂机小号：同进程独立轻量协议连接，支持离线/IAS 正版账号、自动重连与进服命令
+        registerInto(context, "Tasks", AfkBotModule::new);
         // 打印远程补货：Litematica-Printer 缺料时从木棍选区缓存容器包传送取物（仅在安装投影与打印机时注册）
         FabricLoader loader = FabricLoader.getInstance();
         if (loader.isModLoaded("litematica")
