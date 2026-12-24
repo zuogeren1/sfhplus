@@ -32,9 +32,11 @@ import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchWhitelistStor
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.LitematicaHelperCommand;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.MaterialFetchEngine;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.QuickShulkerMode;
+import me.zuogeren.slimefunhelperplus.module.litematica.fetch.WarehouseCraftPlanner;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.RestockRuntime;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.ScanTravelMode;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialBuyScreen;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner.CraftStep;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -42,7 +44,14 @@ import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.DispenserBlockEntity;
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -104,8 +113,30 @@ public final class LitematicaHelperModule extends BaseModule {
             .defaultValue(true)
             .build();
 
+    public final FlagRef fetchAutoCraft = flagBuilder(fetchSection.add("auto-craft"))
+            .defaultValue(true)
+            .build();
+
+    public final FlagRef fetchOpenShopOnShortfall = flagBuilder(fetchSection.add("open-shop-on-shortfall"))
+            .defaultValue(false)
+            .build();
+
     public final FlagRef fetchAutoPackEmptyShulker = flagBuilder(fetchSection.add("auto-pack-empty-shulker"))
             .defaultValue(true)
+            .build();
+
+    public final FlagRef fetchDumpEnabled = flagBuilder(fetchSection.add("dump-enabled"))
+            .defaultValue(false)
+            .build();
+
+    public final KeyBindRef fetchSetDumpChestHotkey = hotkey(
+                    fetchSection.add("set-dump-chest-hotkey"), new MultiKeyBind())
+            .registerHotkey(HotKeyUtils.wrapAsHandler((BooleanSupplier) this::onSetDumpChestHotkey))
+            .build();
+
+    public final KeyBindRef fetchClearDumpChestHotkey = hotkey(
+                    fetchSection.add("clear-dump-chest-hotkey"), new MultiKeyBind())
+            .registerHotkey(HotKeyUtils.wrapAsHandler((BooleanSupplier) this::onClearDumpChestHotkey))
             .build();
 
     public final FlagRef fetchQuickShulkerEnabled = flagBuilder(fetchSection.add("quick-shulker-enabled"))
@@ -280,7 +311,7 @@ public final class LitematicaHelperModule extends BaseModule {
         if (isActive()) {
             return true;
         }
-        Debug.chat("§e[LitematicaHelper] 模块尚未启用，请先开启投影助手或执行 /sfh toggle 投影助手");
+        Debug.chat("§e[LitematicaHelper] 模块尚未启用，请先开启投影助手或执行 /!!toggle LitematicaHelper");
         return false;
     }
 
@@ -325,15 +356,33 @@ public final class LitematicaHelperModule extends BaseModule {
         }
         try {
             FetchInventoryIndex.PlanSnapshot snapshot = FetchInventoryIndex.buildPlan(
-                    mc, whitelist, list, mc.player.position(), radius, fetchShulkerBoxes.get());
+                    mc,
+                    whitelist,
+                    list,
+                    mc.player.position(),
+                    radius,
+                    fetchShulkerBoxes.get(),
+                    fetchAutoCraft.get());
             List<MaterialFetchEngine.FetchGoalRequest> requests = new ArrayList<>();
+            List<CraftStep> craftSteps = new ArrayList<>();
+            boolean hasMissing = false;
             for (FetchInventoryIndex.PlanRow row : snapshot.rows()) {
                 if (row.kind == FetchInventoryIndex.PlanRowKind.DIRECT_FETCH && row.fetchAmount > 0) {
                     requests.add(new MaterialFetchEngine.FetchGoalRequest(
                             row.cacheKey, row.sample, row.displayName, row.fetchAmount));
+                } else if (row.kind == FetchInventoryIndex.PlanRowKind.CRAFT_FROM_WAREHOUSE
+                        && row.craftPlan != null
+                        && row.craftPlan.fullyCovered()) {
+                    for (WarehouseCraftPlanner.RawNeed raw : row.craftPlan.rawNeeds()) {
+                        requests.add(new MaterialFetchEngine.FetchGoalRequest(
+                                raw.cacheKey(), raw.sample(), raw.cacheKey(), raw.count()));
+                    }
+                    craftSteps.addAll(row.craftPlan.steps());
+                } else if (row.kind == FetchInventoryIndex.PlanRowKind.MISSING) {
+                    hasMissing = true;
                 }
             }
-            return fetchEngine.startFetch(requests, radius);
+            return fetchEngine.startFetch(requests, craftSteps, hasMissing, list, radius);
         } catch (Throwable t) {
             Debug.chat("§c[LitematicaHelper] 读取选中投影材料失败：" + t.getMessage());
             return false;
@@ -382,6 +431,55 @@ public final class LitematicaHelperModule extends BaseModule {
             return fetchEngine.resumeFromPause();
         }
         return startFetchForSelectedSchematic(fetchDefaultRadius.get());
+    }
+
+    public boolean setDumpChestFromCrosshair() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || !(mc.hitResult instanceof BlockHitResult hit)) {
+            Debug.chat("§e[LitematicaHelper] 请先准星对准一个容器方块再设置卸货容器");
+            return false;
+        }
+        BlockPos pos = hit.getBlockPos();
+        BlockEntity be = mc.level.getBlockEntity(pos);
+        if (!(be instanceof ChestBlockEntity
+                || be instanceof BarrelBlockEntity
+                || be instanceof ShulkerBoxBlockEntity
+                || be instanceof DispenserBlockEntity
+                || be instanceof HopperBlockEntity)) {
+            Debug.chat("§e[LitematicaHelper] 准星目标不是可存取的容器：" + pos.toShortString());
+            return false;
+        }
+        ContainerPosition resolved = ContainerPosition.resolve(mc.level, pos);
+        whitelist.setDumpChest(resolved);
+        Debug.chat("§a[LitematicaHelper] 已设置当前维度卸货容器：" + pos.toShortString());
+        return true;
+    }
+
+    public boolean clearDumpChest() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return false;
+        }
+        if (whitelist.clearDumpChest(mc.level.dimension())) {
+            Debug.chat("§a[LitematicaHelper] 已清除当前维度的卸货容器");
+            return true;
+        }
+        Debug.chat("§e[LitematicaHelper] 当前维度未设置卸货容器");
+        return false;
+    }
+
+    private boolean onSetDumpChestHotkey() {
+        if (ClientUtils.getScreen() != null || !ensureEnabledWithHint()) {
+            return false;
+        }
+        return setDumpChestFromCrosshair();
+    }
+
+    private boolean onClearDumpChestHotkey() {
+        if (ClientUtils.getScreen() != null || !ensureEnabledWithHint()) {
+            return false;
+        }
+        return clearDumpChest();
     }
 
     private boolean onOpenShopBuyHotkey() {
@@ -521,6 +619,14 @@ public final class LitematicaHelperModule extends BaseModule {
             } else {
                 RenderUtils.drawOutlinedBox(stack, from, to, new Color(255, 165, 40, 210));
             }
+        }
+        ContainerPosition dumpChest = whitelist.getDumpChest(mc.level.dimension());
+        if (dumpChest != null) {
+            AABB dumpBox = dumpChest.getBoundingBox();
+            Vec3 from = new Vec3(dumpBox.minX, dumpBox.minY, dumpBox.minZ);
+            Vec3 to = new Vec3(dumpBox.maxX, dumpBox.maxY, dumpBox.maxZ);
+            RenderUtils.drawSolidBox(stack, from, to, new Color(200, 90, 255, 45));
+            RenderUtils.drawOutlinedBox(stack, from, to, new Color(215, 105, 255, 235));
         }
     }
 

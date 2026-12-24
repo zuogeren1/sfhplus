@@ -4,10 +4,12 @@ import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 
 import fi.dy.masa.litematica.materials.MaterialListBase;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import me.matl114.gui.GenericScreen;
 import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.versioned.api.VDrawContext;
@@ -16,6 +18,8 @@ import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryInde
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.PlanRowKind;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.PlanSnapshot;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialBuyScreen;
+import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner.CraftStep;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
@@ -61,10 +65,29 @@ public class MaterialFetchScreen extends GenericScreen {
     private static final int LIST_W = 440;
     private static final int LIST_H = 168;
     private static final int ROW_H = 28;
+    private static final int TREE_ROW_H = 20;
+    private static final int TREE_INDENT = 14;
     private static final int CHECK_REL_X = 6;
     private static final int CHECK_SIZE = 12;
     private static final int QTY_BOX_REL_X = 368;
     private static final int QTY_BOX_W = 54;
+
+    private record DisplayEntry(
+            PlanRow row,
+            @Nullable WarehouseCraftPlanner.TreeNode treeNode,
+            int depth,
+            boolean isLast,
+            boolean[] ancestorLast) {
+        boolean isTreeNode() {
+            return treeNode != null;
+        }
+
+        int height() {
+            return treeNode != null ? TREE_ROW_H : ROW_H;
+        }
+    }
+
+    private record VisibleSlot(int index, DisplayEntry entry, int relY, int height) {}
 
     private static final int FOOTER_Y = 242;
     private static final int START_BTN_X = 304;
@@ -79,6 +102,8 @@ public class MaterialFetchScreen extends GenericScreen {
 
     private final List<PlanRow> allRows = new ArrayList<>();
     private final List<PlanRow> filteredRows = new ArrayList<>();
+    private final List<DisplayEntry> displayEntries = new ArrayList<>();
+    private final Set<String> collapsedKeys = new HashSet<>();
     private final Map<PlanRow, EditBox> rowQtyBoxes = new LinkedHashMap<>();
 
     private int panelX;
@@ -174,7 +199,13 @@ public class MaterialFetchScreen extends GenericScreen {
                 ? mod.getFetchEngine().getLockedRadius()
                 : radiusValue;
         PlanSnapshot snap = FetchInventoryIndex.buildPlan(
-                mc, mod.getWhitelist(), materialList, previewAnchor, previewRadius, mod.fetchShulkerBoxes.get());
+                mc,
+                mod.getWhitelist(),
+                materialList,
+                previewAnchor,
+                previewRadius,
+                mod.fetchShulkerBoxes.get(),
+                mod.fetchAutoCraft.get());
         totalWhitelistInDim = snap.totalWhitelistInDim();
         inRadiusContainers = snap.inRadiusContainers();
         recordedInRadius = snap.recordedInRadius();
@@ -219,15 +250,69 @@ public class MaterialFetchScreen extends GenericScreen {
                 filteredRows.add(row);
             }
         }
+        rebuildDisplayEntries();
+    }
+
+    private void rebuildDisplayEntries() {
+        displayEntries.clear();
+        for (PlanRow row : filteredRows) {
+            displayEntries.add(new DisplayEntry(row, null, 0, true, new boolean[0]));
+            if (hasTree(row) && !collapsedKeys.contains(row.cacheKey)) {
+                appendTreeNodes(row, row.craftPlan.treeChildren(), 1, new boolean[0]);
+            }
+        }
         int maxScroll = maxScrollOffset();
         if (scrollOffset > maxScroll) {
             scrollOffset = maxScroll;
         }
     }
 
+    private static boolean hasTree(PlanRow row) {
+        return row.craftPlan != null && !row.craftPlan.treeChildren().isEmpty();
+    }
+
+    private void appendTreeNodes(
+            PlanRow owner,
+            List<WarehouseCraftPlanner.TreeNode> nodes,
+            int depth,
+            boolean[] ancestors) {
+        for (int i = 0; i < nodes.size(); i++) {
+            WarehouseCraftPlanner.TreeNode node = nodes.get(i);
+            boolean isLast = i == nodes.size() - 1;
+            displayEntries.add(new DisplayEntry(owner, node, depth, isLast, ancestors));
+            if (!node.children().isEmpty()) {
+                boolean[] nextAncestors = new boolean[ancestors.length + 1];
+                System.arraycopy(ancestors, 0, nextAncestors, 0, ancestors.length);
+                nextAncestors[ancestors.length] = isLast;
+                appendTreeNodes(owner, node.children(), depth + 1, nextAncestors);
+            }
+        }
+    }
+
+    private int totalDisplayHeight() {
+        int h = 0;
+        for (DisplayEntry entry : displayEntries) {
+            h += entry.height();
+        }
+        return h;
+    }
+
+    private List<VisibleSlot> computeVisibleSlots() {
+        List<VisibleSlot> slots = new ArrayList<>();
+        int curY = LIST_Y - scrollOffset;
+        for (int i = 0; i < displayEntries.size(); i++) {
+            DisplayEntry entry = displayEntries.get(i);
+            int h = entry.height();
+            if (curY + h > LIST_Y && curY < LIST_Y + LIST_H) {
+                slots.add(new VisibleSlot(i, entry, curY, h));
+            }
+            curY += h;
+        }
+        return slots;
+    }
+
     private int maxScrollOffset() {
-        int totalH = filteredRows.size() * ROW_H;
-        return Math.max(0, totalH - LIST_H);
+        return Math.max(0, totalDisplayHeight() - LIST_H);
     }
 
     private void syncRowQtyBoxes() {
@@ -235,16 +320,15 @@ public class MaterialFetchScreen extends GenericScreen {
             return;
         }
         Map<PlanRow, Integer> targetY = new LinkedHashMap<>();
-        for (int i = 0; i < filteredRows.size(); i++) {
-            PlanRow row = filteredRows.get(i);
-            if (row.kind != PlanRowKind.DIRECT_FETCH) {
+        for (VisibleSlot slot : computeVisibleSlots()) {
+            DisplayEntry entry = slot.entry();
+            if (entry.isTreeNode() || entry.row().kind != PlanRowKind.DIRECT_FETCH) {
                 continue;
             }
-            int relY = LIST_Y + i * ROW_H - scrollOffset;
-            if (relY < LIST_Y || relY + ROW_H > LIST_Y + LIST_H) {
+            if (slot.relY() < LIST_Y || slot.relY() + slot.height() > LIST_Y + LIST_H) {
                 continue;
             }
-            targetY.put(row, panelY + relY + 10);
+            targetY.put(entry.row(), panelY + slot.relY() + 10);
         }
         List<PlanRow> toRemove = new ArrayList<>();
         for (PlanRow existing : rowQtyBoxes.keySet()) {
@@ -296,15 +380,19 @@ public class MaterialFetchScreen extends GenericScreen {
         String titleStr = "投影助手 · 自动收集";
         EfCanvas.text(ctx, titleStr, px + 10, py + 10, pal.ink());
         int directCount = 0;
+        int craftCount = 0;
         int missingCount = 0;
         for (PlanRow r : allRows) {
             if (r.kind == PlanRowKind.DIRECT_FETCH) {
                 directCount++;
+            } else if (r.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE) {
+                craftCount++;
             } else {
                 missingCount++;
             }
         }
-        String topSummary = String.format("可直取 %d · 缺料 %d · 空盒 %d", directCount, missingCount, emptyShulkerCount);
+        String topSummary = String.format(
+                "直取 %d · 可合成 %d · 缺料 %d · 空盒 %d", directCount, craftCount, missingCount, emptyShulkerCount);
         EfCanvas.text(ctx, topSummary, px + PANEL_W - 10 - EfCanvas.textWidth(topSummary), py + 10, pal.ink2());
 
         // 工具栏输入框与按钮
@@ -340,56 +428,76 @@ public class MaterialFetchScreen extends GenericScreen {
                 ty += 12;
             }
         } else {
-            for (int i = 0; i < filteredRows.size(); i++) {
-                int relY = LIST_Y + i * ROW_H - scrollOffset;
-                if (relY < LIST_Y || relY + ROW_H > LIST_Y + LIST_H) {
-                    continue;
-                }
-                PlanRow row = filteredRows.get(i);
-                int rx = px + LIST_X;
-                int ry = py + relY;
-                int rowBg = (i % 2 == 0) ? 0xFF1F1F24 : 0xFF23232A;
-                EfCanvas.fill(ctx, rx + 1, ry + 1, LIST_W - 10, ROW_H - 2, rowBg);
-
-                int cx = rx + CHECK_REL_X;
-                int cy = ry + (ROW_H - CHECK_SIZE) / 2;
-                if (row.kind == PlanRowKind.DIRECT_FETCH) {
-                    EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, row.selected ? pal.signal() : 0xFF3A3A3A);
-                    if (row.selected) {
-                        EfCanvas.text(ctx, "✓", cx + 2, cy + 2, pal.onSignal());
+            ctx.enableScissor(px + LIST_X, py + LIST_Y, px + LIST_X + LIST_W, py + LIST_Y + LIST_H);
+            try {
+                List<VisibleSlot> visible = computeVisibleSlots();
+                for (VisibleSlot slot : visible) {
+                    DisplayEntry entry = slot.entry();
+                    if (entry.isTreeNode()) {
+                        paintTreeNode(ctx, px, py, slot, mouseX - px, mouseY - py);
+                        continue;
                     }
-                } else {
-                    EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, 0xFF2A2A2E);
-                    EfCanvas.text(ctx, "×", cx + 3, cy + 2, 0xFF885555);
-                }
+                    PlanRow row = entry.row();
+                    int rx = px + LIST_X;
+                    int ry = py + slot.relY();
+                    int rowBg = (slot.index() % 2 == 0) ? 0xFF1F1F24 : 0xFF23232A;
+                    EfCanvas.fill(ctx, rx + 1, ry + 1, LIST_W - 10, ROW_H - 2, rowBg);
 
-                ctx.drawItem(row.sample, rx + 24, ry + 6, 0, 0);
-                int textMaxW = row.kind == PlanRowKind.DIRECT_FETCH ? 210 : 280;
-                int titleColor = row.kind == PlanRowKind.DIRECT_FETCH ? pal.ink() : 0xFF9A9AA2;
-                EfCanvas.text(ctx, trimToWidth(row.displayName, textMaxW), rx + 44, ry + 4, titleColor);
+                    int cx = rx + CHECK_REL_X;
+                    int cy = ry + (ROW_H - CHECK_SIZE) / 2;
+                    if (row.kind == PlanRowKind.DIRECT_FETCH || row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE) {
+                        EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, row.selected ? pal.signal() : 0xFF3A3A3A);
+                        if (row.selected) {
+                            EfCanvas.text(ctx, "✓", cx + 2, cy + 2, pal.onSignal());
+                        }
+                    } else {
+                        EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, 0xFF2A2A2E);
+                        EfCanvas.text(ctx, "×", cx + 3, cy + 2, 0xFF885555);
+                    }
 
-                if (row.kind == PlanRowKind.DIRECT_FETCH) {
-                    String sub = String.format(
-                            "缺 %d · 仓有 %d (散%d/盒%d) · %d箱",
-                            row.shortage,
-                            row.warehouseTotal(),
-                            row.warehouseLoose,
-                            row.warehouseShulker,
-                            row.warehouseContainers);
-                    EfCanvas.text(ctx, trimToWidth(sub, 250), rx + 44, ry + 16, pal.ink2());
-                    EfCanvas.fill(ctx, rx + QTY_BOX_REL_X, ry + 6, QTY_BOX_W, 16, 0xFF151518);
-                } else {
-                    String sub = String.format("缺 %d · 背包已有 %d", row.shortage, row.availableInInv);
-                    EfCanvas.text(ctx, sub, rx + 44, ry + 16, 0xFF7A7A84);
-                    String badge = row.hasCraftRecipe ? "二期可合成" : "仓库中不存在";
-                    int badgeColor = row.hasCraftRecipe ? 0xFFE5B567 : 0xFFE88A66;
-                    EfCanvas.text(ctx, badge, rx + LIST_W - 16 - EfCanvas.textWidth(badge), ry + 10, badgeColor);
+                    ctx.drawItem(row.sample, rx + 24, ry + 6, 0, 0);
+                    int textMaxW = row.kind == PlanRowKind.DIRECT_FETCH ? 210 : 250;
+                    int titleColor = row.kind == PlanRowKind.MISSING ? 0xFF9A9AA2 : pal.ink();
+                    EfCanvas.text(ctx, trimToWidth(row.displayName, textMaxW), rx + 44, ry + 4, titleColor);
+
+                    if (row.kind == PlanRowKind.DIRECT_FETCH) {
+                        String sub = String.format(
+                                "缺 %d · 仓有 %d (散%d/盒%d) · %d容器",
+                                row.shortage,
+                                row.warehouseTotal(),
+                                row.warehouseLoose,
+                                row.warehouseShulker,
+                                row.warehouseContainers);
+                        EfCanvas.text(ctx, trimToWidth(sub, 250), rx + 44, ry + 16, pal.ink2());
+                        EfCanvas.fill(ctx, rx + QTY_BOX_REL_X, ry + 6, QTY_BOX_W, 16, 0xFF151518);
+                    } else if (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE && row.craftPlan != null) {
+                        String sub = "缺 " + row.shortage + " · 原料: " + row.craftPlan.summaryText();
+                        EfCanvas.text(ctx, trimToWidth(sub, 275), rx + 44, ry + 16, 0xFFD9C07E);
+                        String arrow = collapsedKeys.contains(row.cacheKey) ? " ▸" : " ▾";
+                        String badge = "可合成 ×" + row.craftPlan.expectedProduced() + arrow;
+                        EfCanvas.text(ctx, badge, rx + LIST_W - 14 - EfCanvas.textWidth(badge), ry + 10, 0xFFE5B567);
+                    } else {
+                        String sub = String.format("缺 %d · 背包已有 %d", row.shortage, row.availableInInv);
+                        if (row.craftPlan != null && !row.craftPlan.missingNeeds().isEmpty()) {
+                            WarehouseCraftPlanner.RawNeed first = row.craftPlan.missingNeeds().getFirst();
+                            sub += " · 缺料如 " + first.count() + "×" + ShopItemMatcher.displayLabel(first.sample());
+                        }
+                        EfCanvas.text(ctx, trimToWidth(sub, 275), rx + 44, ry + 16, 0xFF7A7A84);
+                        boolean treeable = hasTree(row);
+                        String arrow = treeable ? (collapsedKeys.contains(row.cacheKey) ? " ▸" : " ▾") : "";
+                        String badge = (row.hasCraftRecipe ? "原料不足" : "仓库中不存在") + arrow;
+                        int badgeColor = row.hasCraftRecipe ? 0xFFE5B567 : 0xFFE88A66;
+                        EfCanvas.text(ctx, badge, rx + LIST_W - 14 - EfCanvas.textWidth(badge), ry + 10, badgeColor);
+                    }
                 }
+            } finally {
+                ctx.disableScissor();
             }
             // 简洁滚动条
             int maxScroll = maxScrollOffset();
-            if (maxScroll > 0) {
-                int barH = Math.max(18, (int) ((long) LIST_H * LIST_H / (filteredRows.size() * ROW_H)));
+            int totalH = totalDisplayHeight();
+            if (maxScroll > 0 && totalH > 0) {
+                int barH = Math.max(18, (int) ((long) LIST_H * LIST_H / totalH));
                 int barY = py + LIST_Y + (int) ((long) (LIST_H - barH) * scrollOffset / maxScroll);
                 EfCanvas.fill(ctx, px + LIST_X + LIST_W - 5, barY, 3, barH, pal.signal());
             }
@@ -399,12 +507,14 @@ public class MaterialFetchScreen extends GenericScreen {
         int selTypes = 0;
         int selTotal = 0;
         for (PlanRow r : allRows) {
-            if (r.kind == PlanRowKind.DIRECT_FETCH && r.selected && r.fetchAmount > 0) {
+            if ((r.kind == PlanRowKind.DIRECT_FETCH || r.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE)
+                    && r.selected
+                    && r.fetchAmount > 0) {
                 selTypes++;
                 selTotal += r.fetchAmount;
             }
         }
-        String footerText = String.format("已选 %d 种 / 共 %d 个 | 命中白名单 %d/%d 箱",
+        String footerText = String.format("已选 %d 种 / 共 %d 个 | 命中白名单 %d/%d 容器",
                 selTypes, selTotal, inRadiusContainers, totalWhitelistInDim);
         EfCanvas.text(ctx, footerText, px + LIST_X, py + FOOTER_Y + 6, pal.ink2());
 
@@ -458,7 +568,8 @@ public class MaterialFetchScreen extends GenericScreen {
         }
         if (inRect(rx, ry, SEL_ALL_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H)) {
             for (PlanRow r : filteredRows) {
-                if (r.kind == PlanRowKind.DIRECT_FETCH && r.fetchAmount > 0) {
+                if ((r.kind == PlanRowKind.DIRECT_FETCH || r.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE)
+                        && r.fetchAmount > 0) {
                     r.selected = true;
                 }
             }
@@ -512,13 +623,26 @@ public class MaterialFetchScreen extends GenericScreen {
                 return true;
             }
             List<MaterialFetchEngine.FetchGoalRequest> requests = new ArrayList<>();
+            List<CraftStep> craftSteps = new ArrayList<>();
+            boolean hasMissing = false;
             for (PlanRow r : allRows) {
                 if (r.kind == PlanRowKind.DIRECT_FETCH && r.selected && r.fetchAmount > 0) {
                     requests.add(new MaterialFetchEngine.FetchGoalRequest(
                             r.cacheKey, r.sample, r.displayName, r.fetchAmount));
+                } else if (r.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE
+                        && r.selected
+                        && r.craftPlan != null
+                        && r.craftPlan.fullyCovered()) {
+                    for (WarehouseCraftPlanner.RawNeed raw : r.craftPlan.rawNeeds()) {
+                        requests.add(new MaterialFetchEngine.FetchGoalRequest(
+                                raw.cacheKey(), raw.sample(), raw.cacheKey(), raw.count()));
+                    }
+                    craftSteps.addAll(r.craftPlan.steps());
+                } else if (r.kind == PlanRowKind.MISSING) {
+                    hasMissing = true;
                 }
             }
-            if (mod.getFetchEngine().startFetch(requests, radiusValue)) {
+            if (mod.getFetchEngine().startFetch(requests, craftSteps, hasMissing, this.materialList, radiusValue)) {
                 ClientUtils.setScreen(Minecraft.getInstance(), null);
             }
             return true;
@@ -527,18 +651,119 @@ public class MaterialFetchScreen extends GenericScreen {
             ClientUtils.setScreen(Minecraft.getInstance(), this.parentScreen);
             return true;
         }
-        // 列表行勾选
+        // 列表行勾选或展开/折叠合成树
         if (inRect(rx, ry, LIST_X, LIST_Y, LIST_W, LIST_H)) {
-            int rowIdx = (ry - LIST_Y + scrollOffset) / ROW_H;
-            if (rowIdx >= 0 && rowIdx < filteredRows.size()) {
-                PlanRow row = filteredRows.get(rowIdx);
+            for (VisibleSlot slot : computeVisibleSlots()) {
+                if (ry < slot.relY() || ry >= slot.relY() + slot.height()) {
+                    continue;
+                }
+                DisplayEntry entry = slot.entry();
+                if (entry.isTreeNode()) {
+                    return false;
+                }
+                PlanRow row = entry.row();
+                if (hasTree(row) && rx >= LIST_X + LIST_W - 96) {
+                    if (!collapsedKeys.add(row.cacheKey)) {
+                        collapsedKeys.remove(row.cacheKey);
+                    }
+                    rebuildDisplayEntries();
+                    syncRowQtyBoxes();
+                    return true;
+                }
                 if (row.kind == PlanRowKind.DIRECT_FETCH && rx - LIST_X < QTY_BOX_REL_X) {
                     row.selected = !row.selected;
                     return true;
                 }
+                if (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE) {
+                    row.selected = !row.selected;
+                    return true;
+                }
+                return false;
             }
         }
         return false;
+    }
+
+    private void paintTreeNode(
+            VDrawContext ctx, int px, int py, VisibleSlot slot, int relX, int relY) {
+        DisplayEntry entry = slot.entry();
+        WarehouseCraftPlanner.TreeNode node = entry.treeNode();
+        if (node == null) {
+            return;
+        }
+        PlanRow owner = entry.row();
+        int rx = px + LIST_X;
+        int ry = py + slot.relY();
+        boolean hover = inRect(relX, relY, LIST_X + 18, slot.relY(), LIST_W - 26, TREE_ROW_H - 1);
+        boolean isMissingOwner = owner.kind == PlanRowKind.MISSING;
+        boolean nodeBad = node.isUnavailable();
+        int bg;
+        if (isMissingOwner) {
+            bg = nodeBad
+                    ? (hover ? 0xFF281D1E : 0xFF1F1718)
+                    : (hover ? 0xFF1F2723 : 0xFF181E1C);
+        } else {
+            bg = owner.selected
+                    ? (hover ? 0xFF212B2E : 0xFF192023)
+                    : (hover ? 0xFF232327 : 0xFF1A1A1D);
+        }
+        EfCanvas.fill(ctx, rx + 18, ry, LIST_W - 27, TREE_ROW_H - 1, bg);
+        int barColor;
+        if (nodeBad) {
+            barColor = node.children().isEmpty() ? 0xFFB85454 : 0xFFC28A4E;
+        } else if (isMissingOwner) {
+            barColor = 0xFF4F9A6E;
+        } else {
+            barColor = owner.selected ? 0xFF428EA1 : 0xFF44484D;
+        }
+        EfCanvas.fill(ctx, rx + 18, ry, 2, TREE_ROW_H - 1, barColor);
+
+        int treeBaseX = rx + 24;
+        int lineColor = isMissingOwner ? 0xFF6B5A5C : (owner.selected ? 0xFF4C8090 : 0xFF55595E);
+        boolean[] ancestors = entry.ancestorLast();
+        for (int d = 1; d < entry.depth(); d++) {
+            if (d - 1 < ancestors.length && !ancestors[d - 1]) {
+                int ax = treeBaseX + (d - 1) * TREE_INDENT + 4;
+                EfCanvas.fill(ctx, ax, ry, 1, TREE_ROW_H, lineColor);
+            }
+        }
+        int lineX = treeBaseX + Math.max(0, entry.depth() - 1) * TREE_INDENT + 4;
+        int vertH = entry.isLast() ? (TREE_ROW_H / 2 + 1) : TREE_ROW_H;
+        EfCanvas.fill(ctx, lineX, ry, 1, vertH, lineColor);
+        EfCanvas.fill(ctx, lineX, ry + TREE_ROW_H / 2, 8, 1, lineColor);
+
+        int iconX = lineX + 10;
+        ctx.drawItem(node.sample(), iconX, ry + 2, 0, 0);
+
+        String rightTag;
+        int rightColor;
+        if (!node.children().isEmpty()) {
+            if (nodeBad) {
+                rightTag = "缺上游原料";
+                rightColor = 0xFFE8A866;
+            } else {
+                rightTag = node.takenFromWarehouse() > 0 ? "仓取+合成" : "中间合成";
+                rightColor = 0xFF66D4E8;
+            }
+        } else if (node.missingCount() > 0) {
+            rightTag = node.takenFromWarehouse() > 0
+                    ? "缺 " + node.missingCount() + " (仓有" + node.takenFromWarehouse() + ")"
+                    : "缺 " + node.missingCount();
+            rightColor = 0xFFD46A6A;
+        } else {
+            rightTag = "仓取 ×" + node.takenFromWarehouse();
+            rightColor = 0xFF6AE89E;
+        }
+
+        int rightW = EfCanvas.textWidth(rightTag);
+        int textX = iconX + 20;
+        int maxLabelW = Math.max(40, (rx + LIST_W - 22 - rightW) - textX);
+        String namePart = ShopItemMatcher.displayLabel(node.sample()) + " ×" + node.requiredCount();
+        if (!node.children().isEmpty() && node.producedCount() > node.requiredCount()) {
+            namePart += " (产" + node.producedCount() + ")";
+        }
+        EfCanvas.text(ctx, trimToWidth(namePart, maxLabelW), textX, ry + 6, pal.ink());
+        EfCanvas.text(ctx, rightTag, rx + LIST_W - 18 - rightW, ry + 6, rightColor);
     }
 
     private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {

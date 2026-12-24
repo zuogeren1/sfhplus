@@ -97,6 +97,17 @@ public final class LitematicaHelperCommand extends AbstractMainCommand {
                 .helper("message.command.litematicahelper.buy.help")
                 .post(e -> e.executor(CommandContext.run(this::onBuy)))
                 .complete();
+
+        main.subBuilder(SubCommand.taskBuilder())
+                .name("dump")
+                .helper("message.command.litematicahelper.dump.help")
+                .arg(SimpleCommandArgs.argumentBuilder()
+                        .name("action")
+                        .defaultValue("status")
+                        .tabSupplier(() -> Stream.of("set", "clear", "status"))
+                        .build())
+                .post(e -> e.executor(this::onDump))
+                .complete();
     }
 
     private void onAdd() {
@@ -201,5 +212,30 @@ public final class LitematicaHelperCommand extends AbstractMainCommand {
             return;
         }
         module.openShopBuyScreenForSelectedSchematic();
+    }
+
+    private boolean onDump(CommandExecution sender, ArgumentInputStream args, ArgumentReader reader) {
+        if (!module.ensureEnabledWithHint()) {
+            return true;
+        }
+        String action = reader.getRemainingArgStr().trim().toLowerCase();
+        if ("set".equals(action)) {
+            module.setDumpChestFromCrosshair();
+        } else if ("clear".equals(action)) {
+            module.clearDumpChest();
+        } else {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level == null) {
+                return true;
+            }
+            var dump = module.getWhitelist().getDumpChest(mc.level.dimension());
+            Debug.chat(dump == null
+                    ? "§e[LitematicaHelper] 当前维度未设置卸货容器（准星对准容器执行 /!!lh dump set）"
+                    : String.format(
+                            "§b[LitematicaHelper] 当前卸货容器：%s（自动存入：%s）",
+                            dump.getFirst().getPos().toShortString(),
+                            module.fetchDumpEnabled.get() ? "开" : "关"));
+        }
+        return true;
     }
 }

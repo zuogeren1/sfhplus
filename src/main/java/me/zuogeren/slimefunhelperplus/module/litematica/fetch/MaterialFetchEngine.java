@@ -1,5 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.litematica.fetch;
 
+import fi.dy.masa.litematica.materials.MaterialListBase;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 
 import java.util.ArrayList;
@@ -22,9 +23,12 @@ import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryInde
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.RemoteContainerOps;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.TeleportRoute;
+import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialBuyScreen;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopBaritoneCollector;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopAutoCrafter;
+import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner.CraftStep;
 import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
 import net.minecraft.client.Minecraft;
@@ -96,6 +100,22 @@ public final class MaterialFetchEngine {
         PACK_CLOSE_WAIT,
         PACK_BREAK_SHULKER,
         PACK_PICKUP_SHULKER,
+        DUMP_BARITONE_APPROACH,
+        DUMP_ROUTE_APPROACH,
+        DUMP_OPEN_WAIT,
+        DUMP_DEPOSIT_ITEMS,
+        DUMP_CLOSE_WAIT,
+        CRAFT_START,
+        CRAFT_OPEN_TABLE_WAIT,
+        CRAFT_FILL_STEP,
+        CRAFT_WAIT_OUTPUT,
+        EXTRACT_QS_WAIT_OPEN,
+        EXTRACT_PLACE_WAIT,
+        EXTRACT_OPEN_WAIT,
+        EXTRACT_MOVE_ITEMS,
+        EXTRACT_CLOSE_WAIT,
+        EXTRACT_BREAK_SHULKER,
+        EXTRACT_PICKUP_SHULKER,
         RETURN_HOME_BARITONE,
         RETURN_HOME_ROUTE,
         PAUSED_FULL
@@ -124,7 +144,37 @@ public final class MaterialFetchEngine {
     private final Set<ContainerPosition> depletedOrFailed = new HashSet<>();
     private final Set<String> collectedItemKeys = new HashSet<>();
     private int packedShulkerCount;
+    private int depositedShulkerCount;
     private int totalCollectedItems;
+    private int totalCraftedItems;
+
+    // 二期：递归合成与仍缺跳转商店
+    private final List<CraftStep> pendingCraftSteps = new ArrayList<>();
+    @Nullable
+    private CraftStep activeCraftStep;
+    private int activeCraftRemaining;
+    private boolean craftingReturnAfterPack;
+    @Nullable
+    private BlockPos placedCraftTablePos;
+    private final Set<BlockPos> badCraftTablePositions = new HashSet<>();
+    private boolean hadMissingOnStart;
+    @Nullable
+    private MaterialListBase sourceMaterialList;
+
+    // 二期：从随身非空潜影盒取出合成原料
+    @Nullable
+    private String extractTargetKey;
+    private int extractNeededCount;
+    private boolean extractUsingQuickShulker;
+    @Nullable
+    private BlockPos extractShulkerPos;
+    private int extractMovedCount;
+    private final Set<Integer> exhaustedExtractSlots = new HashSet<>();
+
+    // 二期：指定卸货容器
+    @Nullable
+    private ContainerPosition dumpTargetPos;
+    private int dumpMovedCount;
 
     @Nullable
     private ContainerPosition currentTarget;
@@ -215,6 +265,15 @@ public final class MaterialFetchEngine {
     }
 
     public boolean startFetch(List<FetchGoalRequest> requests, double radius) {
+        return startFetch(requests, List.of(), false, null, radius);
+    }
+
+    public boolean startFetch(
+            List<FetchGoalRequest> requests,
+            List<CraftStep> craftSteps,
+            boolean hasMissing,
+            @Nullable MaterialListBase materialList,
+            double radius) {
         if (mc.player == null || mc.level == null) {
             return false;
         }
@@ -235,8 +294,13 @@ public final class MaterialFetchEngine {
                 nextGoals.put(req.cacheKey(), new ActiveGoal(req));
             }
         }
-        if (nextGoals.isEmpty()) {
-            Debug.chat("§e[LitematicaHelper] 没有勾选需要收集的材料");
+        List<CraftStep> nextSteps = craftSteps == null ? List.of() : craftSteps;
+        if (nextGoals.isEmpty() && nextSteps.isEmpty()) {
+            if (hasMissing && module.fetchOpenShopOnShortfall.get() && materialList != null) {
+                ClientUtils.setScreen(mc, new LitematicaMaterialBuyScreen(ClientUtils.getScreen(mc), materialList));
+                return true;
+            }
+            Debug.chat("§e[LitematicaHelper] 没有勾选需要收集或合成的材料");
             return false;
         }
         resetTransientState();
@@ -245,14 +309,21 @@ public final class MaterialFetchEngine {
         this.lockedRadius = Math.max(0.0D, radius);
         this.goals.clear();
         this.goals.putAll(nextGoals);
+        this.pendingCraftSteps.clear();
+        this.pendingCraftSteps.addAll(nextSteps);
+        this.hadMissingOnStart = hasMissing;
+        this.sourceMaterialList = materialList;
         this.depletedOrFailed.clear();
         this.collectedItemKeys.clear();
         this.packedShulkerCount = 0;
+        this.depositedShulkerCount = 0;
         this.totalCollectedItems = 0;
-        this.phase = Phase.PICK_NEXT;
+        this.totalCraftedItems = 0;
+        this.phase = nextGoals.isEmpty() ? Phase.CRAFT_START : Phase.PICK_NEXT;
         Debug.chat(String.format(
-                "§b[LitematicaHelper] 开始自动收集 %d 种材料（锁定起点 %.0f, %.0f, %.0f | 半径 %s | 移动: %s）",
+                "§b[LitematicaHelper] 开始自动收集 %d 种原料%s（锁定起点 %.0f, %.0f, %.0f | 半径 %s | 移动: %s）",
                 goals.size(),
+                nextSteps.isEmpty() ? "" : String.format(" + %d 步自动合成", nextSteps.size()),
                 lockedAnchorPos.x,
                 lockedAnchorPos.y,
                 lockedAnchorPos.z,
@@ -371,6 +442,22 @@ public final class MaterialFetchEngine {
             case PACK_CLOSE_WAIT -> tickPackCloseWait();
             case PACK_BREAK_SHULKER -> tickPackBreakShulker();
             case PACK_PICKUP_SHULKER -> tickPackPickupShulker();
+            case DUMP_BARITONE_APPROACH -> tickDumpBaritoneApproach();
+            case DUMP_ROUTE_APPROACH -> tickDumpRouteApproach();
+            case DUMP_OPEN_WAIT -> tickDumpOpenWait();
+            case DUMP_DEPOSIT_ITEMS -> tickDumpDepositItems();
+            case DUMP_CLOSE_WAIT -> tickDumpCloseWait();
+            case CRAFT_START -> tickCraftStart();
+            case CRAFT_OPEN_TABLE_WAIT -> tickCraftOpenTableWait();
+            case CRAFT_FILL_STEP -> tickCraftFillStep();
+            case CRAFT_WAIT_OUTPUT -> tickCraftWaitOutput();
+            case EXTRACT_QS_WAIT_OPEN -> tickExtractQsWaitOpen();
+            case EXTRACT_PLACE_WAIT -> tickExtractPlaceWait();
+            case EXTRACT_OPEN_WAIT -> tickExtractOpenWait();
+            case EXTRACT_MOVE_ITEMS -> tickExtractMoveItems();
+            case EXTRACT_CLOSE_WAIT -> tickExtractCloseWait();
+            case EXTRACT_BREAK_SHULKER -> tickExtractBreakShulker();
+            case EXTRACT_PICKUP_SHULKER -> tickExtractPickupShulker();
             case RETURN_HOME_BARITONE -> tickReturnHomeBaritone();
             case RETURN_HOME_ROUTE -> tickReturnHomeRoute();
             case IDLE, PAUSED_FULL -> {}
@@ -385,7 +472,15 @@ public final class MaterialFetchEngine {
                     PACK_QS_WAIT_OPEN,
                     PACK_OPEN_WAIT,
                     PACK_MOVE_ITEMS,
-                    PACK_CLOSE_WAIT -> true;
+                    PACK_CLOSE_WAIT,
+                    DUMP_OPEN_WAIT,
+                    DUMP_DEPOSIT_ITEMS,
+                    DUMP_CLOSE_WAIT,
+                    CRAFT_OPEN_TABLE_WAIT,
+                    EXTRACT_QS_WAIT_OPEN,
+                    EXTRACT_OPEN_WAIT,
+                    EXTRACT_MOVE_ITEMS,
+                    EXTRACT_CLOSE_WAIT -> true;
             default -> false;
         };
     }
@@ -420,17 +515,23 @@ public final class MaterialFetchEngine {
 
     private void tickPickNextFetch() {
         if (!hasRemainingGoals()) {
+            if (!pendingCraftSteps.isEmpty() || activeCraftStep != null) {
+                phase = Phase.CRAFT_START;
+                return;
+            }
             beginReturnHome();
             return;
         }
         if (module.fetchAutoPackEmptyShulker.get()
                 && countEmptyMainSlots() <= module.fetchReserveEmptySlots.get()
                 && hasPackableCollectedItemsInInv()) {
+            craftingReturnAfterPack = false;
             phase = Phase.PACK_START;
             return;
         }
         if (countEmptyMainSlots() == 0) {
             if (module.fetchAutoPackEmptyShulker.get() && hasPackableCollectedItemsInInv()) {
+                craftingReturnAfterPack = false;
                 phase = Phase.PACK_START;
                 return;
             }
@@ -439,6 +540,10 @@ public final class MaterialFetchEngine {
         }
         ContainerPosition nextChest = findBestNextChest();
         if (nextChest == null) {
+            if (!pendingCraftSteps.isEmpty() || activeCraftStep != null) {
+                phase = Phase.CRAFT_START;
+                return;
+            }
             beginReturnHome();
             return;
         }
@@ -930,7 +1035,7 @@ public final class MaterialFetchEngine {
                 pauseDueToFullInventory("空潜影盒装箱后仍无空余槽位，请手动整理背包");
                 return;
             }
-            phase = Phase.PICK_NEXT;
+            continueAfterPackOrDump();
             return;
         }
         if (placedShulkerPos != null && ShopShulkerPacker.isShulkerBlockAt(mc, placedShulkerPos)) {
@@ -942,7 +1047,7 @@ public final class MaterialFetchEngine {
             return;
         }
         placedShulkerPos = null;
-        phase = Phase.PICK_NEXT;
+        continueAfterPackOrDump();
     }
 
     private void tickPackBreakShulker() {
@@ -968,7 +1073,7 @@ public final class MaterialFetchEngine {
     private void beginPickupDroppedShulker() {
         if (placedShulkerPos == null || !ShopBaritoneCollector.isBaritoneAvailable()) {
             placedShulkerPos = null;
-            phase = Phase.PICK_NEXT;
+            continueAfterPackOrDump();
             return;
         }
         phaseStartTick = mc.level.getGameTime();
@@ -983,13 +1088,637 @@ public final class MaterialFetchEngine {
         if (drop == null) {
             cancelBaritone();
             placedShulkerPos = null;
-            phase = Phase.PICK_NEXT;
+            continueAfterPackOrDump();
             return;
         }
         if (mc.level.getGameTime() >= deadlineTick) {
             cancelBaritone();
             placedShulkerPos = null;
+            continueAfterPackOrDump();
+            return;
+        }
+        setBaritoneGoal(new GoalBlockPos(drop.blockPosition()));
+    }
+
+    private void continueAfterPackOrDump() {
+        if (module.fetchDumpEnabled.get() && hasPackedShulkerToDump()) {
+            ContainerPosition dumpPos = module.getWhitelist().getDumpChest(mc.level.dimension());
+            if (dumpPos != null && SelectionChestFinder.isValidOpenableContainer(mc, dumpPos)) {
+                beginDumpToChest(dumpPos);
+                return;
+            }
+        }
+        resumePostPackPhase();
+    }
+
+    private void resumePostPackPhase() {
+        if (craftingReturnAfterPack) {
+            craftingReturnAfterPack = false;
+            phase = Phase.CRAFT_START;
+        } else {
             phase = Phase.PICK_NEXT;
+        }
+    }
+
+    // ==================== 指定卸货容器存入已装箱潜影盒 ====================
+
+    private boolean hasPackedShulkerToDump() {
+        if (mc.player == null || collectedItemKeys.isEmpty()) {
+            return false;
+        }
+        Inventory inv = mc.player.getInventory();
+        for (int i = 0; i < 36; i++) {
+            if (isPackedCollectedShulker(inv.getItem(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isPackedCollectedShulker(ItemStack stack) {
+        if (!ShopShulkerPacker.isNonEmptyShulkerBox(stack)) {
+            return false;
+        }
+        List<ItemStack> contents = ShopShulkerPacker.readShulkerContents(stack);
+        if (contents.isEmpty()) {
+            return false;
+        }
+        for (ItemStack inside : contents) {
+            if (inside == null || inside.isEmpty()) {
+                continue;
+            }
+            if (!collectedItemKeys.contains(ShopItemMatcher.toCacheKey(inside))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void beginDumpToChest(ContainerPosition dumpPos) {
+        dumpTargetPos = dumpPos;
+        dumpMovedCount = 0;
+        BlockPos blockPos = dumpPos.getFirst().getPos();
+        currentTargetBlock = blockPos;
+        double eyeDistSqr = mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(blockPos));
+        if (eyeDistSqr <= 16.0D) {
+            beginOpenDumpChest(blockPos);
+            return;
+        }
+        Vec3 curPos = mc.player.position();
+        if (module.fetchTravelMode.get() == FetchTravelMode.TELEPORT_THEN_BARITONE) {
+            double maxDist = module.fetchMaxTeleportDistance.get();
+            if (dumpPos.getCenterPosition().distanceToSqr(curPos) <= (maxDist + 6.0D) * (maxDist + 6.0D)) {
+                Vec3 standPos = SelectionChestFinder.findHoverStandPos(mc, blockPos, curPos);
+                if (standPos != null) {
+                    if (RemoteContainerOps.executeDirectTeleport(mc, curPos, standPos, maxDist)) {
+                        RemoteContainerOps.keepAnchoredAtStandPos(mc);
+                        setActiveRoute(TeleportRoute.verifying(mc, standPos, maxDist));
+                        phase = Phase.DUMP_ROUTE_APPROACH;
+                        return;
+                    }
+                    TeleportRoute planned = TeleportRoute.plan(mc, curPos, standPos, maxDist);
+                    if (planned != null) {
+                        setActiveRoute(planned);
+                        phase = Phase.DUMP_ROUTE_APPROACH;
+                        return;
+                    }
+                }
+            }
+        }
+        if (ShopBaritoneCollector.isBaritoneAvailable()) {
+            long now = mc.level.getGameTime();
+            double dist = Math.sqrt(dumpPos.getCenterPosition().distanceToSqr(curPos));
+            phaseStartTick = now;
+            deadlineTick = now + Math.max(200L, (long) (dist * 14.0D));
+            setBaritoneGoal(new GoalNear(blockPos, 3.0D));
+            phase = Phase.DUMP_BARITONE_APPROACH;
+            updateProgress("§b[LitematicaHelper] §d前往卸货容器存入潜影盒...");
+            return;
+        }
+        dumpTargetPos = null;
+        currentTargetBlock = null;
+        resumePostPackPhase();
+    }
+
+    private void tickDumpBaritoneApproach() {
+        if (dumpTargetPos == null || currentTargetBlock == null) {
+            cancelBaritone();
+            resumePostPackPhase();
+            return;
+        }
+        if (mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(currentTargetBlock)) <= 16.0D) {
+            cancelBaritone();
+            beginOpenDumpChest(currentTargetBlock);
+            return;
+        }
+        long now = mc.level.getGameTime();
+        boolean stalled = now - phaseStartTick >= 6L
+                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
+                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        if (now >= deadlineTick || stalled) {
+            cancelBaritone();
+            dumpTargetPos = null;
+            currentTargetBlock = null;
+            resumePostPackPhase();
+        }
+    }
+
+    private void tickDumpRouteApproach() {
+        if (activeRoute == null || dumpTargetPos == null || currentTargetBlock == null) {
+            cancelRoute();
+            dumpTargetPos = null;
+            currentTargetBlock = null;
+            resumePostPackPhase();
+            return;
+        }
+        TeleportRoute.State state = activeRoute.tick();
+        if (state == TeleportRoute.State.RUNNING) {
+            return;
+        }
+        cancelRoute();
+        if (state == TeleportRoute.State.FAILED) {
+            dumpTargetPos = null;
+            currentTargetBlock = null;
+            resumePostPackPhase();
+            return;
+        }
+        beginOpenDumpChest(currentTargetBlock);
+    }
+
+    private void beginOpenDumpChest(BlockPos blockPos) {
+        sawOpenPacket = false;
+        sawContentPacket = false;
+        openedScreenTitle = null;
+        waitTicksLeft = module.fetchResponseTimeoutTicks.get();
+        phase = Phase.DUMP_OPEN_WAIT;
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(blockPos), Direction.UP, blockPos, false);
+        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+    }
+
+    private void tickDumpOpenWait() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+            phase = Phase.DUMP_DEPOSIT_ITEMS;
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            dumpTargetPos = null;
+            currentTargetBlock = null;
+            resumePostPackPhase();
+        }
+    }
+
+    private void tickDumpDepositItems() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu) {
+            packClosePendingTicks = 0;
+            phase = Phase.DUMP_CLOSE_WAIT;
+            return;
+        }
+        int topSize = RemoteContainerOps.countTopSlots(menu);
+        for (int slotIdx = topSize; slotIdx < menu.slots.size(); slotIdx++) {
+            ItemStack st = menu.getSlot(slotIdx).getItem();
+            if (!isPackedCollectedShulker(st)) {
+                continue;
+            }
+            if (!containerHasEmptySlot(menu, topSize)) {
+                break;
+            }
+            mc.gameMode.handleContainerInput(
+                    menu.containerId, slotIdx, 0, ContainerInput.QUICK_MOVE, mc.player);
+            dumpMovedCount++;
+            depositedShulkerCount++;
+            actionCooldown = module.fetchPackDelayTicks.get();
+            return;
+        }
+        packClosePendingTicks = 1;
+        phase = Phase.DUMP_CLOSE_WAIT;
+    }
+
+    private void tickDumpCloseWait() {
+        if (packClosePendingTicks > 0) {
+            packClosePendingTicks--;
+            return;
+        }
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (dumpTargetPos != null && menu != null && menu != mc.player.inventoryMenu) {
+            int topSize = RemoteContainerOps.countTopSlots(menu);
+            if (topSize > 0) {
+                FetchWhitelistStore.writeToChestHistory(mc, dumpTargetPos, menu, topSize, openedScreenTitle);
+            }
+        }
+        RemoteContainerOps.closeSilentContainerIfOpen(mc);
+        if (dumpMovedCount > 0) {
+            updateProgress("§b[LitematicaHelper] §d已存入卸货容器 §a" + depositedShulkerCount + " §d盒");
+        }
+        dumpTargetPos = null;
+        currentTargetBlock = null;
+        resumePostPackPhase();
+    }
+
+    private static boolean containerHasEmptySlot(AbstractContainerMenu menu, int topSize) {
+        for (int i = 0; i < topSize && i < menu.slots.size(); i++) {
+            if (menu.getSlot(i).getItem().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ==================== 二期：工作台 / 2×2 自动递归合成 ====================
+
+    private void tickCraftStart() {
+        if (activeCraftStep == null) {
+            if (pendingCraftSteps.isEmpty()) {
+                beginReturnHome();
+                return;
+            }
+            activeCraftStep = pendingCraftSteps.removeFirst();
+            activeCraftRemaining = Math.max(0, activeCraftStep.craftTimes());
+            exhaustedExtractSlots.clear();
+        }
+        if (activeCraftRemaining <= 0) {
+            activeCraftStep = null;
+            return;
+        }
+        if (activeCraftStep.recipe().fits2x2()) {
+            if (mc.player.containerMenu != mc.player.inventoryMenu) {
+                RemoteContainerOps.closeSilentContainerIfOpen(mc);
+                actionCooldown = 1;
+                return;
+            }
+            phase = Phase.CRAFT_FILL_STEP;
+            return;
+        }
+        // 需要 3×3 工作台：先找附近工作台，找不到再从背包放置
+        BlockPos table = ShopAutoCrafter.findNearbyCraftingTable(mc, badCraftTablePositions);
+        if (table == null) {
+            int tableSlot = ShopAutoCrafter.findCraftingTableInInventory(mc);
+            if (tableSlot < 0) {
+                Debug.chat("§e[LitematicaHelper] 附近无工作台且背包中也没有工作台，跳过剩余 3×3 合成步骤");
+                pendingCraftSteps.clear();
+                activeCraftStep = null;
+                beginReturnHome();
+                return;
+            }
+            BlockHitResult hit = ShopAutoCrafter.findTablePlacement(mc, badCraftTablePositions);
+            if (hit == null) {
+                Debug.chat("§e[LitematicaHelper] 附近找不到可放置工作台的空间，跳过剩余 3×3 合成步骤");
+                pendingCraftSteps.clear();
+                activeCraftStep = null;
+                beginReturnHome();
+                return;
+            }
+            BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
+            if (!ShopAutoCrafter.placeCraftingTable(mc, tableSlot, hit)) {
+                badCraftTablePositions.add(placePos);
+                actionCooldown = 2;
+                return;
+            }
+            placedCraftTablePos = placePos;
+            actionCooldown = 3;
+            return;
+        }
+        if (mc.player.containerMenu != mc.player.inventoryMenu) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            actionCooldown = 1;
+            return;
+        }
+        sawOpenPacket = false;
+        sawContentPacket = false;
+        waitTicksLeft = module.fetchResponseTimeoutTicks.get();
+        phase = Phase.CRAFT_OPEN_TABLE_WAIT;
+        ShopAutoCrafter.openCraftingTable(mc, table);
+    }
+
+    private void tickCraftOpenTableWait() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+            phase = Phase.CRAFT_FILL_STEP;
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            if (placedCraftTablePos != null) {
+                badCraftTablePositions.add(placedCraftTablePos);
+            }
+            Debug.chat("§e[LitematicaHelper] 打开工作台超时，跳过剩余 3×3 合成步骤");
+            pendingCraftSteps.clear();
+            activeCraftStep = null;
+            beginReturnHome();
+        }
+    }
+
+    private void tickCraftFillStep() {
+        if (activeCraftStep == null || activeCraftRemaining <= 0) {
+            activeCraftStep = null;
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        AbstractContainerMenu menu = activeCraftStep.recipe().fits2x2()
+                ? mc.player.inventoryMenu
+                : mc.player.containerMenu;
+        if (!activeCraftStep.recipe().fits2x2() && (menu == null || menu == mc.player.inventoryMenu)) {
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        int gridSize = activeCraftStep.recipe().fits2x2() ? 4 : 9;
+        ItemStack outSample = activeCraftStep.recipe().output();
+        int outPerCraft = Math.max(1, outSample.getCount());
+        if (ShopAutoCrafter.countOutputCapacity(menu, outSample) < outPerCraft) {
+            ShopAutoCrafter.clearCraftingGrid(mc, menu, gridSize);
+            if (!activeCraftStep.recipe().fits2x2()) {
+                RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            }
+            if (module.fetchAutoPackEmptyShulker.get() && hasPackableCollectedItemsInInv()) {
+                craftingReturnAfterPack = true;
+                phase = Phase.PACK_START;
+                return;
+            }
+            pauseDueToFullInventory("合成产物时背包已满且无法装箱");
+            return;
+        }
+        int batch = ShopAutoCrafter.maxCraftableBatches(menu, activeCraftStep, activeCraftRemaining);
+        if (batch <= 0) {
+            // 若随身潜影盒里有缺少的合成原料，先开盒提取再回来继续合成
+            String missingKey = findFirstMissingIngredientKey(menu, activeCraftStep);
+            if (missingKey != null && findCarriedShulkerSlotWithKey(missingKey) >= 0) {
+                ShopAutoCrafter.clearCraftingGrid(mc, menu, gridSize);
+                if (!activeCraftStep.recipe().fits2x2()) {
+                    RemoteContainerOps.closeSilentContainerIfOpen(mc);
+                }
+                startExtractFromCarriedShulker(missingKey, findCarriedShulkerSlotWithKey(missingKey));
+                return;
+            }
+            ShopAutoCrafter.clearCraftingGrid(mc, menu, gridSize);
+            activeCraftStep = null;
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        ShopAutoCrafter.fillCraftingGrid(mc, menu, activeCraftStep, batch);
+        waitTicksLeft = 2;
+        phase = Phase.CRAFT_WAIT_OUTPUT;
+        updateProgress("§b[LitematicaHelper] §a合成 §f"
+                + ShopItemMatcher.displayLabel(outSample)
+                + " §7(本轮 " + (batch * outPerCraft) + " 个)");
+    }
+
+    private void tickCraftWaitOutput() {
+        if (activeCraftStep == null) {
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        if (waitTicksLeft > 0) {
+            waitTicksLeft--;
+            return;
+        }
+        AbstractContainerMenu menu = activeCraftStep.recipe().fits2x2()
+                ? mc.player.inventoryMenu
+                : mc.player.containerMenu;
+        int gridSize = activeCraftStep.recipe().fits2x2() ? 4 : 9;
+        ItemStack result = menu.getSlot(0).getItem();
+        if (!result.isEmpty()) {
+            String outKey = ShopItemMatcher.toCacheKey(result);
+            int before = countPlayerItemInMenu(menu, gridSize + 1, outKey);
+            mc.gameMode.handleContainerInput(
+                    menu.containerId, 0, 0, ContainerInput.QUICK_MOVE, mc.player);
+            int after = countPlayerItemInMenu(menu, gridSize + 1, outKey);
+            int gained = Math.max(0, after - before);
+            int perCraft = Math.max(1, activeCraftStep.recipe().output().getCount());
+            int craftedNow = gained > 0 ? gained : perCraft;
+            totalCraftedItems += craftedNow;
+            collectedItemKeys.add(outKey);
+            activeCraftRemaining = Math.max(0, activeCraftRemaining - Math.max(1, craftedNow / perCraft));
+        } else {
+            ShopAutoCrafter.clearCraftingGrid(mc, menu, gridSize);
+            activeCraftStep = null;
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        ShopAutoCrafter.clearCraftingGrid(mc, menu, gridSize);
+        if (activeCraftRemaining <= 0) {
+            activeCraftStep = null;
+            if (pendingCraftSteps.isEmpty() && !activeCraftStepMatchesOpenMenu()) {
+                RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            }
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        actionCooldown = Math.max(1, module.fetchClickDelayTicks.get());
+        phase = Phase.CRAFT_FILL_STEP;
+    }
+
+    private boolean activeCraftStepMatchesOpenMenu() {
+        return !pendingCraftSteps.isEmpty() && !pendingCraftSteps.getFirst().recipe().fits2x2();
+    }
+
+    @Nullable
+    private String findFirstMissingIngredientKey(AbstractContainerMenu menu, CraftStep step) {
+        List<ItemStack> pattern = step.gridPattern();
+        for (int i = 0; i < pattern.size(); i++) {
+            ItemStack req = pattern.get(i);
+            if (req == null || req.isEmpty()) {
+                continue;
+            }
+            int occ = 0;
+            for (ItemStack other : pattern) {
+                if (other != null && !other.isEmpty() && ShopItemMatcher.sameTradeItem(other, req)) {
+                    occ++;
+                }
+            }
+            if (ShopAutoCrafter.countMatchingInPlayerSlots(menu, req) < occ) {
+                return ShopItemMatcher.toCacheKey(req);
+            }
+        }
+        return null;
+    }
+
+    private int findCarriedShulkerSlotWithKey(String targetKey) {
+        if (mc.player == null || targetKey == null || targetKey.isEmpty()) {
+            return -1;
+        }
+        Inventory inv = mc.player.getInventory();
+        for (int i = 0; i < 36; i++) {
+            if (exhaustedExtractSlots.contains(i)) {
+                continue;
+            }
+            ItemStack st = inv.getItem(i);
+            if (!ShopShulkerPacker.isNonEmptyShulkerBox(st)) {
+                continue;
+            }
+            for (ItemStack inside : ShopShulkerPacker.readShulkerContents(st)) {
+                if (inside != null && !inside.isEmpty() && targetKey.equals(ShopItemMatcher.toCacheKey(inside))) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private void startExtractFromCarriedShulker(String targetKey, int invSlot) {
+        extractTargetKey = targetKey;
+        extractNeededCount = 64;
+        extractMovedCount = 0;
+        exhaustedExtractSlots.add(invSlot);
+        if (module.fetchQuickShulkerEnabled.get()) {
+            QuickShulkerMode qsMode = module.fetchQuickShulkerMode.get();
+            if (quickShulker.canUseMode(qsMode) && quickShulker.tryOpenCarriedShulker(mc, invSlot, qsMode)) {
+                extractUsingQuickShulker = true;
+                sawOpenPacket = false;
+                sawContentPacket = false;
+                waitTicksLeft = module.fetchResponseTimeoutTicks.get();
+                phase = Phase.EXTRACT_QS_WAIT_OPEN;
+                updateProgress("§b[LitematicaHelper] §d快捷开盒提取合成原料...");
+                return;
+            }
+        }
+        extractUsingQuickShulker = false;
+        BlockHitResult hit = ShopShulkerPacker.findPlacementTarget(mc, badPlacePositions);
+        if (hit == null) {
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
+        if (!ShopShulkerPacker.placeFromSlot(mc, invSlot, hit, ShopShulkerPacker::isNonEmptyShulkerBox)) {
+            badPlacePositions.add(placePos);
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        extractShulkerPos = placePos;
+        waitTicksLeft = 15;
+        phase = Phase.EXTRACT_PLACE_WAIT;
+    }
+
+    private void tickExtractQsWaitOpen() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+            phase = Phase.EXTRACT_MOVE_ITEMS;
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            quickShulker.recoverIfOpenFailed(mc);
+            phase = Phase.CRAFT_START;
+        }
+    }
+
+    private void tickExtractPlaceWait() {
+        if (extractShulkerPos == null) {
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        if (ShopShulkerPacker.isShulkerBlockAt(mc, extractShulkerPos)) {
+            sawOpenPacket = false;
+            sawContentPacket = false;
+            waitTicksLeft = module.fetchResponseTimeoutTicks.get();
+            phase = Phase.EXTRACT_OPEN_WAIT;
+            mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, ShopShulkerPacker.openHitResult(extractShulkerPos));
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            badPlacePositions.add(extractShulkerPos);
+            extractShulkerPos = null;
+            phase = Phase.CRAFT_START;
+        }
+    }
+
+    private void tickExtractOpenWait() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+            phase = Phase.EXTRACT_MOVE_ITEMS;
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            shulkerBreakStarted = false;
+            phaseStartTick = mc.level.getGameTime();
+            deadlineTick = phaseStartTick + 160L;
+            phase = Phase.EXTRACT_BREAK_SHULKER;
+        }
+    }
+
+    private void tickExtractMoveItems() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu || extractTargetKey == null) {
+            packClosePendingTicks = 0;
+            phase = Phase.EXTRACT_CLOSE_WAIT;
+            return;
+        }
+        int topSize = RemoteContainerOps.countTopSlots(menu);
+        for (int slotIdx = 0; slotIdx < topSize && slotIdx < menu.slots.size(); slotIdx++) {
+            ItemStack st = menu.getSlot(slotIdx).getItem();
+            if (st.isEmpty() || !extractTargetKey.equals(ShopItemMatcher.toCacheKey(st))) {
+                continue;
+            }
+            if (!playerMenuCanAccept(menu, topSize, st) || extractMovedCount >= extractNeededCount) {
+                break;
+            }
+            mc.gameMode.handleContainerInput(
+                    menu.containerId, slotIdx, 0, ContainerInput.QUICK_MOVE, mc.player);
+            extractMovedCount += st.getCount();
+            actionCooldown = module.fetchClickDelayTicks.get();
+            return;
+        }
+        packClosePendingTicks = 1;
+        phase = Phase.EXTRACT_CLOSE_WAIT;
+    }
+
+    private void tickExtractCloseWait() {
+        if (packClosePendingTicks > 0) {
+            packClosePendingTicks--;
+            return;
+        }
+        RemoteContainerOps.closeSilentContainerIfOpen(mc);
+        if (extractUsingQuickShulker) {
+            extractUsingQuickShulker = false;
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        if (extractShulkerPos != null && ShopShulkerPacker.isShulkerBlockAt(mc, extractShulkerPos)) {
+            shulkerBreakStarted = false;
+            phaseStartTick = mc.level.getGameTime();
+            deadlineTick = phaseStartTick + 160L;
+            phase = Phase.EXTRACT_BREAK_SHULKER;
+            return;
+        }
+        extractShulkerPos = null;
+        phase = Phase.CRAFT_START;
+    }
+
+    private void tickExtractBreakShulker() {
+        if (extractShulkerPos == null || !ShopShulkerPacker.isShulkerBlockAt(mc, extractShulkerPos)) {
+            if (extractShulkerPos != null && ShopBaritoneCollector.isBaritoneAvailable()) {
+                phaseStartTick = mc.level.getGameTime();
+                deadlineTick = phaseStartTick + 120L;
+                phase = Phase.EXTRACT_PICKUP_SHULKER;
+                return;
+            }
+            extractShulkerPos = null;
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        if (mc.level.getGameTime() >= deadlineTick) {
+            extractShulkerPos = null;
+            phase = Phase.CRAFT_START;
+            return;
+        }
+        ShopBaritoneCollector.selectAndEquipBestTool(mc, extractShulkerPos);
+        Direction face = ShopBaritoneCollector.bestBreakFace(mc.player, extractShulkerPos);
+        if (!shulkerBreakStarted) {
+            shulkerBreakStarted = mc.gameMode.startDestroyBlock(extractShulkerPos, face);
+        } else if (!mc.gameMode.continueDestroyBlock(extractShulkerPos, face)) {
+            shulkerBreakStarted = mc.gameMode.startDestroyBlock(extractShulkerPos, face);
+        }
+        ClientUtils.swing(mc.player, InteractionHand.MAIN_HAND);
+    }
+
+    private void tickExtractPickupShulker() {
+        BlockPos anchor = extractShulkerPos != null ? extractShulkerPos : mc.player.blockPosition();
+        ItemEntity drop = ShopBaritoneCollector.findDroppedShulker(mc.level, anchor, 6.0D);
+        if (drop == null || mc.level.getGameTime() >= deadlineTick) {
+            cancelBaritone();
+            extractShulkerPos = null;
+            phase = Phase.CRAFT_START;
             return;
         }
         setBaritoneGoal(new GoalBlockPos(drop.blockPosition()));
@@ -1092,14 +1821,23 @@ public final class MaterialFetchEngine {
             }
         }
         String summary = String.format(
-                "§a[LitematicaHelper] 自动收集完成：收齐 %d 种 / 共取出 %d 个，装箱 %d 盒%s（锁定起点半径 %s）",
+                "§a[LitematicaHelper] 自动收集完成：收齐 %d 种 / 取出 %d 个%s，装箱 %d 盒%s%s（锁定起点半径 %s）",
                 satisfiedTypes,
                 totalCollectedItems,
+                totalCraftedItems > 0 ? String.format("，自动合成 %d 个", totalCraftedItems) : "",
                 packedShulkerCount,
+                depositedShulkerCount > 0 ? String.format("（存入卸货容器 %d 盒）", depositedShulkerCount) : "",
                 shortfallTypes > 0 ? String.format(" | §e仍缺 %d 种 / %d 个", shortfallTypes, shortfallTotal) : "",
                 formatRadius(lockedRadius));
+        boolean openShop = (shortfallTypes > 0 || hadMissingOnStart)
+                && module.fetchOpenShopOnShortfall.get()
+                && sourceMaterialList != null;
+        MaterialListBase listForShop = sourceMaterialList;
         clearAllState();
         progressBar.finish(summary);
+        if (openShop && listForShop != null) {
+            ClientUtils.setScreen(mc, new LitematicaMaterialBuyScreen(ClientUtils.getScreen(mc), listForShop));
+        }
     }
 
     // ==================== 辅助方法 ====================
@@ -1235,6 +1973,21 @@ public final class MaterialFetchEngine {
         goals.clear();
         depletedOrFailed.clear();
         collectedItemKeys.clear();
+        pendingCraftSteps.clear();
+        activeCraftStep = null;
+        activeCraftRemaining = 0;
+        craftingReturnAfterPack = false;
+        placedCraftTablePos = null;
+        badCraftTablePositions.clear();
+        hadMissingOnStart = false;
+        sourceMaterialList = null;
+        extractTargetKey = null;
+        extractUsingQuickShulker = false;
+        extractShulkerPos = null;
+        extractMovedCount = 0;
+        exhaustedExtractSlots.clear();
+        dumpTargetPos = null;
+        dumpMovedCount = 0;
     }
 
     public static String formatRadius(double radius) {

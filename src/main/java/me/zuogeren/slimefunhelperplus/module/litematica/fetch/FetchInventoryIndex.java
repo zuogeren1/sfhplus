@@ -49,6 +49,7 @@ public final class FetchInventoryIndex {
 
     public enum PlanRowKind {
         DIRECT_FETCH,
+        CRAFT_FROM_WAREHOUSE,
         MISSING
     }
 
@@ -63,6 +64,8 @@ public final class FetchInventoryIndex {
         public final int warehouseShulker;
         public final int warehouseContainers;
         public final boolean hasCraftRecipe;
+        @Nullable
+        public final WarehouseCraftPlanner.WarehouseCraftPlan craftPlan;
         public boolean selected;
         public int fetchAmount;
 
@@ -76,7 +79,8 @@ public final class FetchInventoryIndex {
                 int warehouseLoose,
                 int warehouseShulker,
                 int warehouseContainers,
-                boolean hasCraftRecipe) {
+                boolean hasCraftRecipe,
+                @Nullable WarehouseCraftPlanner.WarehouseCraftPlan craftPlan) {
             this.kind = kind;
             this.sample = sample.copyWithCount(1);
             this.cacheKey = cacheKey;
@@ -87,9 +91,18 @@ public final class FetchInventoryIndex {
             this.warehouseShulker = warehouseShulker;
             this.warehouseContainers = warehouseContainers;
             this.hasCraftRecipe = hasCraftRecipe;
+            this.craftPlan = craftPlan;
             int totalWarehouse = warehouseLoose + warehouseShulker;
-            this.fetchAmount = kind == PlanRowKind.DIRECT_FETCH ? Math.min(shortage, totalWarehouse) : 0;
-            this.selected = kind == PlanRowKind.DIRECT_FETCH && this.fetchAmount > 0;
+            if (kind == PlanRowKind.DIRECT_FETCH) {
+                this.fetchAmount = Math.min(shortage, totalWarehouse);
+                this.selected = this.fetchAmount > 0;
+            } else if (kind == PlanRowKind.CRAFT_FROM_WAREHOUSE && craftPlan != null) {
+                this.fetchAmount = Math.max(0, craftPlan.requestedAmount());
+                this.selected = this.fetchAmount > 0 && craftPlan.fullyCovered();
+            } else {
+                this.fetchAmount = 0;
+                this.selected = false;
+            }
         }
 
         public int warehouseTotal() {
@@ -182,6 +195,17 @@ public final class FetchInventoryIndex {
             Vec3 anchorPos,
             double radius,
             boolean includeShulkers) {
+        return buildPlan(mc, whitelist, materialList, anchorPos, radius, includeShulkers, false);
+    }
+
+    public static PlanSnapshot buildPlan(
+            Minecraft mc,
+            FetchWhitelistStore whitelist,
+            @Nullable MaterialListBase materialList,
+            Vec3 anchorPos,
+            double radius,
+            boolean includeShulkers,
+            boolean enableAutoCraft) {
         if (mc == null || mc.level == null || mc.player == null) {
             return new PlanSnapshot(0, 0, 0, 0, List.of());
         }
@@ -202,9 +226,18 @@ public final class FetchInventoryIndex {
 
         MaterialListUtils.updateAvailableCounts(materialList.getMaterialsAll(), mc.player);
         Map<String, ItemStock> stock = buildStockIndex(mc, whitelist, anchorPos, radius, includeShulkers, null);
+        WarehouseCraftPlanner craftPlanner = enableAutoCraft ? new WarehouseCraftPlanner(mc) : null;
         Set<String> craftableKeys = collectCraftableOutputKeys(mc);
 
+        // 先为直取行预留仓库库存，剩余余量再分配给需要自动合成的行，避免同一份原料重复承诺
+        Map<String, Integer> craftPool = new LinkedHashMap<>();
+        for (Map.Entry<String, ItemStock> e : stock.entrySet()) {
+            craftPool.put(e.getKey(), e.getValue().totalCount());
+        }
+
         List<PlanRow> directRows = new ArrayList<>();
+        List<PlanRow> pendingCraftRows = new ArrayList<>();
+        List<PlanRow> craftRows = new ArrayList<>();
         List<PlanRow> missingRows = new ArrayList<>();
         int multiplier = Math.max(1, materialList.getMultiplier());
         List<MaterialListEntry> missing = materialList.getMaterialsMissingOnly(true);
@@ -226,8 +259,12 @@ public final class FetchInventoryIndex {
             int loose = itemStock == null ? 0 : itemStock.looseCount();
             int shulker = itemStock == null ? 0 : itemStock.shulkerCount();
             int containers = itemStock == null ? 0 : itemStock.containerCount();
+            int total = loose + shulker;
             boolean hasRecipe = !cacheKey.isEmpty() && craftableKeys.contains(cacheKey);
-            if (loose + shulker > 0) {
+            if (total > 0) {
+                int reserved = Math.min(shortage, total);
+                int prev = craftPool.getOrDefault(cacheKey, 0);
+                craftPool.put(cacheKey, Math.max(0, prev - reserved));
                 directRows.add(new PlanRow(
                         PlanRowKind.DIRECT_FETCH,
                         sample,
@@ -238,9 +275,10 @@ public final class FetchInventoryIndex {
                         loose,
                         shulker,
                         containers,
-                        hasRecipe));
+                        hasRecipe,
+                        null));
             } else {
-                missingRows.add(new PlanRow(
+                pendingCraftRows.add(new PlanRow(
                         PlanRowKind.MISSING,
                         sample,
                         cacheKey,
@@ -250,15 +288,53 @@ public final class FetchInventoryIndex {
                         0,
                         0,
                         0,
-                        hasRecipe));
+                        hasRecipe,
+                        null));
             }
         }
+
+        for (PlanRow pending : pendingCraftRows) {
+            WarehouseCraftPlanner.WarehouseCraftPlan plan =
+                    (craftPlanner != null && pending.hasCraftRecipe)
+                            ? craftPlanner.plan(pending.sample, pending.cacheKey, pending.shortage, craftPool)
+                            : null;
+            if (plan != null && plan.fullyCovered()) {
+                craftRows.add(new PlanRow(
+                        PlanRowKind.CRAFT_FROM_WAREHOUSE,
+                        pending.sample,
+                        pending.cacheKey,
+                        pending.displayName,
+                        pending.shortage,
+                        pending.availableInInv,
+                        0,
+                        0,
+                        0,
+                        true,
+                        plan));
+            } else {
+                missingRows.add(new PlanRow(
+                        PlanRowKind.MISSING,
+                        pending.sample,
+                        pending.cacheKey,
+                        pending.displayName,
+                        pending.shortage,
+                        pending.availableInInv,
+                        0,
+                        0,
+                        0,
+                        pending.hasCraftRecipe,
+                        plan));
+            }
+        }
+
         directRows.sort(Comparator.comparingInt((PlanRow r) -> r.shortage).reversed());
+        craftRows.sort(Comparator.comparingInt((PlanRow r) -> r.shortage).reversed());
         missingRows.sort(Comparator.comparing((PlanRow r) -> !r.hasCraftRecipe)
                 .thenComparing(Comparator.comparingInt((PlanRow r) -> r.shortage).reversed()));
 
-        List<PlanRow> combined = new ArrayList<>(directRows.size() + missingRows.size());
+        List<PlanRow> combined = new ArrayList<>(directRows.size() + craftRows.size() + missingRows.size());
         combined.addAll(directRows);
+        combined.addAll(craftRows);
         combined.addAll(missingRows);
         return new PlanSnapshot(totalInDim, inRadius.size(), recorded, unrecorded, combined);
     }

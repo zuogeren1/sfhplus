@@ -355,8 +355,18 @@
   "litematica-helper.fetch.max-teleport-distance.tooltips": "Maximum single teleport distance (blocks) in packet teleport mode",
   "litematica-helper.fetch.fetch-shulker-boxes": "Read & Fetch Shulker Boxes",
   "litematica-helper.fetch.fetch-shulker-boxes.tooltips": "Include contents of shulker boxes stored inside warehouse containers and withdraw whole boxes when loose stacks are insufficient",
+  "litematica-helper.fetch.auto-craft": "Auto Recursive Crafting",
+  "litematica-helper.fetch.auto-craft.tooltips": "Expand recipes up to 4 levels deep when warehouse stock has ingredients, fetch raw items, and craft at a table or 2x2 grid",
+  "litematica-helper.fetch.open-shop-on-shortfall": "Open Shop Fill on Shortfall",
+  "litematica-helper.fetch.open-shop-on-shortfall.tooltips": "Automatically open the Shop Fill screen after fetching/crafting finishes if materials are still missing",
   "litematica-helper.fetch.auto-pack-empty-shulker": "Auto Pack Empty Shulker Boxes",
   "litematica-helper.fetch.auto-pack-empty-shulker.tooltips": "Pack collected items into carried empty shulker boxes when inventory gets full; pause when out of empty boxes",
+  "litematica-helper.fetch.dump-enabled": "Auto Deposit Full Boxes to Dump Container",
+  "litematica-helper.fetch.dump-enabled.tooltips": "Deposit packed shulker boxes into the designated dump container after each pack cycle",
+  "litematica-helper.fetch.set-dump-chest-hotkey": "Set Dump Container Hotkey",
+  "litematica-helper.fetch.set-dump-chest-hotkey.tooltips": "Aim at a container and press to set it as this server+dimension dump container",
+  "litematica-helper.fetch.clear-dump-chest-hotkey": "Clear Dump Container Hotkey",
+  "litematica-helper.fetch.clear-dump-chest-hotkey.tooltips": "Clear the designated dump container for this dimension",
   "litematica-helper.fetch.quick-shulker-enabled": "QuickShulker Integration",
   "litematica-helper.fetch.quick-shulker-enabled.tooltips": "Open carried empty shulker boxes silently to pack items; falls back to place-pack-break when unavailable",
   "litematica-helper.fetch.quick-shulker-mode": "QuickShulker Open Mode",
@@ -459,5 +469,6 @@
   "message.command.litematicahelper.resume.help": "Resume fetching after pausing on full inventory",
   "message.command.litematicahelper.stop.help": "Stop the running fetch or scan task",
   "message.command.litematicahelper.status.help": "Show current task state, locked anchor, and radius",
-  "message.command.litematicahelper.buy.help": "Open the Shop Fill screen for the selected schematic"
+  "message.command.litematicahelper.buy.help": "Open the Shop Fill screen for the selected schematic",
+  "message.command.litematicahelper.dump.help": "Manage dump container: set (crosshair) / clear / status"
 }

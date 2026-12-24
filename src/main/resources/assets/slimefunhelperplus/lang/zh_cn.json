@@ -355,8 +355,18 @@
   "litematica-helper.fetch.max-teleport-distance.tooltips": "包传送模式下允许单次传送的最大距离（格）",
   "litematica-helper.fetch.fetch-shulker-boxes": "读取并整盒取出潜影盒",
   "litematica-helper.fetch.fetch-shulker-boxes.tooltips": "统计库存时包含容器里的潜影盒内容，散装不足时可整盒取走",
+  "litematica-helper.fetch.auto-craft": "自动递归合成",
+  "litematica-helper.fetch.auto-craft.tooltips": "仓库无成品但原料充足时，自动展开配方树去仓库取料并找/放工作台合成（最多 4 层）",
+  "litematica-helper.fetch.open-shop-on-shortfall": "仍缺时自动打开商店补全",
+  "litematica-helper.fetch.open-shop-on-shortfall.tooltips": "自动收集与合成结束后若仍有缺料，自动弹出商店补购界面以便补齐剩余材料",
   "litematica-helper.fetch.auto-pack-empty-shulker": "满包自动装入空潜影盒",
   "litematica-helper.fetch.auto-pack-empty-shulker.tooltips": "背包快满时自动把本次收集到的材料装入随身空潜影盒，空盒用完暂停提醒",
+  "litematica-helper.fetch.dump-enabled": "满盒自动存入卸货容器",
+  "litematica-helper.fetch.dump-enabled.tooltips": "开启后每次装满并回收潜影盒时，自动前往已设置的卸货容器存入",
+  "litematica-helper.fetch.set-dump-chest-hotkey": "设置卸货容器热键",
+  "litematica-helper.fetch.set-dump-chest-hotkey.tooltips": "准星对准容器方块按下，将其设为当前服务器+维度的卸货容器",
+  "litematica-helper.fetch.clear-dump-chest-hotkey": "清除卸货容器热键",
+  "litematica-helper.fetch.clear-dump-chest-hotkey.tooltips": "清除当前维度已设置的卸货容器",
   "litematica-helper.fetch.quick-shulker-enabled": "快捷潜影盒联动",
   "litematica-helper.fetch.quick-shulker-enabled.tooltips": "开启后直接从背包静默打开随身空潜影盒装箱；未安装或失败时自动回退放地装完挖回",
   "litematica-helper.fetch.quick-shulker-mode": "快捷潜影盒打开模式",
@@ -459,5 +469,6 @@
   "message.command.litematicahelper.resume.help": "从满包暂停状态恢复自动收集",
   "message.command.litematicahelper.stop.help": "停止当前自动收集或扫描任务",
   "message.command.litematicahelper.status.help": "查看当前任务状态、锁定起点坐标与半径",
-  "message.command.litematicahelper.buy.help": "打开当前选中投影的商店补全界面"
+  "message.command.litematicahelper.buy.help": "打开当前选中投影的商店补全界面",
+  "message.command.litematicahelper.dump.help": "管理卸货容器：set（准星设置）/ clear / status"
 }

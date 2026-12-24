@@ -85,13 +85,15 @@ public final class FetchWhitelistStore {
     }
 
     private static final class StoredFile {
-        int version = 1;
+        int version = 2;
         Map<String, List<StoredEntry>> servers = new LinkedHashMap<>();
+        Map<String, Map<String, StoredEntry>> dumpChests = new LinkedHashMap<>();
     }
 
     private final Path filePath;
     private final Path legacyFilePath;
     private final Map<String, Map<ResourceKey<Level>, Set<ContainerPosition>>> cache = new LinkedHashMap<>();
+    private final Map<String, Map<ResourceKey<Level>, ContainerPosition>> dumpCache = new LinkedHashMap<>();
     private boolean loaded = false;
 
     public FetchWhitelistStore() {
@@ -117,6 +119,7 @@ public final class FetchWhitelistStore {
         }
         loaded = true;
         cache.clear();
+        dumpCache.clear();
         Path readPath = Files.exists(filePath) ? filePath : legacyFilePath;
         if (!Files.exists(readPath)) {
             return;
@@ -124,22 +127,40 @@ public final class FetchWhitelistStore {
         try {
             String raw = Files.readString(readPath, StandardCharsets.UTF_8);
             StoredFile data = GSON.fromJson(raw, StoredFile.class);
-            if (data == null || data.servers == null) {
+            if (data == null) {
                 return;
             }
-            for (Map.Entry<String, List<StoredEntry>> serverEntry : data.servers.entrySet()) {
-                String serverKey = serverEntry.getKey();
-                if (serverKey == null || serverKey.isBlank() || serverEntry.getValue() == null) {
-                    continue;
-                }
-                Map<ResourceKey<Level>, Set<ContainerPosition>> dimMap =
-                        cache.computeIfAbsent(serverKey, k -> new LinkedHashMap<>());
-                for (StoredEntry item : serverEntry.getValue()) {
-                    ContainerPosition pos = item == null ? null : item.toContainerPosition();
-                    if (pos == null) {
+            if (data.servers != null) {
+                for (Map.Entry<String, List<StoredEntry>> serverEntry : data.servers.entrySet()) {
+                    String serverKey = serverEntry.getKey();
+                    if (serverKey == null || serverKey.isBlank() || serverEntry.getValue() == null) {
                         continue;
                     }
-                    dimMap.computeIfAbsent(pos.world(), k -> new LinkedHashSet<>()).add(pos);
+                    Map<ResourceKey<Level>, Set<ContainerPosition>> dimMap =
+                            cache.computeIfAbsent(serverKey, k -> new LinkedHashMap<>());
+                    for (StoredEntry item : serverEntry.getValue()) {
+                        ContainerPosition pos = item == null ? null : item.toContainerPosition();
+                        if (pos == null) {
+                            continue;
+                        }
+                        dimMap.computeIfAbsent(pos.world(), k -> new LinkedHashSet<>()).add(pos);
+                    }
+                }
+            }
+            if (data.dumpChests != null) {
+                for (Map.Entry<String, Map<String, StoredEntry>> serverEntry : data.dumpChests.entrySet()) {
+                    String serverKey = serverEntry.getKey();
+                    if (serverKey == null || serverKey.isBlank() || serverEntry.getValue() == null) {
+                        continue;
+                    }
+                    Map<ResourceKey<Level>, ContainerPosition> dimMap =
+                            dumpCache.computeIfAbsent(serverKey, k -> new LinkedHashMap<>());
+                    for (StoredEntry item : serverEntry.getValue().values()) {
+                        ContainerPosition pos = item == null ? null : item.toContainerPosition();
+                        if (pos != null) {
+                            dimMap.put(pos.world(), pos);
+                        }
+                    }
                 }
             }
         } catch (Exception e) {
@@ -160,6 +181,15 @@ public final class FetchWhitelistStore {
                 }
                 if (!list.isEmpty()) {
                     data.servers.put(serverEntry.getKey(), list);
+                }
+            }
+            for (Map.Entry<String, Map<ResourceKey<Level>, ContainerPosition>> serverEntry : dumpCache.entrySet()) {
+                Map<String, StoredEntry> map = new LinkedHashMap<>();
+                for (Map.Entry<ResourceKey<Level>, ContainerPosition> dimEntry : serverEntry.getValue().entrySet()) {
+                    map.put(dimEntry.getKey().identifier().toString(), new StoredEntry(dimEntry.getValue()));
+                }
+                if (!map.isEmpty()) {
+                    data.dumpChests.put(serverEntry.getKey(), map);
                 }
             }
             Files.writeString(filePath, GSON.toJson(data), StandardCharsets.UTF_8);
@@ -300,6 +330,41 @@ public final class FetchWhitelistStore {
         }
         if (set.isEmpty()) {
             dimMap.remove(pos.world());
+        }
+        saveToDisk();
+        return true;
+    }
+
+    @Nullable
+    public synchronized ContainerPosition getDumpChest(@Nullable ResourceKey<Level> dimension) {
+        ensureLoaded();
+        if (dimension == null) {
+            return null;
+        }
+        Map<ResourceKey<Level>, ContainerPosition> dimMap = dumpCache.get(currentServerKey());
+        return dimMap == null ? null : dimMap.get(dimension);
+    }
+
+    public synchronized void setDumpChest(@Nullable ContainerPosition pos) {
+        ensureLoaded();
+        if (pos == null) {
+            return;
+        }
+        dumpCache.computeIfAbsent(currentServerKey(), k -> new LinkedHashMap<>()).put(pos.world(), pos);
+        saveToDisk();
+    }
+
+    public synchronized boolean clearDumpChest(@Nullable ResourceKey<Level> dimension) {
+        ensureLoaded();
+        if (dimension == null) {
+            return false;
+        }
+        Map<ResourceKey<Level>, ContainerPosition> dimMap = dumpCache.get(currentServerKey());
+        if (dimMap == null || dimMap.remove(dimension) == null) {
+            return false;
+        }
+        if (dimMap.isEmpty()) {
+            dumpCache.remove(currentServerKey());
         }
         saveToDisk();
         return true;
