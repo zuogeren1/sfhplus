@@ -8,6 +8,7 @@ import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import java.util.List;
 import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.module.litematica.fetch.MaterialFetchScreen;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialBuyScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -57,5 +58,16 @@ public abstract class LitematicaMaterialListMixin
                 (b, mouseButton) -> ClientUtils.setScreen(
                         Minecraft.getInstance(),
                         new LitematicaMaterialBuyScreen(this, this.materialList)));
+
+        String fetchLabel = Component.translatable("sfhplus.litematica.button.litefetch").getString();
+        String fetchHover = Component.translatable("sfhplus.litematica.button.litefetch.tooltip").getString();
+        int fetchW = this.getStringWidth(fetchLabel) + 12;
+        int fetchX = Math.max(12, btnX - fetchW - 4);
+        ButtonGeneric fetchButton = new ButtonGeneric(fetchX, btnY, fetchW, 20, fetchLabel, fetchHover);
+        this.addButton(
+                fetchButton,
+                (b, mouseButton) -> ClientUtils.setScreen(
+                        Minecraft.getInstance(),
+                        new MaterialFetchScreen(this, this.materialList)));
     }
 }

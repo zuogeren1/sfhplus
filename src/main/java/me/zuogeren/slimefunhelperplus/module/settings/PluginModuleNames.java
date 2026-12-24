@@ -70,11 +70,11 @@ public final class PluginModuleNames {
                     "ShopHelper",
                     "商店助手"),
             new ModuleNameSpec(
-                    "PrinterRemoteRestock",
-                    "module-toggle.printer-remote-restock.enable",
-                    "printer-remote-restock.enable",
-                    "PrinterRemoteRestock",
-                    "打印远程补货"),
+                    "LitematicaHelper",
+                    "module-toggle.litematica-helper.enable",
+                    "litematica-helper.enable",
+                    "LitematicaHelper",
+                    "投影助手"),
             new ModuleNameSpec(
                     "AutoBeeydFarm",
                     "module-toggle.auto-beeyd-farm.enable",

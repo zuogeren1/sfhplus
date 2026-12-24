@@ -15,7 +15,7 @@ import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
 import me.zuogeren.slimefunhelperplus.module.friendwine.FriendWine;
 import me.zuogeren.slimefunhelperplus.module.hotbar.HotbarModule;
-import me.zuogeren.slimefunhelperplus.module.litematica.restock.PrinterRemoteRestockModule;
+import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.locator.LocatorTrackModule;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.settings.PluginSettingsModule;
@@ -86,12 +86,10 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Tasks", ShopHelperModule::new);
         // 后台挂机小号：同进程独立轻量协议连接，支持离线/IAS 正版账号、自动重连与进服命令
         registerInto(context, "Tasks", AfkBotModule::new);
-        // 打印远程补货：Litematica-Printer 缺料时从木棍选区缓存容器包传送取物（仅在安装投影与打印机时注册）
+        // 投影助手：统一托管自动收集、打印远程补货（需打印机）与投影商店补全入口（需安装 Litematica 与 MaLiLib）
         FabricLoader loader = FabricLoader.getInstance();
-        if (loader.isModLoaded("litematica")
-                && loader.isModLoaded("malilib")
-                && loader.isModLoaded("litematica-printer")) {
-            registerInto(context, "Tasks", PrinterRemoteRestockModule::new);
+        if (loader.isModLoaded("litematica") && loader.isModLoaded("malilib")) {
+            registerInto(context, "Tasks", LitematicaHelperModule::new);
         }
         // 收藏分组：聚合视图，自动出现在原版 ClickGui 与 NewClickGui
         context.modules()

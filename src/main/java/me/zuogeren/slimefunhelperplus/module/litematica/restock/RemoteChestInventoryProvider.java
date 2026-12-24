@@ -4,6 +4,7 @@ import me.aleksilassila.litematica.printer.integration.inventory.InventoryProvid
 import me.aleksilassila.litematica.printer.integration.inventory.MaterialRequest;
 import me.aleksilassila.litematica.printer.integration.inventory.MaterialReservation;
 import me.aleksilassila.litematica.printer.printer.action.ActionPort;
+import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -20,8 +21,9 @@ public final class RemoteChestInventoryProvider implements InventoryProvider {
 
     @Nullable
     private RemoteChestRestockEngine engine() {
-        PrinterRemoteRestockModule mod = PrinterRemoteRestockModule.INSTANCE;
-        return mod != null ? mod.getEngine() : null;
+        LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
+        RestockRuntime rt = mod != null ? mod.getRestockRuntime() : null;
+        return rt != null ? rt.getEngine() : null;
     }
 
     @Override
@@ -31,9 +33,9 @@ public final class RemoteChestInventoryProvider implements InventoryProvider {
 
     @Override
     public boolean supports(MaterialRequest request) {
-        PrinterRemoteRestockModule mod = PrinterRemoteRestockModule.INSTANCE;
+        LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
         return mod != null
-                && mod.isActive()
+                && mod.isRestockActive()
                 && !request.hasCustomComponents()
                 && request.source() != MaterialRequest.Source.PICK_BLOCK;
     }

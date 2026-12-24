@@ -21,6 +21,7 @@ import me.matl114.managers.Tasks;
 import me.matl114.utils.Debug;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
+import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopHelperModule;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
@@ -269,6 +270,9 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 ? Map.of()
                 : new LinkedHashMap<>(nearbyChestExcluded);
         this.scannedChestContainerCount = Math.max(0, scannedChestContainerCount);
+        if (LitematicaHelperModule.INSTANCE != null) {
+            this.onlyMissingMaterials = LitematicaHelperModule.INSTANCE.shopOnlyMissingDefault.get();
+        }
         loadMissingEntries();
     }
 

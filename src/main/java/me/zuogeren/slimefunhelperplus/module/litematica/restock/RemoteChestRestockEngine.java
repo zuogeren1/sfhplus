@@ -13,6 +13,7 @@ import me.aleksilassila.litematica.printer.printer.action.ActionPort;
 import me.matl114.events.Event;
 import me.matl114.hacks.MovTasks;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.FetchCandidate;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.IntBox;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.ReturnCandidate;
@@ -73,7 +74,8 @@ public final class RemoteChestRestockEngine {
     }
 
     private final Minecraft mc = Minecraft.getInstance();
-    private final PrinterRemoteRestockModule module;
+    private final LitematicaHelperModule module;
+    private final RestockRuntime runtime;
     private final WithdrawnItemLedger ledger = new WithdrawnItemLedger();
     private final Map<ContainerPosition, Long> chestCooldowns = new HashMap<>();
     private final ChatProgressBar progressBar = new ChatProgressBar("sfhplus:printer_remote_restock");
@@ -126,8 +128,9 @@ public final class RemoteChestRestockEngine {
     private long progressBarExpireTick = Long.MIN_VALUE;
     private long lastAdvancementTick = Long.MIN_VALUE;
 
-    public RemoteChestRestockEngine(PrinterRemoteRestockModule module) {
+    public RemoteChestRestockEngine(LitematicaHelperModule module, RestockRuntime runtime) {
         this.module = module;
+        this.runtime = runtime;
     }
 
     public boolean isBusy() {
@@ -215,7 +218,7 @@ public final class RemoteChestRestockEngine {
         pruneExpiredCooldowns(now);
 
         if (phase != Phase.IDLE) {
-            if (!module.isActive() || !isPrinterWorkSwitchOn()) {
+            if (!runtime.isActive() || !isPrinterWorkSwitchOn()) {
                 abortAndReturnHome();
                 return;
             }
@@ -257,7 +260,7 @@ public final class RemoteChestRestockEngine {
         if (mc.player == null || mc.level == null || mc.gameMode == null) {
             return unavailable(request);
         }
-        if (!module.isActive() || !isPrinterWorkSwitchOn() || module.getScanner().isRunning()) {
+        if (!runtime.isActive() || !isPrinterWorkSwitchOn() || runtime.getScanner().isRunning()) {
             return unavailable(request);
         }
         if (request.source() == MaterialRequest.Source.PICK_BLOCK || request.hasCustomComponents()) {
@@ -289,19 +292,19 @@ public final class RemoteChestRestockEngine {
 
         long now = currentGameTick();
         boolean allowShulker = !request.emptyShulkerOnly()
-                && module.fetchShulkerBoxes.get()
+                && module.restockFetchShulkerBoxes.get()
                 && isQuickShulkerEnabled();
         if (allowShulker && hasCarriedShulkerContaining(mc.player.getInventory(), request)) {
             // 背包里已经带着含目标材料的潜影盒，不再重复从箱子搬运新盒子
             allowShulker = false;
         }
 
-        double maxDist = module.maxTeleportDistance.get();
+        double maxDist = module.restockMaxTeleportDistance.get();
         List<FetchCandidate> candidates = SelectionChestFinder.findFetchCandidates(
-                mc, module.getCache(), request, boxes, maxDist, allowShulker, chestCooldowns, now);
+                mc, runtime.getCache(), request, boxes, maxDist, allowShulker, chestCooldowns, now);
         if (candidates.isEmpty()) {
             if (SelectionChestFinder.hasOutOfRangeMatch(
-                    mc, module.getCache(), request, boxes, maxDist, allowShulker)) {
+                    mc, runtime.getCache(), request, boxes, maxDist, allowShulker)) {
                 showThrottledNotice(
                         now,
                         "§e[RemoteRestock] §7"
@@ -314,10 +317,10 @@ public final class RemoteChestRestockEngine {
         }
 
         int freeSlots = countEmptyMainSlots(mc.player.getInventory());
-        int reserve = module.reserveEmptySlots.get();
+        int reserve = module.restockReserveEmptySlots.get();
         boolean needSwapSpace = (freeSlots - reserve) < 1;
         if (needSwapSpace) {
-            if (!module.swapWithLruOnFull.get()
+            if (!module.restockSwapWithLruOnFull.get()
                     || !prepareLruReturnPlan(request, boxes, maxDist, now)) {
                 showThrottledNotice(
                         now,
@@ -343,7 +346,7 @@ public final class RemoteChestRestockEngine {
         this.departedFromAnchor = false;
         this.attemptsRemaining = MAX_CHEST_TRIES_PER_REQUEST;
         this.cooldownTicksLeft = 0;
-        if (module.lockCameraOnRestock.get()) {
+        if (module.restockLockCameraOnRestock.get()) {
             RestockCameraLock.lock(mc.player.getEyePosition());
         }
 
@@ -378,7 +381,7 @@ public final class RemoteChestRestockEngine {
         if (activeRequest == null || activeRequest.token() != request.token() || phase == Phase.IDLE) {
             return unavailable(request);
         }
-        if (mc.player == null || mc.level == null || !module.isActive() || !isPrinterWorkSwitchOn()) {
+        if (mc.player == null || mc.level == null || !runtime.isActive() || !isPrinterWorkSwitchOn()) {
             abortAndReturnHome();
             return new MaterialReservation(request.token(), MaterialReservation.State.CANCELLED);
         }
@@ -435,18 +438,18 @@ public final class RemoteChestRestockEngine {
             return;
         }
         int freeSlots = countEmptyMainSlots(mc.player.getInventory());
-        int reserve = module.reserveEmptySlots.get();
+        int reserve = module.restockReserveEmptySlots.get();
         if ((freeSlots - reserve) < 1) {
             if (!returnQueue.isEmpty() && pendingReturnEntry != null) {
                 if (startNextReturnLeg(now)) {
                     return;
                 }
             }
-            if (module.swapWithLruOnFull.get()
+            if (module.restockSwapWithLruOnFull.get()
                     && prepareLruReturnPlan(
                             activeRequest,
                             activeSelectionBoxes,
-                            module.maxTeleportDistance.get(),
+                            module.restockMaxTeleportDistance.get(),
                             now)
                     && startNextReturnLeg(now)) {
                 return;
@@ -480,7 +483,7 @@ public final class RemoteChestRestockEngine {
         }
 
         int topSize = RemoteContainerOps.countTopSlots(menu);
-        RemoteContainerOps.updateContainerCache(module.getCache(), currentTargetChest, menu, topSize);
+        RemoteContainerOps.updateContainerCache(runtime.getCache(), currentTargetChest, menu, topSize);
 
         SimpleContainer topSnapshot = RemoteContainerOps.snapshotTop(menu, topSize);
         if (!SelectionChestFinder.hasRoomFor(topSnapshot, pendingReturnEntry.item)) {
@@ -509,7 +512,7 @@ public final class RemoteChestRestockEngine {
         int afterTotal = WithdrawnItemLedger.countMainInventoryItem(
                 mc.player.getInventory(), pendingReturnEntry.item);
         int deposited = Math.max(0, beforeTotal - afterTotal);
-        RemoteContainerOps.updateContainerCache(module.getCache(), currentTargetChest, menu, topSize);
+        RemoteContainerOps.updateContainerCache(runtime.getCache(), currentTargetChest, menu, topSize);
         if (deposited > 0) {
             ledger.recordReturned(mc, pendingReturnEntry.item, deposited);
         } else {
@@ -547,7 +550,7 @@ public final class RemoteChestRestockEngine {
         }
 
         int topSize = RemoteContainerOps.countTopSlots(menu);
-        RemoteContainerOps.updateContainerCache(module.getCache(), currentTargetChest, menu, topSize);
+        RemoteContainerOps.updateContainerCache(runtime.getCache(), currentTargetChest, menu, topSize);
 
         int freeSlots = countEmptyMainSlots(mc.player.getInventory());
         int allowedStacks = computeAllowedFetchStacks(freeSlots, activeRequest);
@@ -585,7 +588,7 @@ public final class RemoteChestRestockEngine {
                 }
             }
         } else if (!activeRequest.emptyShulkerOnly()
-                && module.fetchShulkerBoxes.get()
+                && module.restockFetchShulkerBoxes.get()
                 && isQuickShulkerEnabled()) {
             for (int i = 0; i < topSize; i++) {
                 ItemStack stack = menu.getSlot(i).getItem();
@@ -604,7 +607,7 @@ public final class RemoteChestRestockEngine {
             }
         }
 
-        RemoteContainerOps.updateContainerCache(module.getCache(), currentTargetChest, menu, topSize);
+        RemoteContainerOps.updateContainerCache(runtime.getCache(), currentTargetChest, menu, topSize);
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
 
         if (!fetchedAny) {
@@ -642,7 +645,7 @@ public final class RemoteChestRestockEngine {
                 mc, item -> request.accepts(item));
         for (WithdrawnItemLedger.Entry entry : lru) {
             List<ReturnCandidate> chests = SelectionChestFinder.findReturnCandidates(
-                    mc, module.getCache(), entry.item, entry.originChest, boxes, maxDist, chestCooldowns, now);
+                    mc, runtime.getCache(), entry.item, entry.originChest, boxes, maxDist, chestCooldowns, now);
             if (!chests.isEmpty()) {
                 this.pendingReturnEntry = entry;
                 this.returnQueue.clear();
@@ -660,14 +663,14 @@ public final class RemoteChestRestockEngine {
             return false;
         }
         return prepareLruReturnPlan(
-                activeRequest, activeSelectionBoxes, module.maxTeleportDistance.get(), now);
+                activeRequest, activeSelectionBoxes, module.restockMaxTeleportDistance.get(), now);
     }
 
     private boolean startNextReturnLeg(long now) {
         if (mc.player == null || anchorPos == null) {
             return false;
         }
-        double maxDist = module.maxTeleportDistance.get();
+        double maxDist = module.restockMaxTeleportDistance.get();
         Vec3 fromPos = mc.player.position();
         boolean failedAny = false;
         while (!returnQueue.isEmpty()) {
@@ -709,7 +712,7 @@ public final class RemoteChestRestockEngine {
         if (mc.player == null || anchorPos == null) {
             return false;
         }
-        double maxDist = module.maxTeleportDistance.get();
+        double maxDist = module.restockMaxTeleportDistance.get();
         Vec3 fromPos = mc.player.position();
         boolean failedAny = false;
         while (!fetchQueue.isEmpty() && attemptsRemaining > 0) {
@@ -811,7 +814,7 @@ public final class RemoteChestRestockEngine {
             return;
         }
         resetWaitFlags();
-        waitTicksLeft = module.responseTimeoutTicks.get();
+        waitTicksLeft = module.restockResponseTimeoutTicks.get();
         if (currentLegKind == LegKind.RETURN) {
             phase = Phase.RETURNING_WAIT_CONTENT;
             String returnItemName = pendingReturnEntry != null
@@ -853,7 +856,7 @@ public final class RemoteChestRestockEngine {
         }
         standRetries++;
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
-        return beginRouteToContainer(module.maxTeleportDistance.get());
+        return beginRouteToContainer(module.restockMaxTeleportDistance.get());
     }
 
     private void failCurrentLeg(long now, String message) {
@@ -896,7 +899,7 @@ public final class RemoteChestRestockEngine {
                 return;
             }
             Vec3 from = mc.player.position();
-            double maxDist = Math.max(200.0, module.maxTeleportDistance.get());
+            double maxDist = Math.max(200.0, module.restockMaxTeleportDistance.get());
             if (from.distanceToSqr(home) <= 1.0E-4) {
                 RemoteContainerOps.alignAndAnchor(mc, home);
                 homeRouteTarget = null;
@@ -967,13 +970,13 @@ public final class RemoteChestRestockEngine {
     }
 
     private int computeAllowedFetchStacks(int freeSlots, MaterialRequest request) {
-        int reserve = module.reserveEmptySlots.get();
+        int reserve = module.restockReserveEmptySlots.get();
         int usableFreeSlots = Math.max(0, freeSlots - reserve);
         if (usableFreeSlots <= 0) {
             return 0;
         }
-        int baseMax = Math.min(module.maxStacksPerFetch.get(), usableFreeSlots);
-        if (!module.dynamicRenderLayerFetch.get()
+        int baseMax = Math.min(module.restockMaxStacksPerFetch.get(), usableFreeSlots);
+        if (!module.restockDynamicRenderLayerFetch.get()
                 || freeSlots <= 10
                 || request.emptyShulkerOnly()
                 || request.hasCustomComponents()) {
@@ -1080,7 +1083,7 @@ public final class RemoteChestRestockEngine {
         if (pos == null) {
             return;
         }
-        long ticks = Math.max(20L, module.retryCooldownSeconds.get() * 20L);
+        long ticks = Math.max(20L, module.restockRetryCooldownSeconds.get() * 20L);
         chestCooldowns.put(pos, nowTick + ticks);
     }
 

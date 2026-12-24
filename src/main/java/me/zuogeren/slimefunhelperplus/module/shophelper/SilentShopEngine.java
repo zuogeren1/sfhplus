@@ -25,7 +25,7 @@ import me.matl114.hacks.utils.move.goal.IPathGoal;
 import me.matl114.hooks.BaritoneHooks;
 import me.matl114.managers.Tasks;
 import me.matl114.utils.Debug;
-import me.zuogeren.slimefunhelperplus.module.litematica.restock.PrinterRemoteRestockModule;
+import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.DynamicShopAdapter;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopAdapter;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopClickStep;
@@ -4676,9 +4676,8 @@ public final class SilentShopEngine {
     }
 
     private static boolean isOtherModuleContainerBusy() {
-        PrinterRemoteRestockModule restock = PrinterRemoteRestockModule.INSTANCE;
-        return restock != null
-                && (restock.getEngine().isBusy() || restock.getScanner().isRunning());
+        LitematicaHelperModule helper = LitematicaHelperModule.INSTANCE;
+        return helper != null && helper.isAnyContainerTaskBusy();
     }
 
     public static boolean isVanillaContainerTitle(@Nullable Component title, @Nullable String rawTitle) {

@@ -14,6 +14,7 @@ import me.matl114.hooks.BaritoneHooks;
 import me.matl114.hacks.utils.move.goal.GoalBlockPos;
 import me.matl114.hacks.utils.move.goal.GoalNear;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.IntBox;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopBaritoneCollector;
 import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
@@ -62,7 +63,8 @@ public final class SelectionContainerScanner {
     }
 
     private final Minecraft mc = Minecraft.getInstance();
-    private final PrinterRemoteRestockModule module;
+    private final LitematicaHelperModule module;
+    private final RestockRuntime runtime;
     private final ChatProgressBar progressBar = new ChatProgressBar("sfhplus:selection_scan");
     private final BaritonePathGuard baritoneGuard = new BaritonePathGuard();
     private final List<ContainerPosition> remaining = new ArrayList<>();
@@ -104,8 +106,9 @@ public final class SelectionContainerScanner {
     private Vec3 routeBackTarget;
     private int routeBackDelay;
 
-    public SelectionContainerScanner(PrinterRemoteRestockModule module) {
+    public SelectionContainerScanner(LitematicaHelperModule module, RestockRuntime runtime) {
         this.module = module;
+        this.runtime = runtime;
     }
 
     public boolean isRunning() {
@@ -117,12 +120,12 @@ public final class SelectionContainerScanner {
         if (mc.level == null) {
             return false;
         }
-        if (isRunning() || module.getEngine().isBusy()) {
+        if (isRunning() || runtime.getEngine().isBusy()) {
             progressBar.finish("§e[RemoteRestock] 正在执行扫盒或远程补货，请先停止后再清空缓存");
             return true;
         }
-        int removed = module.getCache().clearDimension(mc.level.dimension());
-        module.getEngine().clearCacheState();
+        int removed = runtime.getCache().clearDimension(mc.level.dimension());
+        runtime.getEngine().clearCacheState();
         progressBar.finish(
                 removed > 0
                         ? "§a[RemoteRestock] 已清空当前维度远程补货缓存（共 " + removed + " 个，未影响宿主缓存）"
@@ -142,7 +145,7 @@ public final class SelectionContainerScanner {
         if (mc.player == null || mc.level == null || mc.gameMode == null) {
             return false;
         }
-        if (module.getEngine().isBusy()) {
+        if (runtime.getEngine().isBusy()) {
             progressBar.finish("§e[RemoteRestock] 正在执行远程补货，请稍后再开始扫盒");
             return false;
         }
@@ -150,7 +153,7 @@ public final class SelectionContainerScanner {
             progressBar.finish("§e[RemoteRestock] 请先关闭当前容器界面后再开始扫盒");
             return false;
         }
-        if (module.scanTravelMode.get() == ScanTravelMode.BARITONE
+        if (module.restockScanTravelMode.get() == ScanTravelMode.BARITONE
                 && !ShopBaritoneCollector.isBaritoneAvailable()) {
             progressBar.finish("§e[RemoteRestock] 当前扫盒模式为 Baritone 寻路，但未检测到 Baritone");
             return false;
@@ -162,9 +165,9 @@ public final class SelectionContainerScanner {
             return false;
         }
 
-        boolean rescan = module.rescanCachedContainers.get();
+        boolean rescan = module.restockRescanCachedContainers.get();
         List<ContainerPosition> targets =
-                SelectionChestFinder.collectScanTargets(mc, module.getCache(), boxes, rescan);
+                SelectionChestFinder.collectScanTargets(mc, runtime.getCache(), boxes, rescan);
         if (targets.isEmpty()) {
             progressBar.finish("§a[RemoteRestock] 选区内所有可打开容器均已缓存，无需再扫");
             return true;
@@ -257,7 +260,7 @@ public final class SelectionContainerScanner {
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
         if (legReturnPos != null) {
             RemoteContainerOps.executeSingleTickTeleport(
-                    mc, mc.player.position(), legReturnPos, Math.max(200.0, module.maxTeleportDistance.get()));
+                    mc, mc.player.position(), legReturnPos, Math.max(200.0, module.restockMaxTeleportDistance.get()));
             RemoteContainerOps.alignAndAnchor(mc, legReturnPos);
             legReturnPos = null;
         }
@@ -276,8 +279,8 @@ public final class SelectionContainerScanner {
             return;
         }
 
-        boolean rescan = module.rescanCachedContainers.get();
-        RemoteContainerCache cache = module.getCache();
+        boolean rescan = module.restockRescanCachedContainers.get();
+        RemoteContainerCache cache = runtime.getCache();
         remaining.removeIf(pos -> !SelectionChestFinder.isValidOpenableContainer(mc, pos)
                 || (!rescan && cache.contains(pos)));
         if (remaining.isEmpty()) {
@@ -287,8 +290,8 @@ public final class SelectionContainerScanner {
 
         Vec3 curPos = mc.player.position();
         remaining.sort(Comparator.comparingDouble(p -> p.getCenterPosition().distanceToSqr(curPos)));
-        double maxDist = module.maxTeleportDistance.get();
-        ScanTravelMode travelMode = module.scanTravelMode.get();
+        double maxDist = module.restockMaxTeleportDistance.get();
+        ScanTravelMode travelMode = module.restockScanTravelMode.get();
 
         // 优先传送模式下，先尝试从当前位置单刻包传送到最近可达的容器
         if (travelMode == ScanTravelMode.TELEPORT_THEN_BARITONE) {
@@ -483,7 +486,7 @@ public final class SelectionContainerScanner {
         AbstractContainerMenu menu = mc.player.containerMenu;
         if (menu != null && menu != mc.player.inventoryMenu && currentTarget != null) {
             int topSize = RemoteContainerOps.countTopSlots(menu);
-            RemoteContainerOps.updateContainerCache(module.getCache(), currentTarget, menu, topSize);
+            RemoteContainerOps.updateContainerCache(runtime.getCache(), currentTarget, menu, topSize);
             scannedCount++;
         } else {
             skippedCount++;
@@ -535,7 +538,7 @@ public final class SelectionContainerScanner {
             }
             Vec3 back = routeBackTarget;
             Vec3 from = mc.player.position();
-            double maxDist = Math.max(200.0, module.maxTeleportDistance.get());
+            double maxDist = Math.max(200.0, module.restockMaxTeleportDistance.get());
             if (from.distanceToSqr(back) > 1.0E-4) {
                 if (RemoteContainerOps.executeDirectTeleport(mc, from, back, maxDist)) {
                     route = TeleportRoute.verifying(mc, back, maxDist);
@@ -590,8 +593,8 @@ public final class SelectionContainerScanner {
             finishSuccess(null);
             return;
         }
-        double maxDist = module.maxTeleportDistance.get();
-        if (module.scanTravelMode.get() == ScanTravelMode.TELEPORT_THEN_BARITONE
+        double maxDist = module.restockMaxTeleportDistance.get();
+        if (module.restockScanTravelMode.get() == ScanTravelMode.TELEPORT_THEN_BARITONE
                 && RemoteContainerOps.executeSingleTickTeleport(mc, mc.player.position(), scanAnchorPos, maxDist)) {
             RemoteContainerOps.alignAndAnchor(mc, scanAnchorPos);
             finishSuccess(null);
@@ -680,7 +683,7 @@ public final class SelectionContainerScanner {
         currentTargetBlock = chestBlock;
         sawContent = false;
         openedScreenTitle = null;
-        waitTicksLeft = module.responseTimeoutTicks.get();
+        waitTicksLeft = module.restockResponseTimeoutTicks.get();
         phase = Phase.WAIT_CONTENT;
         if (updateProgressText) {
             updateProgress("§b[RemoteRestock] §3正在读取容器 (" + progressFraction() + ") §e" + chestBlock.toShortString());
