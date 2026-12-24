@@ -55,9 +55,14 @@ import me.matl114.managers.config.LongRef;
 import me.matl114.managers.config.KeyBindRef;
 import me.matl114.managers.config.Ref;
 import me.matl114.managers.config.StringRef;
+import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.managers.input.KeyCode;
 import me.matl114.managers.input.MultiKeyBind;
+import me.matl114.managers.input.SimpleHotKey;
+import me.matl114.managers.input.SimpleInputManager;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
 import me.matl114.utils.ChatUtils;
 import me.matl114.utils.config.AttrKeyValue;
 import me.zuogeren.slimefunhelperplus.favorites.ModuleFavorites;
@@ -272,6 +277,13 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
 
     /** 这一帧鼠标停在顶部栏右上角的收藏星星按钮上。 */
     private boolean favoriteHover;
+
+    /** 本帧鼠标是否悬停在某一行快捷键右侧的「运行一次」按钮上。 */
+    private boolean hotkeyRunHover;
+
+    public static final int RUN_BTN_W = 14;
+    public static final int RUN_BTN_H = 12;
+    public static final int RUN_BTN_GAP = 3;
 
     /** 模块自己塞进来的控件：按 {@link #customKey} 缓存，位置由 buildRows 排。 */
     private final List<DrawableWidget> customWidgets = new ArrayList<>();
@@ -886,6 +898,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         itemTemplateHover = false;
         regexPreviewHover = null;
         favoriteHover = false;
+        hotkeyRunHover = false;
         // 统一在每帧画前把输入框字体颜色对齐当前主题，浅色纸面下才不会发白看不见
         editor.setTextColor(p.ink());
 
@@ -1099,9 +1112,11 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             Ef.text(ctx, text, chipX + 5, y + 5, dropdown == ref ? p.paper() : p.ink());
         } else if (value instanceof KeyBindRef bindRef) {
             boolean listening = keyTarget == ref;
+            SimpleHotKey registered = findRegisteredHotkey(bindRef);
+            int chipRight = registered != null ? right - RUN_BTN_W - RUN_BTN_GAP : right;
             String text = listening ? "按任意键…" : keyText(bindRef);
             int textW = Ef.textWidth(text);
-            int chipX = right - textW - 12;
+            int chipX = chipRight - textW - 12;
             // 等待按键是"需要看一眼"的状态，用强调色填充；强调色当线当字在浅色纸面上看不见
             if (listening) {
                 Ef.cutFill(ctx, chipX, y + 3, textW + 12, 12, Ef.SIGNAL, Ef.CUT);
@@ -1109,6 +1124,9 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             } else {
                 Ef.cutOutline(ctx, chipX, y + 3, textW + 12, 12, p.rule(), Ef.CUT);
                 Ef.text(ctx, text, chipX + 6, y + 5, p.ink());
+            }
+            if (registered != null && paintHotkeyRunButton(ctx, p, right, y, mouseX, mouseY)) {
+                hotkeyRunHover = true;
             }
         } else if (raw instanceof OptionalPrimitive<?> optional) {
             paintOptional(ctx, p, y, ref, optional, mouseX, mouseY);
@@ -2128,6 +2146,11 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             Ef.tooltip(ctx, p, List.of(tip), mouseX, mouseY, this.width, this.height);
             return;
         }
+        if (hotkeyRunHover) {
+            hotkeyRunHover = false;
+            Ef.tooltip(ctx, p, List.of("点击在游戏中运行一次快捷键"), mouseX, mouseY, this.width, this.height);
+            return;
+        }
         if (formatArgumentHover != null) {
             // 参数提示优先：它盖住的那一行本来也不该出别的说明
             List<String> lines = new ArrayList<>();
@@ -2751,6 +2774,11 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             return true;
         }
         if (ref instanceof KeyBindRef bindRef) {
+            SimpleHotKey registered = findRegisteredHotkey(bindRef);
+            if (registered != null && button == 0 && hitHotkeyRunButton(right, rowY, mouseX, mouseY)) {
+                runHotkeyOnce(registered);
+                return true;
+            }
             if (button == 1) {
                 bindRef.setValue(new MultiKeyBind());
                 keyTarget = null;
@@ -3077,5 +3105,70 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
 
     private void back() {
         onClose();
+    }
+
+    /** 查找绑定到指定 {@link KeyBindRef} 且具备可执行处理器的宿主热键（仅此类热键显示「运行一次」按钮）。 */
+    public static SimpleHotKey findRegisteredHotkey(KeyBindRef ref) {
+        if (ref == null) {
+            return null;
+        }
+        for (var hk : SimpleInputManager.getInstance().getHotkeys()) {
+            if (hk instanceof SimpleHotKey simple
+                    && simple.getKeyCodeReference() == ref
+                    && simple.getInputHandler() != null) {
+                return simple;
+            }
+        }
+        return null;
+    }
+
+    public static boolean hitHotkeyRunButton(int right, int rowY, int mouseX, int mouseY) {
+        int x = right - RUN_BTN_W;
+        int y = rowY + 3;
+        return mouseX >= x && mouseX < x + RUN_BTN_W && mouseY >= y && mouseY < y + RUN_BTN_H;
+    }
+
+    /** 绘制快捷键右侧的绿色运行三角形按钮，返回鼠标当前是否悬停在按钮上。 */
+    public static boolean paintHotkeyRunButton(
+            VDrawContext ctx, EfCanvas.Palette p, int right, int rowY, int mouseX, int mouseY) {
+        int x = right - RUN_BTN_W;
+        int y = rowY + 3;
+        boolean hover = hitHotkeyRunButton(right, rowY, mouseX, mouseY);
+        int green = 0xFF2EC44A;
+        if (hover) {
+            Ef.cutFill(ctx, x, y, RUN_BTN_W, RUN_BTN_H, Ef.mix(p.paper(), green, 0.24F), Ef.CUT);
+            Ef.cutOutline(ctx, x, y, RUN_BTN_W, RUN_BTN_H, green, Ef.CUT);
+        } else {
+            Ef.cutOutline(ctx, x, y, RUN_BTN_W, RUN_BTN_H, p.rule(), Ef.CUT);
+        }
+        // 使用像素竖条绘制三角形，避免部分字体缺失 ▶ 字形导致显示方块
+        int triColor = hover ? 0xFF39E357 : green;
+        int tx = x + 5;
+        Ef.fill(ctx, tx, y + 2, 1, 8, triColor);
+        Ef.fill(ctx, tx + 1, y + 3, 1, 6, triColor);
+        Ef.fill(ctx, tx + 2, y + 4, 1, 4, triColor);
+        Ef.fill(ctx, tx + 3, y + 5, 1, 2, triColor);
+        return hover;
+    }
+
+    /** 对齐宿主 KeyBindConfigurateWidget#runHotkey：暂清当前界面模拟游戏内按下一次热键。 */
+    public static void runHotkeyOnce(SimpleHotKey hotKey) {
+        if (hotKey == null) {
+            return;
+        }
+        var input = hotKey.getInputHandler();
+        if (input == null) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        Screen prev = ClientUtils.getScreen(mc);
+        ClientUtils.setScreen(mc, null);
+        try {
+            input.handle(hotKey, SimpleInputManager.getInstance());
+        } finally {
+            if (ClientUtils.getScreen(mc) == null) {
+                ClientUtils.setScreen(mc, prev);
+            }
+        }
     }
 }

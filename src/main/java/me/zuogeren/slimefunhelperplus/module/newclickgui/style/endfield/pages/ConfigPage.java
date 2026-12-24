@@ -24,6 +24,7 @@ import me.matl114.managers.config.Ref;
 import me.matl114.managers.config.StringRef;
 import me.matl114.managers.input.KeyCode;
 import me.matl114.managers.input.MultiKeyBind;
+import me.matl114.managers.input.SimpleHotKey;
 import me.matl114.hacks.utils.config.EntrySet;
 import me.matl114.hacks.utils.config.Holder;
 import me.matl114.hacks.utils.config.ItemStackTemplate;
@@ -60,6 +61,7 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.RecordFieldOps;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.ValueCodec;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldColorPalette;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldTabBar;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldWidgets;
@@ -157,6 +159,7 @@ public class ConfigPage extends GenericScreen {
 
     /** 正在等按键的那一条：记路径，列表重建后仍是同一项。 */
     private String keyTarget;
+    private boolean hotkeyRunHover;
 
     private int winX;
     private int winY;
@@ -998,6 +1001,7 @@ public class ConfigPage extends GenericScreen {
         editorHover = null;
         itemTemplateHover = false;
         regexPreviewHover = null;
+        hotkeyRunHover = false;
         // 输入框默认白字，浅色主题的 panel 底上看不见
         editor.setTextColor(p.ink());
 
@@ -1229,7 +1233,7 @@ public class ConfigPage extends GenericScreen {
         } else if (optionalRow(ref)) {
             paintOptional(ctx, p, y, right, item, mouseX, mouseY);
         } else if (ref instanceof KeyBindRef bindRef) {
-            paintKeyBind(ctx, p, y, right, bindRef, item);
+            paintKeyBind(ctx, p, y, right, bindRef, item, mouseX, mouseY);
         } else if (ref.getValue() instanceof WrapColor color) {
             paintColor(ctx, p, y, right, item, color);
         } else if (ref.getValue() instanceof WrapRGBA rgba) {
@@ -1567,18 +1571,27 @@ public class ConfigPage extends GenericScreen {
         }
     }
 
-    /** 按键绑定：等待按键时整块换成强调色，其余时候是描边块。 */
-    private void paintKeyBind(VDrawContext ctx, EfCanvas.Palette p, int y, int right, KeyBindRef ref, Item item) {
+    /** 按键绑定：等待按键时整块换成强调色，其余时候是描边块；已注册回调时右侧附「运行一次」按钮。 */
+    private void paintKeyBind(
+            VDrawContext ctx, EfCanvas.Palette p, int y, int right, KeyBindRef ref, Item item, int mouseX, int mouseY) {
         boolean listening = keyTarget != null && keyTarget.equals(item.path());
+        SimpleHotKey registered = EndfieldModuleConfigScreen.findRegisteredHotkey(ref);
+        int chipRight = registered != null
+                ? right - EndfieldModuleConfigScreen.RUN_BTN_W - EndfieldModuleConfigScreen.RUN_BTN_GAP
+                : right;
         String text = listening ? "按任意键…" : keyText(ref);
         int width = Ef.textWidth(text) + 12;
-        int x = right - width;
+        int x = chipRight - width;
         if (listening) {
             Ef.cutFill(ctx, x, y + 3, width, 12, p.trace(), Ef.CUT);
             Ef.text(ctx, text, x + 6, y + 5, p.onTrace());
         } else {
             Ef.cutOutline(ctx, x, y + 3, width, 12, p.rule(), Ef.CUT);
             Ef.text(ctx, text, x + 6, y + 5, p.ink());
+        }
+        if (registered != null
+                && EndfieldModuleConfigScreen.paintHotkeyRunButton(ctx, p, right, y, mouseX, mouseY)) {
+            hotkeyRunHover = true;
         }
     }
 
@@ -1840,6 +1853,11 @@ public class ConfigPage extends GenericScreen {
 
     /** 悬停说明：按钮说明优先，其次显示完整路径与恢复默认提示。 */
     private void paintTip(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
+        if (hotkeyRunHover) {
+            hotkeyRunHover = false;
+            Ef.tooltip(ctx, p, List.of("点击在游戏中运行一次快捷键"), mouseX, mouseY, this.width, this.height);
+            return;
+        }
         if (formatArgumentHover != null) {
             List<String> lines = new ArrayList<>();
             for (Component tip : StringFormat.generateTooltipsForArgument(formatArgumentHover.formattingArgument())) {
@@ -2710,8 +2728,18 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (ref instanceof KeyBindRef bindRef) {
+            SimpleHotKey registered = EndfieldModuleConfigScreen.findRegisteredHotkey(bindRef);
+            if (registered != null
+                    && button == 0
+                    && EndfieldModuleConfigScreen.hitHotkeyRunButton(right, rowY, mx, my)) {
+                EndfieldModuleConfigScreen.runHotkeyOnce(registered);
+                return true;
+            }
+            int chipRight = registered != null
+                    ? right - EndfieldModuleConfigScreen.RUN_BTN_W - EndfieldModuleConfigScreen.RUN_BTN_GAP
+                    : right;
             int width = Ef.textWidth(keyText(bindRef)) + 12;
-            if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
+            if (mx >= chipRight - width && mx <= chipRight && my >= rowY + 3 && my < rowY + 15) {
                 if (button == 0) {
                     keyTarget = item.path();
                 }
