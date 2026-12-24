@@ -8,7 +8,10 @@
 		"GuiBaseButtonAccessor",
 		"LitematicaMaterialListMixin",
 		"PrinterActionManagerMixin",
+		"PrinterQueuedClickDispatchMixin",
 		"PrinterMineHandlerMixin",
+		"PrinterMineToolDispatchMixin",
+		"PrinterTrenchDiscoveryMixin",
 		"PrinterRuntimeMixin"
 	],
 	"injectors": {
