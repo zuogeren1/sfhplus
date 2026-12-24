@@ -56,13 +56,17 @@ public final class ConfluxMapOverlayRenderer {
             if (mc == null || mc.level == null || mc.font == null) {
                 return;
             }
+            ConfluxMapOverlay.Relief relief = ConfluxStateAccess.relief(screen);
+            double mapAngle = relief != null ? 0.0 : ConfluxStateAccess.rotationAngle(screen);
             ConfluxMapOverlay.Viewport view = ConfluxMapOverlay.viewport(
                     ConfluxStateAccess.centerX(screen),
                     ConfluxStateAccess.centerZ(screen),
                     ConfluxStateAccess.scale(screen),
                     mc.getWindow().getGuiScaledWidth(),
                     mc.getWindow().getGuiScaledHeight(),
-                    mc.font.lineHeight);
+                    mc.font.lineHeight,
+                    mapAngle,
+                    relief);
             if (view == null) {
                 logOverlayState(2, "skipped: the viewport geometry is unusable");
                 return;
@@ -84,6 +88,7 @@ public final class ConfluxMapOverlayRenderer {
                     drawnMarker = ConfluxMapOverlay.renderTravelMarker(
                             view,
                             target.x,
+                            target.y,
                             target.z,
                             ConfluxMapOverlay.TRAVEL_MARKER_COLOR,
                             ConfluxMapOverlay.TRAVEL_MARKER_LABEL,
@@ -94,10 +99,11 @@ public final class ConfluxMapOverlayRenderer {
             } else {
                 markerSuppressed = travelGoal;
             }
-            int state = 4 | (drawnEdges > 0 ? 1 : 0) | (drawnMarker ? 2 : 0);
+            int state = 4 | (drawnEdges > 0 ? 1 : 0) | (drawnMarker ? 2 : 0) | (relief != null ? 8 : 0);
             logOverlayState(
                     state,
-                    "drawn: chunkSegments=" + module.loadedChunkEdges().segmentCount() + " chunkLines=" + drawnEdges
+                    "drawn: relief=" + (relief != null)
+                            + " chunkSegments=" + module.loadedChunkEdges().segmentCount() + " chunkLines=" + drawnEdges
                             + " chunkPixelsPerChunk=" + view.chunkPixels() + " travelMarker=" + drawnMarker
                             + (markerSuppressed ? " (suppressed: the travel goal is drawn as a conflux waypoint)" : ""));
         } catch (Throwable e) {
@@ -127,6 +133,19 @@ public final class ConfluxMapOverlayRenderer {
             float mapAngle,
             float blocksPerPixel,
             boolean circular) {
+        drawMinimapOverlay(draw, player, centerX, centerY, size, mapAngle, blocksPerPixel, circular, null);
+    }
+
+    public static void drawMinimapOverlay(
+            GuiDraw draw,
+            PlayerView player,
+            float centerX,
+            float centerY,
+            int size,
+            float mapAngle,
+            float blocksPerPixel,
+            boolean circular,
+            ConfluxMapOverlay.Relief relief) {
         try {
             ConfluxMapHelper module = ConfluxMapHelper.INSTANCE;
             if (module == null || draw == null || player == null) {
@@ -147,7 +166,16 @@ public final class ConfluxMapOverlayRenderer {
                 return;
             }
             ConfluxMapOverlay.Viewport view = ConfluxMapOverlay.minimapViewport(
-                    player.x(), player.z(), blocksPerPixel, centerX, centerY, size, mapAngle, circular, mc.font.lineHeight);
+                    player.x(),
+                    player.z(),
+                    blocksPerPixel,
+                    centerX,
+                    centerY,
+                    size,
+                    mapAngle,
+                    circular,
+                    mc.font.lineHeight,
+                    relief);
             if (view == null) {
                 logMinimapState(2, "skipped: the minimap viewport geometry is unusable");
                 return;
@@ -168,6 +196,7 @@ public final class ConfluxMapOverlayRenderer {
                     drawnMarker = ConfluxMapOverlay.renderTravelMarker(
                             view,
                             target.x,
+                            target.y,
                             target.z,
                             ConfluxMapOverlay.TRAVEL_MARKER_COLOR,
                             ConfluxMapOverlay.TRAVEL_MARKER_LABEL,
@@ -178,10 +207,11 @@ public final class ConfluxMapOverlayRenderer {
             } else {
                 markerSuppressed = travelGoal;
             }
-            int state = 4 | (drawnEdges > 0 ? 1 : 0) | (drawnMarker ? 2 : 0);
+            int state = 4 | (drawnEdges > 0 ? 1 : 0) | (drawnMarker ? 2 : 0) | (relief != null ? 8 : 0);
             logMinimapState(
                     state,
-                    "drawn: chunkSegments=" + module.loadedChunkEdges().segmentCount()
+                    "drawn: relief=" + (relief != null)
+                            + " chunkSegments=" + module.loadedChunkEdges().segmentCount()
                             + " chunkLines=" + drawnEdges
                             + " blocksPerPixel=" + blocksPerPixel
                             + " chunkPixelsPerChunk=" + view.chunkPixels()

@@ -152,6 +152,160 @@ public final class ConfluxStateAccess {
     }
 
     /**
+     * 读取 conflux 0.1.21+ 全屏地图的 2D 旋转角（度，对齐 {@code ReliefRotation#angle()} = {@code -bearing}）；
+     * 老版本或未旋转时返回 {@code 0.0}。
+     */
+    public static double rotationAngle(Object screen) {
+        Binding binding = binding(screen);
+        if (binding == null || binding.rotationField == null) {
+            return 0.0;
+        }
+        try {
+            Object rotation = binding.rotationField.get(screen);
+            if (rotation == null) {
+                return 0.0;
+            }
+            RotationBinding rot = rotationBinding(rotation.getClass());
+            if (rot == null || rot.bearing == null) {
+                return 0.0;
+            }
+            double bearing = rot.bearing.getDouble(rotation);
+            return Double.isFinite(bearing) ? -bearing : 0.0;
+        } catch (Throwable e) {
+            return 0.0;
+        }
+    }
+
+    /**
+     * 读取 conflux 0.1.21+ 全屏地图当前帧的 2.5D 地形（relief）投影参数；
+     * 老版本或处于 2D 视图时返回 {@code null}。
+     */
+    public static ConfluxMapOverlay.Relief relief(Object screen) {
+        Binding binding = binding(screen);
+        if (binding == null
+                || binding.showingRelief == null
+                || binding.reliefCamera == null
+                || binding.rotationField == null) {
+            return null;
+        }
+        try {
+            if (!Boolean.TRUE.equals(binding.showingRelief.invoke(screen))) {
+                return null;
+            }
+            Object camera = binding.reliefCamera.invoke(screen);
+            Object rotation = binding.rotationField.get(screen);
+            if (camera == null || rotation == null) {
+                return null;
+            }
+            double[] scales = reliefScales();
+            if (scales == null) {
+                return null;
+            }
+            CameraBinding cam = cameraBinding(camera.getClass());
+            RotationBinding rot = rotationBinding(rotation.getClass());
+            if (cam == null || rot == null) {
+                return null;
+            }
+            double refY = cam.referenceY.getDouble(camera);
+            int facing = rot.facing.getInt(rotation);
+            double cos = rot.cos.getDouble(rotation);
+            double sin = rot.sin.getDouble(rotation);
+            boolean live = rot.live.getBoolean(rotation);
+            ConfluxMapOverlay.Relief relief =
+                    new ConfluxMapOverlay.Relief(refY, scales[0], scales[1], facing, cos, sin, live);
+            return relief.valid() ? relief : null;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * 读取 conflux 0.1.21+ HUD 小地图当前帧的 2.5D 地形（relief）投影参数；
+     * 老版本或小地图处于 2D 视图时返回 {@code null}。
+     */
+    public static ConfluxMapOverlay.Relief minimapRelief(Object painter) {
+        if (painter == null) {
+            return null;
+        }
+        try {
+            Optional<Field> fieldOpt = MINIMAP_RELIEF_FIELDS.computeIfAbsent(
+                    painter.getClass(), cls -> Optional.ofNullable(declaredField(cls, "relief")));
+            if (fieldOpt.isEmpty()) {
+                return null;
+            }
+            Object camera = fieldOpt.get().get(painter);
+            if (camera == null) {
+                return null;
+            }
+            double[] scales = reliefScales();
+            CameraBinding cam = cameraBinding(camera.getClass());
+            if (scales == null || cam == null) {
+                return null;
+            }
+            double refY = cam.referenceY.getDouble(camera);
+            ConfluxMapOverlay.Relief relief =
+                    new ConfluxMapOverlay.Relief(refY, scales[0], scales[1], 0, 1.0, 0.0, true);
+            return relief.valid() ? relief : null;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static final Map<Class<?>, Optional<Field>> MINIMAP_RELIEF_FIELDS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, Optional<CameraBinding>> CAMERA_BINDINGS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, Optional<RotationBinding>> ROTATION_BINDINGS = new ConcurrentHashMap<>();
+    private static volatile boolean reliefScalesProbed;
+    private static volatile double[] reliefScales;
+
+    private static double[] reliefScales() {
+        if (!reliefScalesProbed) {
+            double[] found = null;
+            try {
+                Class<?> reliefMap = Class.forName("cn.net.rms.confluxmap.core.tile.ReliefMap");
+                Field zScale = declaredField(reliefMap, "Z_SCALE");
+                Field yScale = declaredField(reliefMap, "Y_SCALE");
+                if (zScale != null && yScale != null) {
+                    double z = zScale.getDouble(null);
+                    double y = yScale.getDouble(null);
+                    if (Double.isFinite(z) && z > 0.0 && Double.isFinite(y)) {
+                        found = new double[] {z, y};
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 老版本无 2.5D 地形类，保持 null
+            }
+            reliefScales = found;
+            reliefScalesProbed = true;
+        }
+        return reliefScales;
+    }
+
+    private static CameraBinding cameraBinding(Class<?> cameraClass) {
+        return CAMERA_BINDINGS.computeIfAbsent(cameraClass, cls -> {
+            Field refY = declaredField(cls, "referenceY");
+            return refY != null ? Optional.of(new CameraBinding(refY)) : Optional.empty();
+        }).orElse(null);
+    }
+
+    private static RotationBinding rotationBinding(Class<?> rotationClass) {
+        return ROTATION_BINDINGS.computeIfAbsent(rotationClass, cls -> {
+            Field facing = declaredField(cls, "facing");
+            Field cos = declaredField(cls, "cos");
+            Field sin = declaredField(cls, "sin");
+            Field live = declaredField(cls, "live");
+            Field bearing = declaredField(cls, "bearing");
+            if (facing == null || cos == null || sin == null || live == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new RotationBinding(facing, cos, sin, live, bearing));
+        }).orElse(null);
+    }
+
+    private record CameraBinding(Field referenceY) {}
+
+    private record RotationBinding(Field facing, Field cos, Field sin, Field live, Field bearing) {}
+
+    /**
      * {@code MinimapRadarPainter} / {@code MinimapHudRenderer} 上的 {@code config} 是不是圆形小地图
      * （{@code ConfluxConfig#minimapShape == CIRCLE}）。
      *
@@ -246,7 +400,10 @@ public final class ConfluxStateAccess {
                 declaredMethod(screenClass, "viewingLiveSession"),
                 declaredField(screenClass, "centerX"),
                 declaredField(screenClass, "centerZ"),
-                declaredField(screenClass, "scale"));
+                declaredField(screenClass, "scale"),
+                declaredMethod(screenClass, "showingRelief"),
+                declaredMethod(screenClass, "reliefCamera"),
+                declaredField(screenClass, "rotation"));
     }
 
     private static Field declaredField(Class<?> owner, String name) {
@@ -281,6 +438,9 @@ public final class ConfluxStateAccess {
         final Field centerX;
         final Field centerZ;
         final Field scale;
+        final Method showingRelief;
+        final Method reliefCamera;
+        final Field rotationField;
 
         Binding(
                 Field owner,
@@ -292,7 +452,10 @@ public final class ConfluxStateAccess {
                 Method viewingLiveSession,
                 Field centerX,
                 Field centerZ,
-                Field scale) {
+                Field scale,
+                Method showingRelief,
+                Method reliefCamera,
+                Field rotationField) {
             this.owner = owner;
             this.bounds = bounds;
             this.target = target;
@@ -303,6 +466,9 @@ public final class ConfluxStateAccess {
             this.centerX = centerX;
             this.centerZ = centerZ;
             this.scale = scale;
+            this.showingRelief = showingRelief;
+            this.reliefCamera = reliefCamera;
+            this.rotationField = rotationField;
         }
 
         Field boundsField() {

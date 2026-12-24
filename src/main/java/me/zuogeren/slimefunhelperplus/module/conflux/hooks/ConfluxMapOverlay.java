@@ -175,6 +175,82 @@ public final class ConfluxMapOverlay {
      * @param clipRadius       圆盘裁剪半径（px）：{@code <= 0} 表示按 {@code left/top/right/bottom}
      *                         的矩形裁剪；圆形小地图给的是内容半径（圆心即投影基准点）
      */
+    /**
+     * 2.5D 地形（relief）投影参数（对齐 conflux 0.1.21+ 的 {@code ReliefMap$Camera} + {@code ReliefRotation}）。
+     *
+     * <p>字段均来自反射读取，本类不直接引用任何 conflux 类型；{@code live == true} 时（3D 渲染已旋转地面）
+     * 先按 {@code facing/cos/sin} 旋转水平偏移再做 {@code zScale/yScale} 倾角投影，
+     * {@code live == false} 时先做 {@code zScale/yScale} 倾角投影再按 {@code cos/sin} 旋转屏幕偏移。
+     */
+    public record Relief(
+            double referenceY,
+            double zScale,
+            double yScale,
+            int facing,
+            double cos,
+            double sin,
+            boolean live) {
+        public boolean valid() {
+            return Double.isFinite(referenceY)
+                    && Double.isFinite(zScale)
+                    && Double.isFinite(yScale)
+                    && zScale > 0.0
+                    && Double.isFinite(cos)
+                    && Double.isFinite(sin);
+        }
+
+        private double cardinalX(double dx, double dz) {
+            return switch (facing) {
+                case 1 -> dz;
+                case 2 -> -dx;
+                case 3 -> -dz;
+                default -> dx;
+            };
+        }
+
+        private double cardinalZ(double dx, double dz) {
+            return switch (facing) {
+                case 1 -> -dx;
+                case 2 -> -dz;
+                case 3 -> dx;
+                default -> dz;
+            };
+        }
+
+        private double rawX(double dx, double dz, double scale) {
+            double cx = cardinalX(dx, dz);
+            if (live) {
+                double cz = cardinalZ(dx, dz);
+                return (cx * cos - cz * sin) / scale;
+            }
+            return cx / scale;
+        }
+
+        private double rawY(double dx, double dz, double blockY, double scale) {
+            double cz = cardinalZ(dx, dz);
+            double along = live ? (cardinalX(dx, dz) * sin + cz * cos) : cz;
+            return (along * zScale - (blockY - referenceY) * yScale) / scale;
+        }
+
+        double projectedOffsetX(double dx, double dz, double blockY, double scale) {
+            double rx = rawX(dx, dz, scale);
+            if (live) {
+                return rx;
+            }
+            double ry = rawY(dx, dz, blockY, scale);
+            return rx * cos - ry * sin;
+        }
+
+        double projectedOffsetY(double dx, double dz, double blockY, double scale) {
+            double ry = rawY(dx, dz, blockY, scale);
+            if (live) {
+                return ry;
+            }
+            double rx = rawX(dx, dz, scale);
+            return rx * sin + ry * cos;
+        }
+    }
+
     public record Viewport(
             double centerX,
             double centerZ,
@@ -187,25 +263,89 @@ public final class ConfluxMapOverlay {
             int bottom,
             int fontHeight,
             double mapAngleDegrees,
-            double clipRadius) {
-        /** 世界 {@code (blockX, blockZ)} -> 屏幕 X */
-        public double screenX(double blockX, double blockZ) {
-            double dx = (blockX - centerX) / scale;
-            if (mapAngleDegrees == 0.0) {
-                return screenCenterX() + dx;
-            }
-            double radians = Math.toRadians(mapAngleDegrees);
-            return screenCenterX() + dx * Math.cos(radians) - ((blockZ - centerZ) / scale) * Math.sin(radians);
+            double clipRadius,
+            Relief relief) {
+        public Viewport(
+                double centerX,
+                double centerZ,
+                double scale,
+                double screenCenterX,
+                double screenCenterY,
+                int left,
+                int top,
+                int right,
+                int bottom,
+                int fontHeight,
+                double mapAngleDegrees,
+                double clipRadius) {
+            this(
+                    centerX,
+                    centerZ,
+                    scale,
+                    screenCenterX,
+                    screenCenterY,
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    fontHeight,
+                    mapAngleDegrees,
+                    clipRadius,
+                    null);
         }
 
-        /** 世界 {@code (blockX, blockZ)} -> 屏幕 Y */
-        public double screenZ(double blockX, double blockZ) {
-            double dz = (blockZ - centerZ) / scale;
+        private double defaultWorldY() {
+            return relief != null ? relief.referenceY() : 0.0;
+        }
+
+        /** 世界 {@code (blockX, blockZ)} -> 屏幕 X（2.5D 模式下落在 {@code relief.referenceY} 平面） */
+        public double screenX(double blockX, double blockZ) {
+            return screenX(blockX, defaultWorldY(), blockZ);
+        }
+
+        /** 世界 {@code (blockX, blockY, blockZ)} -> 屏幕 X */
+        public double screenX(double blockX, double blockY, double blockZ) {
+            double offX;
+            double offY;
+            if (relief != null) {
+                double dx = blockX - centerX;
+                double dz = blockZ - centerZ;
+                offX = relief.projectedOffsetX(dx, dz, blockY, scale);
+                offY = mapAngleDegrees == 0.0 ? 0.0 : relief.projectedOffsetY(dx, dz, blockY, scale);
+            } else {
+                offX = (blockX - centerX) / scale;
+                offY = (blockZ - centerZ) / scale;
+            }
             if (mapAngleDegrees == 0.0) {
-                return screenCenterY() + dz;
+                return screenCenterX() + offX;
             }
             double radians = Math.toRadians(mapAngleDegrees);
-            return screenCenterY() + ((blockX - centerX) / scale) * Math.sin(radians) + dz * Math.cos(radians);
+            return screenCenterX() + offX * Math.cos(radians) - offY * Math.sin(radians);
+        }
+
+        /** 世界 {@code (blockX, blockZ)} -> 屏幕 Y（2.5D 模式下落在 {@code relief.referenceY} 平面） */
+        public double screenZ(double blockX, double blockZ) {
+            return screenZ(blockX, defaultWorldY(), blockZ);
+        }
+
+        /** 世界 {@code (blockX, blockY, blockZ)} -> 屏幕 Y */
+        public double screenZ(double blockX, double blockY, double blockZ) {
+            double offX;
+            double offY;
+            if (relief != null) {
+                double dx = blockX - centerX;
+                double dz = blockZ - centerZ;
+                offX = mapAngleDegrees == 0.0 ? 0.0 : relief.projectedOffsetX(dx, dz, blockY, scale);
+                offY = relief.projectedOffsetY(dx, dz, blockY, scale);
+            } else {
+                offX = (blockX - centerX) / scale;
+                offY = (blockZ - centerZ) / scale;
+            }
+            if (mapAngleDegrees == 0.0) {
+                return screenCenterY() + offY;
+            }
+            double radians = Math.toRadians(mapAngleDegrees);
+            return screenCenterY() + offX * Math.sin(radians) + offY * Math.cos(radians);
         }
 
         /** 屏幕点是不是落在可画区里（矩形 + 可选的圆盘） */
@@ -248,7 +388,27 @@ public final class ConfluxMapOverlay {
      */
     public static Viewport viewport(
             double centerX, double centerZ, double scale, int width, int height, int fontHeight) {
+        return viewport(centerX, centerZ, scale, width, height, fontHeight, null);
+    }
+
+    public static Viewport viewport(
+            double centerX, double centerZ, double scale, int width, int height, int fontHeight, Relief relief) {
+        return viewport(centerX, centerZ, scale, width, height, fontHeight, 0.0, relief);
+    }
+
+    public static Viewport viewport(
+            double centerX,
+            double centerZ,
+            double scale,
+            int width,
+            int height,
+            int fontHeight,
+            double mapAngleDegrees,
+            Relief relief) {
         if (!Double.isFinite(centerX) || !Double.isFinite(centerZ) || !(scale > 0.0) || !Double.isFinite(scale)) {
+            return null;
+        }
+        if (!Double.isFinite(mapAngleDegrees)) {
             return null;
         }
         if (width <= 0 || height <= 0) {
@@ -260,8 +420,21 @@ public final class ConfluxMapOverlay {
         if (bottom - top < MIN_MAP_HEIGHT) {
             return null;
         }
+        Relief validRelief = relief != null && relief.valid() ? relief : null;
         return new Viewport(
-                centerX, centerZ, scale, width / 2.0, height / 2.0, 0, top, width, bottom, lineHeight, 0.0, 0.0);
+                centerX,
+                centerZ,
+                scale,
+                width / 2.0,
+                height / 2.0,
+                0,
+                top,
+                width,
+                bottom,
+                lineHeight,
+                validRelief != null ? 0.0 : mapAngleDegrees,
+                0.0,
+                validRelief);
     }
 
     /**
@@ -293,6 +466,21 @@ public final class ConfluxMapOverlay {
             double mapAngleDegrees,
             boolean circular,
             int fontHeight) {
+        return minimapViewport(
+                centerX, centerZ, scale, screenCenterX, screenCenterY, size, mapAngleDegrees, circular, fontHeight, null);
+    }
+
+    public static Viewport minimapViewport(
+            double centerX,
+            double centerZ,
+            double scale,
+            float screenCenterX,
+            float screenCenterY,
+            int size,
+            double mapAngleDegrees,
+            boolean circular,
+            int fontHeight,
+            Relief relief) {
         if (!Double.isFinite(centerX) || !Double.isFinite(centerZ) || !(scale > 0.0) || !Double.isFinite(scale)) {
             return null;
         }
@@ -316,9 +504,10 @@ public final class ConfluxMapOverlay {
             return null;
         }
         int lineHeight = fontHeight > 0 ? fontHeight : FALLBACK_LINE_HEIGHT;
+        Relief validRelief = relief != null && relief.valid() ? relief : null;
         return new Viewport(
                 centerX, centerZ, scale, screenCenterX, screenCenterY, left, top, right, bottom, lineHeight, mapAngleDegrees,
-                clipRadius);
+                clipRadius, validRelief);
     }
 
     /**
@@ -637,11 +826,30 @@ public final class ConfluxMapOverlay {
             int labelColor,
             RectFiller filler,
             TextDrawer drawer) {
-        if (view == null || filler == null || !Double.isFinite(blockX) || !Double.isFinite(blockZ)) {
+        return renderTravelMarker(
+                view, blockX, view != null ? view.defaultWorldY() : 0.0, blockZ, markerColor, label, labelColor,
+                filler, drawer);
+    }
+
+    public static boolean renderTravelMarker(
+            Viewport view,
+            double blockX,
+            double blockY,
+            double blockZ,
+            int markerColor,
+            String label,
+            int labelColor,
+            RectFiller filler,
+            TextDrawer drawer) {
+        if (view == null
+                || filler == null
+                || !Double.isFinite(blockX)
+                || !Double.isFinite(blockY)
+                || !Double.isFinite(blockZ)) {
             return false;
         }
-        double screenX = view.screenX(blockX, blockZ);
-        double screenZ = view.screenZ(blockX, blockZ);
+        double screenX = view.screenX(blockX, blockY, blockZ);
+        double screenZ = view.screenZ(blockX, blockY, blockZ);
         if (!view.contains(screenX, screenZ)) {
             return false;
         }

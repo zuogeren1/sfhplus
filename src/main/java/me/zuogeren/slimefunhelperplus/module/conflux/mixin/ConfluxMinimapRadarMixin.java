@@ -66,7 +66,8 @@ public abstract class ConfluxMinimapRadarMixin {
                     size,
                     mapAngle,
                     blocksPerPixel,
-                    ConfluxStateAccess.circularMinimap(this));
+                    ConfluxStateAccess.circularMinimap(this),
+                    ConfluxStateAccess.minimapRelief(this));
         } catch (Throwable ignored) {
             // 覆盖层自己已经 try/catch 过
         }
