@@ -61,6 +61,8 @@
   "settings.printer-place-use-packet.tooltips": "Shown only when the Hana/Yur1Ca branch of Litematica-Printer is installed.\nSkips client local placement prediction and sends placement packets directly to reduce ghost blocks on packet-limited servers.",
   "settings.printer-mine-double-break": "Printer Mining Host Double-Break",
   "settings.printer-mine-double-break.tooltips": "Shown only when the Hana/Yur1Ca branch of Litematica-Printer is installed.\nWhen enabled together with host MineExtra double-break, multi-tick survival mining tasks are handed off to the host secondary slot so the printer can immediately start the next block.",
+  "settings.jei-client-transfer": "JEI Client-Side Recipe Transfer",
+  "settings.jei-client-transfer.tooltips": "Shown only when JEI is installed.\nWhen the server does not have JEI installed, enables the '+' button using vanilla client container clicks (supports Shift max transfer).\nServers with JEI installed continue using native JEI transfer.",
   "configenum.sfhplus-module-language.english": "English",
   "configenum.sfhplus-module-language.chinese": "Chinese",
   "configenum.sfhplus-shop-plugin.dynamic_shop": "DynamicShop",

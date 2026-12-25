@@ -44,6 +44,12 @@ public class PluginSettingsModule extends BaseModule {
             .show(PluginSettingsModule::isHanaPrinterBranchLoaded)
             .build();
 
+    /** 是否在服务端未安装 JEI 时改由客户端模拟点击执行配方转移（仅安装 JEI 时显示）。 */
+    public final FlagRef jeiClientTransfer = flagBuilder(root.add("jei-client-transfer"))
+            .defaultValue(true)
+            .show(() -> FabricLoader.getInstance().isModLoaded("jei"))
+            .build();
+
     private static volatile Boolean cachedHanaPrinterBranch;
 
     public PluginSettingsModule() {
@@ -81,6 +87,15 @@ public class PluginSettingsModule extends BaseModule {
                 && module.printerMineDoubleBreak != null
                 && module.printerMineDoubleBreak.get()
                 && isHanaPrinterBranchLoaded();
+    }
+
+    /** 当前是否应在服务端未安装 JEI 时启用客户端配方填充。 */
+    public static boolean isJeiClientTransferEnabled() {
+        PluginSettingsModule module = INSTANCE;
+        return module != null
+                && module.jeiClientTransfer != null
+                && module.jeiClientTransfer.get()
+                && FabricLoader.getInstance().isModLoaded("jei");
     }
 
     /** 判断当前运行环境是否安装了移除 PRINT_USE_PACKET 后的 Hana/Yur1Ca 分支 Litematica-Printer。 */

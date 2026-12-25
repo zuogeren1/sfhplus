@@ -27,7 +27,8 @@
 		"slimefunhelperplus.carbon.mixins.json",
 		"slimefunhelperplus.model.mixins.json",
 		"slimefunhelperplus.quickmenu.mixins.json",
-		"slimefunhelperplus.litematica.mixins.json"
+		"slimefunhelperplus.litematica.mixins.json",
+		"slimefunhelperplus.jei.mixins.json"
 	],
 	"depends": {
 		"fabricloader": ">=0.19.5",

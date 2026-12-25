@@ -1,0 +1,14 @@
+{
+	"required": false,
+	"minVersion": "0.8",
+	"package": "me.zuogeren.slimefunhelperplus.module.jei.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"plugin": "me.zuogeren.slimefunhelperplus.module.jei.mixin.JeiMixinPlugin",
+	"client": [
+		"BasicRecipeTransferHandlerMixin",
+		"PlayerRecipeTransferHandlerMixin"
+	],
+	"injectors": {
+		"defaultRequire": 0
+	}
+}
