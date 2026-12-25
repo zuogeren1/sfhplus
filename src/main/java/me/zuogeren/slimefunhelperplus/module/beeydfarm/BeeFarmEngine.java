@@ -17,10 +17,10 @@ import me.matl114.hacks.utils.move.goal.GoalNear;
 import me.matl114.hacks.utils.move.goal.IPathGoal;
 import me.matl114.hooks.BaritoneHooks;
 import me.matl114.versioned.api.VPacket;
-import me.zuogeren.slimefunhelperplus.module.litematica.restock.RemoteContainerOps;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopBaritoneCollector;
+import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
 import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
+import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -358,7 +358,7 @@ final class BeeFarmEngine {
             return;
         }
 
-        boolean hasBaritone = ShopBaritoneCollector.isBaritoneAvailable();
+        boolean hasBaritone = BaritoneContainerHelper.isBaritoneAvailable();
         Vec3 eyePos = mc.player.getEyePosition();
 
         // 优先直接采集已经在交互距离内的满蜜蜂箱，避免无意义的寻路启动
@@ -439,7 +439,7 @@ final class BeeFarmEngine {
             sendSilentLookAt(Vec3.atCenterOf(hive));
         }
 
-        Direction face = ShopBaritoneCollector.bestBreakFace(mc.player, hive);
+        Direction face = BaritoneContainerHelper.bestBreakFace(mc.player, hive);
         BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(hive), face, hive, false);
         mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
         ClientUtils.swing(mc.player, InteractionHand.MAIN_HAND);
@@ -457,7 +457,7 @@ final class BeeFarmEngine {
 
     private boolean beginApproachDrop(ItemEntity drop, long now) {
         double distSqr = mc.player.position().distanceToSqr(drop.position());
-        boolean hasBaritone = ShopBaritoneCollector.isBaritoneAvailable();
+        boolean hasBaritone = BaritoneContainerHelper.isBaritoneAvailable();
         if (!hasBaritone && distSqr > DROP_NUDGE_MAX_DIST_SQR) {
             return false;
         }
@@ -650,7 +650,7 @@ final class BeeFarmEngine {
         if (containers.isEmpty()) {
             return false;
         }
-        boolean hasBaritone = ShopBaritoneCollector.isBaritoneAvailable();
+        boolean hasBaritone = BaritoneContainerHelper.isBaritoneAvailable();
         Vec3 eyePos = mc.player.getEyePosition();
 
         BlockPos chosen = containers.stream()
@@ -742,7 +742,7 @@ final class BeeFarmEngine {
         }
         String verb = task == ContainerTask.DEPOSIT ? "正在存入产物" : "正在检查补给";
         progressBar.update("§b[AutoBeeydFarm] §3" + verb + " §7@ §e" + pos.toShortString() + " " + statsSuffix());
-        ShopBaritoneCollector.openContainer(mc, pos);
+        BaritoneContainerHelper.openContainer(mc, pos);
     }
 
     private void tickWaitContainer(long now) {
@@ -753,7 +753,7 @@ final class BeeFarmEngine {
             if (targetContainerPos != null) {
                 containerCooldownUntil.put(targetContainerPos, now + CONTAINER_FAIL_COOLDOWN_TICKS);
             }
-            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            SilentContainerUtils.closeSilentContainerIfOpen(mc);
             finishContainerLeg();
             return;
         }
@@ -762,12 +762,12 @@ final class BeeFarmEngine {
         BlockPos pos = targetContainerPos;
         ContainerTask task = containerTask;
         if (menu == null || menu == mc.player.inventoryMenu || pos == null || task == null) {
-            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            SilentContainerUtils.closeSilentContainerIfOpen(mc);
             finishContainerLeg();
             return;
         }
 
-        int topSize = RemoteContainerOps.countTopSlots(menu);
+        int topSize = SilentContainerUtils.countTopSlots(menu);
         probedContainers.add(pos);
 
         if (task == ContainerTask.DEPOSIT) {
@@ -801,7 +801,7 @@ final class BeeFarmEngine {
             }
         }
 
-        RemoteContainerOps.closeSilentContainerIfOpen(mc);
+        SilentContainerUtils.closeSilentContainerIfOpen(mc);
         actionCooldownTicks = 3;
         finishContainerLeg();
     }
@@ -907,7 +907,7 @@ final class BeeFarmEngine {
     private void forceStop(boolean clearBar) {
         releaseMoveKeys();
         cancelBaritone();
-        RemoteContainerOps.closeSilentContainerIfOpen(mc);
+        SilentContainerUtils.closeSilentContainerIfOpen(mc);
         clearRuntimeState();
         phase = Phase.IDLE;
         if (clearBar) {

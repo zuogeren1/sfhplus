@@ -17,7 +17,7 @@ import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.FetchCandidate;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.IntBox;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.ReturnCandidate;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopBaritoneCollector;
+import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
 import me.zuogeren.slimefunhelperplus.util.RestockCameraLock;
 import net.minecraft.client.Minecraft;
@@ -836,7 +836,7 @@ public final class RemoteChestRestockEngine {
                             + " §7→ §e"
                             + chestBlock.toShortString());
         }
-        ShopBaritoneCollector.openContainer(mc, chestBlock);
+        BaritoneContainerHelper.openContainer(mc, chestBlock);
     }
 
     /** 服务端把玩家回弹离开了落脚点（水平偏离明显）。 */

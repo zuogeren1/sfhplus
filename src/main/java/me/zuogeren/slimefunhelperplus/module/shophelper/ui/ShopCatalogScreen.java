@@ -493,7 +493,7 @@ public class ShopCatalogScreen extends GenericScreen {
         String loc = (entry.cached.shopTitle.isEmpty() ? "未知页" : entry.cached.shopTitle)
                 + " #"
                 + entry.cached.slotIndex;
-        EfCanvas.text(ctx, trimToWidth(loc, SIDE_W - 46), px + SIDE_X + 7, py + SIDE_Y + 28, pal.ink2());
+        EfCanvas.text(ctx, EfCanvas.ellipsis(loc, SIDE_W - 46), px + SIDE_X + 7, py + SIDE_Y + 28, pal.ink2());
         paintSmallButton(
                 ctx,
                 px + PROBE_BTN_X,
@@ -765,23 +765,6 @@ public class ShopCatalogScreen extends GenericScreen {
         int fg = active ? pal.onSignal() : pal.ink();
         EfCanvas.cutFill(ctx, x, y, w, h, bg, pal.cut(), EfCanvas.Corner.BR);
         EfCanvas.text(ctx, label, x + (w - EfCanvas.textWidth(label)) / 2, y + (h - 8) / 2, fg);
-    }
-
-    private static String trimToWidth(String text, int maxW) {
-        if (text == null || EfCanvas.textWidth(text) <= maxW) {
-            return text == null ? "" : text;
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            sb.append(text.charAt(i));
-            if (EfCanvas.textWidth(sb + "...") > maxW) {
-                if (sb.length() > 0) {
-                    sb.setLength(sb.length() - 1);
-                }
-                return sb + "...";
-            }
-        }
-        return text;
     }
 
     // ---------- 交互 ----------

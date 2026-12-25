@@ -1,10 +1,10 @@
-package me.zuogeren.slimefunhelperplus.module.shophelper.craft;
+package me.zuogeren.slimefunhelperplus.util.craft;
 
 import java.util.List;
 import java.util.Set;
 import me.matl114.hacks.InvTasks;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker;
+import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
+import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -26,10 +26,10 @@ import org.jetbrains.annotations.Nullable;
  * 自动合成网格交互工具：负责寻找/放置工作台、把配方图案填入 2×2 或 3×3 合成格，
  * 以及从产物格（槽位 0）批量合成取货。
  */
-public final class ShopAutoCrafter {
+public final class AutoCrafter {
     private static final double MAX_REACH_SQR = 20.25D;
 
-    private ShopAutoCrafter() {}
+    private AutoCrafter() {}
 
     @Nullable
     public static BlockPos findNearbyCraftingTable(Minecraft mc) {
@@ -84,13 +84,18 @@ public final class ShopAutoCrafter {
         return -1;
     }
 
+    /** 当前是否已有可直接使用的工作台（附近世界中已放置，或玩家背包中持有）。 */
+    public static boolean hasUsableCraftingTable(Minecraft mc, @Nullable Set<BlockPos> excluded) {
+        return findNearbyCraftingTable(mc, excluded) != null || findCraftingTableInInventory(mc) >= 0;
+    }
+
     @Nullable
     public static BlockHitResult findTablePlacement(Minecraft mc, Set<BlockPos> excluded) {
-        return ShopShulkerPacker.findPlacementTarget(mc, excluded, false);
+        return ShulkerBoxUtils.findPlacementTarget(mc, excluded, false);
     }
 
     public static boolean placeCraftingTable(Minecraft mc, int invSlot, BlockHitResult hit) {
-        return ShopShulkerPacker.placeFromSlot(mc, invSlot, hit, stack -> stack.is(Items.CRAFTING_TABLE));
+        return ShulkerBoxUtils.placeFromSlot(mc, invSlot, hit, stack -> stack.is(Items.CRAFTING_TABLE));
     }
 
     public static void openCraftingTable(Minecraft mc, BlockPos pos) {
@@ -101,9 +106,9 @@ public final class ShopAutoCrafter {
         mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
     }
 
-    /** 检查当前背包内各材料是否足以执行一次 {@code batch} 轮该配方合成。 */
+    /** 检查当前背包内各材料是否足以执行 {@code desiredBatches} 轮该配方合成。 */
     public static int maxCraftableBatches(
-            AbstractContainerMenu menu, ShopRecipePlanner.CraftStep step, int desiredBatches) {
+            AbstractContainerMenu menu, CraftStep step, int desiredBatches) {
         if (menu == null || step == null || desiredBatches <= 0) {
             return 0;
         }
@@ -116,11 +121,11 @@ public final class ShopAutoCrafter {
             }
             int occurrences = 0;
             for (int j = 0; j < pattern.size(); j++) {
-                if (j < i && ShopItemMatcher.sameTradeItem(pattern.get(j), req)) {
+                if (j < i && ItemMatchUtils.sameItem(pattern.get(j), req)) {
                     occurrences = -1;
                     break;
                 }
-                if (ShopItemMatcher.sameTradeItem(pattern.get(j), req)) {
+                if (ItemMatchUtils.sameItem(pattern.get(j), req)) {
                     occurrences++;
                 }
             }
@@ -160,7 +165,7 @@ public final class ShopAutoCrafter {
             ItemStack cur = slot.getItem();
             if (cur.isEmpty()) {
                 capacity += maxStack;
-            } else if (ShopItemMatcher.sameTradeItem(cur, outputSample)) {
+            } else if (ItemMatchUtils.sameItem(cur, outputSample)) {
                 capacity += Math.max(0, maxStack - cur.getCount());
             }
         }
@@ -174,7 +179,7 @@ public final class ShopAutoCrafter {
         int total = 0;
         for (int i = 0; i < menu.slots.size(); i++) {
             Slot slot = menu.getSlot(i);
-            if (isMainInventorySlot(slot) && ShopItemMatcher.sameTradeItem(slot.getItem(), sample)) {
+            if (isMainInventorySlot(slot) && ItemMatchUtils.sameItem(slot.getItem(), sample)) {
                 total += slot.getItem().getCount();
             }
         }
@@ -206,7 +211,7 @@ public final class ShopAutoCrafter {
 
     /** 将指定数量的配方图案填入合成格（1..4 或 1..9）。 */
     public static void fillCraftingGrid(
-            Minecraft mc, AbstractContainerMenu menu, ShopRecipePlanner.CraftStep step, int batch) {
+            Minecraft mc, AbstractContainerMenu menu, CraftStep step, int batch) {
         if (mc == null || mc.player == null || mc.gameMode == null || menu == null || step == null || batch <= 0) {
             return;
         }
@@ -250,7 +255,7 @@ public final class ShopAutoCrafter {
             Slot slot = menu.getSlot(i);
             if (isMainInventorySlot(slot)
                     && !slot.getItem().isEmpty()
-                    && ShopItemMatcher.sameTradeItem(slot.getItem(), sample)) {
+                    && ItemMatchUtils.sameItem(slot.getItem(), sample)) {
                 return i;
             }
         }

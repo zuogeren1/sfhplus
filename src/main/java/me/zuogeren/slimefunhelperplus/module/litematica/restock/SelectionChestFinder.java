@@ -18,7 +18,7 @@ import me.matl114.hacks.modules.interact.InteractExtra;
 import me.matl114.hacks.utils.survival.StorageManager;
 import me.matl114.utils.MathUtils;
 import me.matl114.utils.world.ContainerPosition;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker;
+import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -326,16 +326,16 @@ public final class SelectionChestFinder {
             return false;
         }
         if (request.emptyShulkerOnly()) {
-            return ShopShulkerPacker.isEmptyShulkerBox(stack);
+            return ShulkerBoxUtils.isEmptyShulkerBox(stack);
         }
         return !request.hasCustomComponents();
     }
 
     public static boolean matchesShulkerContainingItem(ItemStack stack, MaterialRequest request) {
-        if (!ShopShulkerPacker.isNonEmptyShulkerBox(stack)) {
+        if (!ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
             return false;
         }
-        for (ItemStack inside : ShopShulkerPacker.readShulkerContents(stack)) {
+        for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(stack)) {
             if (inside != null && !inside.isEmpty() && request.accepts(inside.getItem())) {
                 return true;
             }

@@ -36,7 +36,10 @@ import me.zuogeren.slimefunhelperplus.module.litematica.fetch.WarehouseCraftPlan
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.RestockRuntime;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.ScanTravelMode;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialBuyScreen;
-import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner.CraftStep;
+import me.zuogeren.slimefunhelperplus.util.ContainerTaskCoordinator;
+import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
+import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftStep;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -387,7 +390,7 @@ public final class LitematicaHelperModule extends BaseModule {
                         requests.add(new MaterialFetchEngine.FetchGoalRequest(
                                 raw.cacheKey(),
                                 raw.sample(),
-                                me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher.displayLabel(
+                                ItemMatchUtils.displayLabel(
                                         raw.sample()),
                                 raw.count()));
                     }
@@ -400,7 +403,7 @@ public final class LitematicaHelperModule extends BaseModule {
             java.util.Map<String, Integer> prepReserved = java.util.Map.of();
             java.util.Map<String, Integer> schematicShulkerReserved = java.util.Map.of();
             if (!requests.isEmpty() || !craftSteps.isEmpty()) {
-                int emptyBoxes = me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker
+                int emptyBoxes = ShulkerBoxUtils
                         .countEmptyShulkerBoxes(mc);
                 FetchInventoryIndex.ShulkerPrepResult prep = FetchInventoryIndex.computeShulkerPrep(
                         mc,
@@ -549,6 +552,7 @@ public final class LitematicaHelperModule extends BaseModule {
     @Override
     public void registerAll() {
         super.registerAll();
+        ContainerTaskCoordinator.register("litematica_helper", this::isAnyContainerTaskBusy);
         registerListener(
                 Listener.getPreSetScreen(),
                 event -> {

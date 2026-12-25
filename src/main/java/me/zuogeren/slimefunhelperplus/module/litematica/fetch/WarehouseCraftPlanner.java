@@ -7,10 +7,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
-import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipeIndex;
-import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipeIndex.CraftRecipeDef;
-import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner.CraftStep;
+import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftRecipeDef;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftStep;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftingRecipeIndex;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -19,7 +19,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * 基于仓库白名单库存快照的递归合成规划器（最多展开 4 层）。
  *
- * <p>产出的 {@link CraftStep} 与商店助手 {@code ShopAutoCrafter} 完全兼容，
+ * <p>产出的 {@link CraftStep} 与通用 {@link me.zuogeren.slimefunhelperplus.util.craft.AutoCrafter} 完全兼容，
  * 可直接按依赖自底向上顺序送入工作台/背包 2×2 合成格执行。
  */
 public final class WarehouseCraftPlanner {
@@ -64,7 +64,7 @@ public final class WarehouseCraftPlanner {
                     sb.append("等").append(rawNeeds.size()).append("种");
                     break;
                 }
-                sb.append(ShopItemMatcher.displayLabel(need.sample())).append("×").append(need.count());
+                sb.append(ItemMatchUtils.displayLabel(need.sample())).append("×").append(need.count());
                 shown++;
             }
             return sb.toString();
@@ -74,7 +74,7 @@ public final class WarehouseCraftPlanner {
     private final Map<String, List<CraftRecipeDef>> recipesByOutput = new HashMap<>();
 
     public WarehouseCraftPlanner(Minecraft mc) {
-        List<CraftRecipeDef> recipes = ShopRecipeIndex.collectCraftingRecipes(mc);
+        List<CraftRecipeDef> recipes = CraftingRecipeIndex.collectCraftingRecipes(mc);
         for (CraftRecipeDef def : recipes) {
             String key = def.outputCacheKey();
             if (key == null || key.isEmpty() || def.output() == null || def.output().isEmpty()) {
@@ -98,7 +98,7 @@ public final class WarehouseCraftPlanner {
             return null;
         }
         ItemStack box = new ItemStack(Items.SHULKER_BOX);
-        String boxKey = ShopItemMatcher.toCacheKey(box);
+        String boxKey = ItemMatchUtils.toCacheKey(box);
         if (boxKey.isEmpty() || !recipesByOutput.containsKey(boxKey)) {
             return null;
         }
@@ -219,7 +219,7 @@ public final class WarehouseCraftPlanner {
             if (chosen == null || chosen.isEmpty()) {
                 return false;
             }
-            String key = ShopItemMatcher.toCacheKey(chosen);
+            String key = ItemMatchUtils.toCacheKey(chosen);
             if (key.isEmpty()) {
                 return false;
             }
@@ -366,7 +366,7 @@ public final class WarehouseCraftPlanner {
             if (opt == null || opt.isEmpty()) {
                 continue;
             }
-            String key = ShopItemMatcher.toCacheKey(opt);
+            String key = ItemMatchUtils.toCacheKey(opt);
             if (key.isEmpty()) {
                 continue;
             }
@@ -416,7 +416,7 @@ public final class WarehouseCraftPlanner {
                     if (opt == null || opt.isEmpty()) {
                         continue;
                     }
-                    String optKey = ShopItemMatcher.toCacheKey(opt);
+                    String optKey = ItemMatchUtils.toCacheKey(opt);
                     if (optKey.isEmpty()) {
                         continue;
                     }

@@ -15,9 +15,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import me.matl114.hacks.utils.CommonUtils;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
+import me.zuogeren.slimefunhelperplus.util.ServerKeyUtils;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.item.ItemStack;
 
@@ -43,16 +43,11 @@ public final class ShopServerStore {
     }
 
     public String currentServerKey() {
-        String raw = CommonUtils.getServerName();
-        return sanitizeKey(raw);
+        return ServerKeyUtils.currentServerKey();
     }
 
     public static String sanitizeKey(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "local";
-        }
-        String sanitized = raw.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
-        return sanitized.isEmpty() ? "local" : sanitized;
+        return ServerKeyUtils.sanitizeKey(raw);
     }
 
     public synchronized ShopServerProfile getCurrentProfile() {

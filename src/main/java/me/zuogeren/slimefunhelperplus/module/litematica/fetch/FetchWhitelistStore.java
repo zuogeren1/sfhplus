@@ -15,13 +15,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import me.matl114.hacks.modules.inv.ChestHistory;
-import me.matl114.hacks.utils.CommonUtils;
 import me.matl114.utils.Debug;
 import me.matl114.utils.collections.IndexEntry;
 import me.matl114.utils.world.ContainerPosition;
-import me.zuogeren.slimefunhelperplus.module.litematica.restock.RemoteContainerOps;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.IntBox;
+import me.zuogeren.slimefunhelperplus.util.ServerKeyUtils;
+import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -105,12 +105,7 @@ public final class FetchWhitelistStore {
     }
 
     public static String currentServerKey() {
-        String raw = CommonUtils.getServerName();
-        if (raw == null || raw.isBlank()) {
-            return "local";
-        }
-        String sanitized = raw.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
-        return sanitized.isEmpty() ? "local" : sanitized;
+        return ServerKeyUtils.currentServerKey();
     }
 
     private synchronized void ensureLoaded() {
@@ -415,7 +410,7 @@ public final class FetchWhitelistStore {
         if (ChestHistory.INSTANCE == null) {
             return;
         }
-        SimpleContainer snapshot = RemoteContainerOps.snapshotTop(menu, topSize);
+        SimpleContainer snapshot = SilentContainerUtils.snapshotTop(menu, topSize);
         BlockPos blockPos = pos.getFirst().getPos();
         BlockState state = mc.level.getBlockState(blockPos);
         Block block = state.getBlock();

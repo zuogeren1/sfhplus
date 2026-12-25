@@ -13,9 +13,10 @@ import java.util.Map;
 import java.util.Set;
 import me.matl114.hacks.modules.inv.ChestHistory;
 import me.matl114.utils.world.ContainerPosition;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker;
-import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipeIndex;
+import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
+import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftRecipeDef;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftingRecipeIndex;
 import net.minecraft.client.Minecraft;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.Container;
@@ -192,19 +193,19 @@ public final class FetchInventoryIndex {
                     continue;
                 }
                 // 非空潜影盒不计入散装库存（只索引其盒内物品），避免空盒查找或投影潜影盒材料误拿装满物品的盒子
-                boolean isShulker = ShopShulkerPacker.isShulkerBox(stack);
-                if (!isShulker || ShopShulkerPacker.isEmptyShulkerBox(stack)) {
-                    String key = ShopItemMatcher.toCacheKey(stack);
+                boolean isShulker = ShulkerBoxUtils.isShulkerBox(stack);
+                if (!isShulker || ShulkerBoxUtils.isEmptyShulkerBox(stack)) {
+                    String key = ItemMatchUtils.toCacheKey(stack);
                     if (!key.isEmpty()) {
                         looseInChest.merge(key, stack.getCount(), Integer::sum);
                     }
                 }
-                if (includeShulkers && isShulker && ShopShulkerPacker.isNonEmptyShulkerBox(stack)) {
-                    for (ItemStack inside : ShopShulkerPacker.readShulkerContents(stack)) {
+                if (includeShulkers && isShulker && ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
+                    for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(stack)) {
                         if (inside == null || inside.isEmpty()) {
                             continue;
                         }
-                        String insideKey = ShopItemMatcher.toCacheKey(inside);
+                        String insideKey = ItemMatchUtils.toCacheKey(inside);
                         if (!insideKey.isEmpty()) {
                             shulkerInChest.merge(insideKey, inside.getCount(), Integer::sum);
                         }
@@ -276,19 +277,19 @@ public final class FetchInventoryIndex {
                 continue;
             }
             // 非空潜影盒只统计其盒内物品，避免把用来装箱的盒子本身误计为投影所需潜影盒材料
-            boolean isShulker = ShopShulkerPacker.isShulkerBox(stack);
-            if (!isShulker || ShopShulkerPacker.isEmptyShulkerBox(stack)) {
-                String key = ShopItemMatcher.toCacheKey(stack);
+            boolean isShulker = ShulkerBoxUtils.isShulkerBox(stack);
+            if (!isShulker || ShulkerBoxUtils.isEmptyShulkerBox(stack)) {
+                String key = ItemMatchUtils.toCacheKey(stack);
                 if (!key.isEmpty()) {
                     counts.merge(key, stack.getCount(), Integer::sum);
                 }
             }
-            if (isShulker && ShopShulkerPacker.isNonEmptyShulkerBox(stack)) {
-                for (ItemStack inside : ShopShulkerPacker.readShulkerContents(stack)) {
+            if (isShulker && ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
+                for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(stack)) {
                     if (inside == null || inside.isEmpty()) {
                         continue;
                     }
-                    String insideKey = ShopItemMatcher.toCacheKey(inside);
+                    String insideKey = ItemMatchUtils.toCacheKey(inside);
                     if (!insideKey.isEmpty()) {
                         counts.merge(insideKey, inside.getCount(), Integer::sum);
                     }
@@ -391,7 +392,7 @@ public final class FetchInventoryIndex {
                 continue;
             }
             ItemStack sample = entry.getStack();
-            String cacheKey = ShopItemMatcher.toCacheKey(sample);
+            String cacheKey = ItemMatchUtils.toCacheKey(sample);
             int dumpHave = dumpPool.getOrDefault(cacheKey, 0);
             int dumpUsed = Math.min(rawShortage, Math.max(0, dumpHave));
             if (dumpUsed > 0) {
@@ -403,7 +404,7 @@ public final class FetchInventoryIndex {
                 continue;
             }
             int combinedAvail = invAvail + dumpUsed;
-            String label = ShopItemMatcher.displayLabel(sample);
+            String label = ItemMatchUtils.displayLabel(sample);
             ItemStock itemStock = stock.get(cacheKey);
             int loose = itemStock == null ? 0 : itemStock.looseCount();
             int shulker = itemStock == null ? 0 : itemStock.shulkerCount();
@@ -521,11 +522,11 @@ public final class FetchInventoryIndex {
                 ItemStack stack = inv.getItem(i);
                 if (stack == null
                         || stack.isEmpty()
-                        || ShopItemMatcher.getSlimefunId(stack) != null
-                        || !ShopShulkerPacker.isEmptyShulkerBox(stack)) {
+                        || ItemMatchUtils.getSlimefunId(stack) != null
+                        || !ShulkerBoxUtils.isEmptyShulkerBox(stack)) {
                     continue;
                 }
-                String key = ShopItemMatcher.toCacheKey(stack);
+                String key = ItemMatchUtils.toCacheKey(stack);
                 if (key.isEmpty()) {
                     continue;
                 }
@@ -579,7 +580,7 @@ public final class FetchInventoryIndex {
             if (row.kind == PlanRowKind.MISSING || row.fetchAmount <= 0) {
                 continue;
             }
-            if (!ShopShulkerPacker.isShulkerBox(row.sample)) {
+            if (!ShulkerBoxUtils.isShulkerBox(row.sample)) {
                 int maxStack = Math.max(1, row.sample.getMaxStackSize());
                 int count = (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE && row.craftPlan != null)
                         ? Math.max(row.fetchAmount, row.craftPlan.expectedProduced())
@@ -591,7 +592,7 @@ public final class FetchInventoryIndex {
                 }
             }
             if (row.kind == PlanRowKind.DIRECT_FETCH) {
-                if (!ShopShulkerPacker.isShulkerBox(row.sample) && !row.cacheKey.isEmpty()) {
+                if (!ShulkerBoxUtils.isShulkerBox(row.sample) && !row.cacheKey.isEmpty()) {
                     rawMaxStackByKey.putIfAbsent(row.cacheKey, Math.max(1, row.sample.getMaxStackSize()));
                     allRawCounts.merge(row.cacheKey, row.fetchAmount, Integer::sum);
                     if (row.selected) {
@@ -602,7 +603,7 @@ public final class FetchInventoryIndex {
                 for (WarehouseCraftPlanner.RawNeed raw : row.craftPlan.rawNeeds()) {
                     if (raw.count() <= 0
                             || raw.cacheKey().isEmpty()
-                            || ShopShulkerPacker.isShulkerBox(raw.sample())) {
+                            || ShulkerBoxUtils.isShulkerBox(raw.sample())) {
                         continue;
                     }
                     rawMaxStackByKey.putIfAbsent(raw.cacheKey(), Math.max(1, raw.sample().getMaxStackSize()));
@@ -629,9 +630,9 @@ public final class FetchInventoryIndex {
             for (int i = 0; i < 36; i++) {
                 ItemStack st = mc.player.getInventory().getItem(i);
                 if (!st.isEmpty()
-                        && ShopItemMatcher.getSlimefunId(st) == null
-                        && ShopShulkerPacker.isEmptyShulkerBox(st)) {
-                    String k = ShopItemMatcher.toCacheKey(st);
+                        && ItemMatchUtils.getSlimefunId(st) == null
+                        && ShulkerBoxUtils.isEmptyShulkerBox(st)) {
+                    String k = ItemMatchUtils.toCacheKey(st);
                     if (!k.isEmpty()) {
                         invEmptyByKey.merge(k, Math.max(1, st.getCount()), Integer::sum);
                     }
@@ -682,13 +683,13 @@ public final class FetchInventoryIndex {
                 }
                 if (row.kind == PlanRowKind.DIRECT_FETCH
                         && row.fetchAmount > 0
-                        && ShopShulkerPacker.isShulkerBox(row.sample)) {
+                        && ShulkerBoxUtils.isShulkerBox(row.sample)) {
                     decrementPool(availBoxes, row.cacheKey, row.fetchAmount);
                 } else if (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE
                         && row.craftPlan != null
                         && row.craftPlan.fullyCovered()) {
                     for (WarehouseCraftPlanner.RawNeed raw : row.craftPlan.rawNeeds()) {
-                        if (ShopShulkerPacker.isShulkerBox(raw.sample())) {
+                        if (ShulkerBoxUtils.isShulkerBox(raw.sample())) {
                             decrementPool(availBoxes, raw.cacheKey(), raw.count());
                         }
                     }
@@ -712,7 +713,7 @@ public final class FetchInventoryIndex {
                 ItemStack sample = boxSamples.get(e.getKey());
                 if (sample != null && take > 0) {
                     emptyBoxReqs.add(new MaterialFetchEngine.FetchGoalRequest(
-                            e.getKey(), sample, ShopItemMatcher.displayLabel(sample), take));
+                            e.getKey(), sample, ItemMatchUtils.displayLabel(sample), take));
                     emptyBoxesFound += take;
                 }
             }
@@ -813,7 +814,7 @@ public final class FetchInventoryIndex {
                 fetchReqs.add(new MaterialFetchEngine.FetchGoalRequest(
                         need.cacheKey(),
                         need.sample(),
-                        ShopItemMatcher.displayLabel(need.sample()),
+                        ItemMatchUtils.displayLabel(need.sample()),
                         remaining));
             }
             reservedCounts.merge(need.cacheKey(), need.count(), Integer::sum);
@@ -846,10 +847,10 @@ public final class FetchInventoryIndex {
             if (entry == null
                     || entry.getStack() == null
                     || entry.getStack().isEmpty()
-                    || !ShopShulkerPacker.isShulkerBox(entry.getStack())) {
+                    || !ShulkerBoxUtils.isShulkerBox(entry.getStack())) {
                 continue;
             }
-            String k = ShopItemMatcher.toCacheKey(entry.getStack());
+            String k = ItemMatchUtils.toCacheKey(entry.getStack());
             if (k.isEmpty()) {
                 continue;
             }
@@ -872,8 +873,8 @@ public final class FetchInventoryIndex {
                 if (entry != null
                         && entry.getStack() != null
                         && !entry.getStack().isEmpty()
-                        && ShopShulkerPacker.isShulkerBox(entry.getStack())) {
-                    String k = ShopItemMatcher.toCacheKey(entry.getStack());
+                        && ShulkerBoxUtils.isShulkerBox(entry.getStack())) {
+                    String k = ItemMatchUtils.toCacheKey(entry.getStack());
                     if (!k.isEmpty()) {
                         keys.add(k);
                     }
@@ -881,12 +882,12 @@ public final class FetchInventoryIndex {
             }
         }
         for (PlanRow row : rows) {
-            if (ShopShulkerPacker.isShulkerBox(row.sample) && !row.cacheKey.isEmpty()) {
+            if (ShulkerBoxUtils.isShulkerBox(row.sample) && !row.cacheKey.isEmpty()) {
                 keys.add(row.cacheKey);
             }
             if (row.craftPlan != null) {
                 for (WarehouseCraftPlanner.RawNeed raw : row.craftPlan.rawNeeds()) {
-                    if (ShopShulkerPacker.isShulkerBox(raw.sample())) {
+                    if (ShulkerBoxUtils.isShulkerBox(raw.sample())) {
                         keys.add(raw.cacheKey());
                     }
                 }
@@ -902,18 +903,18 @@ public final class FetchInventoryIndex {
         }
         for (int i = 0; i < 36; i++) {
             ItemStack st = mc.player.getInventory().getItem(i);
-            if (!ShopShulkerPacker.isNonEmptyShulkerBox(st)) {
+            if (!ShulkerBoxUtils.isNonEmptyShulkerBox(st)) {
                 continue;
             }
-            for (ItemStack inside : ShopShulkerPacker.readShulkerContents(st)) {
-                if (inside == null || inside.isEmpty() || ShopItemMatcher.getSlimefunId(inside) != null) {
+            for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(st)) {
+                if (inside == null || inside.isEmpty() || ItemMatchUtils.getSlimefunId(inside) != null) {
                     continue;
                 }
                 if (inside.is(Items.SHULKER_SHELL)
                         || inside.is(Items.CHEST)
                         || inside.is(ItemTags.PLANKS)
                         || inside.is(ItemTags.LOGS)) {
-                    String k = ShopItemMatcher.toCacheKey(inside);
+                    String k = ItemMatchUtils.toCacheKey(inside);
                     if (!k.isEmpty()) {
                         counts.merge(k, inside.getCount(), Integer::sum);
                     }
@@ -928,14 +929,14 @@ public final class FetchInventoryIndex {
         Map<String, Integer> invCounts = new HashMap<>();
         for (int i = 0; i < 36; i++) {
             ItemStack st = mc.player.getInventory().getItem(i);
-            if (st.isEmpty() || ShopItemMatcher.getSlimefunId(st) != null) {
+            if (st.isEmpty() || ItemMatchUtils.getSlimefunId(st) != null) {
                 continue;
             }
             if (st.is(Items.SHULKER_SHELL)
                     || st.is(Items.CHEST)
                     || st.is(ItemTags.PLANKS)
                     || st.is(ItemTags.LOGS)) {
-                String k = ShopItemMatcher.toCacheKey(st);
+                String k = ItemMatchUtils.toCacheKey(st);
                 if (!k.isEmpty()) {
                     invCounts.merge(k, st.getCount(), Integer::sum);
                 }
@@ -947,7 +948,7 @@ public final class FetchInventoryIndex {
                 if (entry == null || entry.getStack() == null || entry.getStack().isEmpty()) {
                     continue;
                 }
-                String k = ShopItemMatcher.toCacheKey(entry.getStack());
+                String k = ItemMatchUtils.toCacheKey(entry.getStack());
                 if (!invCounts.containsKey(k)) {
                     continue;
                 }
@@ -994,7 +995,7 @@ public final class FetchInventoryIndex {
     private static Set<String> collectCraftableOutputKeys(Minecraft mc) {
         Set<String> keys = new HashSet<>();
         try {
-            for (ShopRecipeIndex.CraftRecipeDef def : ShopRecipeIndex.collectCraftingRecipes(mc)) {
+            for (CraftRecipeDef def : CraftingRecipeIndex.collectCraftingRecipes(mc)) {
                 if (def.outputCacheKey() != null && !def.outputCacheKey().isEmpty()) {
                     keys.add(def.outputCacheKey());
                 }

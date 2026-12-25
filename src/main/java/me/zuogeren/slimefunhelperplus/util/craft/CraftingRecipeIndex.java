@@ -1,4 +1,4 @@
-package me.zuogeren.slimefunhelperplus.module.shophelper.craft;
+package me.zuogeren.slimefunhelperplus.util.craft;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -10,8 +10,7 @@ import me.matl114.hacks.RecipeTasks;
 import me.matl114.hacks.utils.recipes.NetworkRecipe;
 import me.matl114.hacks.utils.recipes.RecipeIngredient;
 import me.matl114.hacks.utils.recipes.WrapRecipe;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
-import me.zuogeren.slimefunhelperplus.module.shophelper.jei.ShopHelperJeiPlugin;
+import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
 import mezz.jei.api.constants.RecipeTypes;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.fabricmc.loader.api.FabricLoader;
@@ -31,26 +30,13 @@ import net.minecraft.world.level.Level;
 /**
  * 合成配方索引：优先从 JEI 运行时读取完整工作台/背包合成配方，并在未安装 JEI 时回退到宿主配方书缓存。
  */
-public final class ShopRecipeIndex {
+public final class CraftingRecipeIndex {
     private static WeakReference<Level> cachedLevelRef = new WeakReference<>(null);
     private static Object cachedJeiRuntimeRef = null;
     private static int cachedRecipeTaskSize = -1;
     private static List<CraftRecipeDef> cachedRecipes = List.of();
 
-    private ShopRecipeIndex() {}
-
-    /**
-     * 归一化后的单条合成配方：
-     * <ul>
-     *   <li>{@code fits2x2=true} 时 {@code slotOptions} 长度为 4（按 2x2 行主序对应槽位 1..4）；
-     *   <li>{@code fits2x2=false} 时 {@code slotOptions} 长度为 9（按 3x3 行主序对应槽位 1..9）。
-     * </ul>
-     */
-    public record CraftRecipeDef(
-            ItemStack output,
-            String outputCacheKey,
-            boolean fits2x2,
-            List<List<ItemStack>> slotOptions) {}
+    private CraftingRecipeIndex() {}
 
     public static boolean isJeiRuntimeAvailable() {
         if (!FabricLoader.getInstance().isModLoaded("jei")) {
@@ -96,7 +82,7 @@ public final class ShopRecipeIndex {
     }
 
     private static void ensureShulkerBoxFallbackRecipe(List<CraftRecipeDef> out) {
-        String shulkerKey = ShopItemMatcher.toCacheKey(new ItemStack(Items.SHULKER_BOX));
+        String shulkerKey = ItemMatchUtils.toCacheKey(new ItemStack(Items.SHULKER_BOX));
         for (CraftRecipeDef def : out) {
             if (shulkerKey.equals(def.outputCacheKey())) {
                 return;
@@ -161,7 +147,7 @@ public final class ShopRecipeIndex {
                 return;
             }
             out.add(new CraftRecipeDef(
-                    outStack.copy(), ShopItemMatcher.toCacheKey(outStack), fits2x2, slots));
+                    outStack.copy(), ItemMatchUtils.toCacheKey(outStack), fits2x2, slots));
         } else if (display instanceof ShapelessCraftingRecipeDisplay shapeless) {
             List<ItemStack> outputs = shapeless.result().resolveForStacks(context);
             if (outputs.isEmpty()) {
@@ -190,7 +176,7 @@ public final class ShopRecipeIndex {
                 slots.add(i < nonEmpty.size() ? nonEmpty.get(i) : List.of());
             }
             out.add(new CraftRecipeDef(
-                    outStack.copy(), ShopItemMatcher.toCacheKey(outStack), fits2x2, slots));
+                    outStack.copy(), ItemMatchUtils.toCacheKey(outStack), fits2x2, slots));
         }
     }
 
@@ -228,7 +214,7 @@ public final class ShopRecipeIndex {
         }
         if (hasAny) {
             out.add(new CraftRecipeDef(
-                    outStack.copy(), ShopItemMatcher.toCacheKey(outStack), fits2x2, slots));
+                    outStack.copy(), ItemMatchUtils.toCacheKey(outStack), fits2x2, slots));
         }
     }
 
@@ -259,18 +245,18 @@ public final class ShopRecipeIndex {
     /** 隔离 JEI 类引用，确保未安装 JEI 时不会触发类加载异常。 */
     private static final class JeiAccess {
         static boolean hasRuntime() {
-            return ShopHelperJeiPlugin.runtime() != null;
+            return JeiRuntimeBridge.runtime() != null;
         }
 
         static Object runtimeOrNull() {
-            return ShopHelperJeiPlugin.runtime();
+            return JeiRuntimeBridge.runtime();
         }
 
         static boolean collect(
                 ContextMap context,
                 Map<SlotDisplay, List<ItemStack>> displayCache,
                 List<CraftRecipeDef> out) {
-            IJeiRuntime runtime = ShopHelperJeiPlugin.runtime();
+            IJeiRuntime runtime = JeiRuntimeBridge.runtime();
             if (runtime == null) {
                 return false;
             }

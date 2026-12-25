@@ -17,7 +17,7 @@
 			"me.zuogeren.slimefunhelperplus.PlusPlugin"
 		],
 		"jei_mod_plugin": [
-			"me.zuogeren.slimefunhelperplus.module.shophelper.jei.ShopHelperJeiPlugin"
+			"me.zuogeren.slimefunhelperplus.util.craft.JeiRuntimeBridge"
 		]
 	},
 	"mixins": [

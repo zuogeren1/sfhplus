@@ -16,7 +16,7 @@ import me.matl114.hacks.utils.move.goal.GoalNear;
 import me.matl114.utils.world.ContainerPosition;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.IntBox;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopBaritoneCollector;
+import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
 import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
 import net.fabricmc.loader.api.FabricLoader;
@@ -154,7 +154,7 @@ public final class SelectionContainerScanner {
             return false;
         }
         if (module.restockScanTravelMode.get() == ScanTravelMode.BARITONE
-                && !ShopBaritoneCollector.isBaritoneAvailable()) {
+                && !BaritoneContainerHelper.isBaritoneAvailable()) {
             progressBar.finish("§e[RemoteRestock] 当前扫盒模式为 Baritone 寻路，但未检测到 Baritone");
             return false;
         }
@@ -340,7 +340,7 @@ public final class SelectionContainerScanner {
         }
 
         // Baritone 模式或无可单刻传送目标时：由 Baritone 寻路到最近目标旁开箱（已在交互范围内直接开箱）
-        if (ShopBaritoneCollector.isBaritoneAvailable()) {
+        if (BaritoneContainerHelper.isBaritoneAvailable()) {
             ContainerPosition next = remaining.removeFirst();
             BlockPos chestBlock = next.getFirst().getPos();
             legReturnPos = null;
@@ -606,7 +606,7 @@ public final class SelectionContainerScanner {
             startLocalReturnHome(distSqr);
             return;
         }
-        if (ShopBaritoneCollector.isBaritoneAvailable()) {
+        if (BaritoneContainerHelper.isBaritoneAvailable()) {
             long gameTick = mc.level.getGameTime();
             baritoneStartTick = gameTick;
             baritoneDeadlineTick = gameTick + Math.max(200L, (long) (Math.sqrt(distSqr) * 12.0));
@@ -620,7 +620,7 @@ public final class SelectionContainerScanner {
 
     private void tickBaritoneReturnHome() {
         if (scanAnchorBlockPos == null
-                || ShopBaritoneCollector.isAtReturnPosition(mc.player, scanAnchorBlockPos)) {
+                || BaritoneContainerHelper.isAtReturnPosition(mc.player, scanAnchorBlockPos)) {
             cancelBaritone();
             finishSuccess(null);
             return;
@@ -653,7 +653,7 @@ public final class SelectionContainerScanner {
     private void tickLocalReturnHome() {
         if (scanAnchorBlockPos == null
                 || scanAnchorPos == null
-                || ShopBaritoneCollector.isAtReturnPosition(mc.player, scanAnchorBlockPos)) {
+                || BaritoneContainerHelper.isAtReturnPosition(mc.player, scanAnchorBlockPos)) {
             releaseMovementKeys();
             finishSuccess(null);
             return;
@@ -688,7 +688,7 @@ public final class SelectionContainerScanner {
         if (updateProgressText) {
             updateProgress("§b[RemoteRestock] §3正在读取容器 (" + progressFraction() + ") §e" + chestBlock.toShortString());
         }
-        ShopBaritoneCollector.openContainer(mc, chestBlock);
+        BaritoneContainerHelper.openContainer(mc, chestBlock);
     }
 
     private void finishSuccess(@Nullable String extraNote) {

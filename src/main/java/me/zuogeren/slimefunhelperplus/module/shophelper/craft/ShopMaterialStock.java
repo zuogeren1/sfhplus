@@ -3,8 +3,8 @@ package me.zuogeren.slimefunhelperplus.module.shophelper.craft;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker;
+import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
+import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -57,8 +57,8 @@ public final class ShopMaterialStock {
             if (stack == null || stack.isEmpty()) {
                 continue;
             }
-            if (ShopShulkerPacker.isShulkerBox(stack)) {
-                List<ItemStack> insideList = ShopShulkerPacker.readShulkerContents(stack);
+            if (ShulkerBoxUtils.isShulkerBox(stack)) {
+                List<ItemStack> insideList = ShulkerBoxUtils.readShulkerContents(stack);
                 for (ItemStack inside : insideList) {
                     addBucket(stock.shulkerPool, inside, inside.getCount());
                 }
@@ -111,12 +111,12 @@ public final class ShopMaterialStock {
     }
 
     public int availableLoose(ItemStack sample) {
-        Bucket b = findBucket(loosePool, sample, ShopItemMatcher.toCacheKey(sample));
+        Bucket b = findBucket(loosePool, sample, ItemMatchUtils.toCacheKey(sample));
         return b == null ? 0 : b.count;
     }
 
     public int availableShulker(ItemStack sample) {
-        Bucket b = findBucket(shulkerPool, sample, ShopItemMatcher.toCacheKey(sample));
+        Bucket b = findBucket(shulkerPool, sample, ItemMatchUtils.toCacheKey(sample));
         return b == null ? 0 : b.count;
     }
 
@@ -132,7 +132,7 @@ public final class ShopMaterialStock {
             if (opt == null || opt.isEmpty()) {
                 continue;
             }
-            String key = ShopItemMatcher.toCacheKey(opt);
+            String key = ItemMatchUtils.toCacheKey(opt);
             if (!loosePool.isEmpty() && findBucket(loosePool, opt, key) != null) {
                 return true;
             }
@@ -184,7 +184,7 @@ public final class ShopMaterialStock {
         if (stack == null || stack.isEmpty() || count <= 0) {
             return;
         }
-        String key = ShopItemMatcher.toCacheKey(stack);
+        String key = ItemMatchUtils.toCacheKey(stack);
         if (key.isEmpty()) {
             return;
         }
@@ -209,7 +209,7 @@ public final class ShopMaterialStock {
         }
         if (sample != null && !sample.isEmpty()) {
             for (Bucket candidate : map.values()) {
-                if (candidate.count > 0 && ShopItemMatcher.sameTradeItem(candidate.sample, sample)) {
+                if (candidate.count > 0 && ItemMatchUtils.sameItem(candidate.sample, sample)) {
                     return candidate;
                 }
             }

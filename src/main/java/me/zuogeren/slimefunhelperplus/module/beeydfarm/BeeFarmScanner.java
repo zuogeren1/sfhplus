@@ -6,7 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopBaritoneCollector;
+import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -153,7 +153,7 @@ final class BeeFarmScanner {
                     if (!area.containsBlock(pos)) {
                         continue;
                     }
-                    if (!ShopBaritoneCollector.isOpenableChestOrBarrel(level, pos)) {
+                    if (!BaritoneContainerHelper.isOpenableChestOrBarrel(level, pos)) {
                         continue;
                     }
                     BlockPos canonical = canonicalContainerPos(level, pos);
@@ -194,7 +194,7 @@ final class BeeFarmScanner {
         }
         Block block = level.getBlockState(pos).getBlock();
         return (block instanceof ChestBlock || block instanceof BarrelBlock)
-                && ShopBaritoneCollector.isOpenableChestOrBarrel(level, pos);
+                && BaritoneContainerHelper.isOpenableChestOrBarrel(level, pos);
     }
 
     /** 查找工作区内距离玩家最近的蜜脾或蜂蜜瓶掉落物。 */

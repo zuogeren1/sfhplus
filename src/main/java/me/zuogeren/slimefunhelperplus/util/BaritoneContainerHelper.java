@@ -1,4 +1,4 @@
-package me.zuogeren.slimefunhelperplus.module.shophelper;
+package me.zuogeren.slimefunhelperplus.util;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -32,10 +32,10 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 借助 Baritone 完成潜影盒挖起、掉落物寻路捡取、附近箱子/木桶存箱与原位返回的工具类。
+ * 借助 Baritone 完成潜影盒挖起、掉落物查找、附近箱子/木桶检测与打开以及原位返回判定的通用工具类。
  */
-public final class ShopBaritoneCollector {
-    private ShopBaritoneCollector() {}
+public final class BaritoneContainerHelper {
+    private BaritoneContainerHelper() {}
 
     public static boolean isBaritoneAvailable() {
         try {
@@ -109,7 +109,7 @@ public final class ShopBaritoneCollector {
         }
         for (int i = 0; i < 9; i++) {
             ItemStack s = inv.getItem(i);
-            if (!ShopShulkerPacker.isShulkerBox(s) && !s.is(Items.CRAFTING_TABLE)) {
+            if (!ShulkerBoxUtils.isShulkerBox(s) && !s.is(Items.CRAFTING_TABLE)) {
                 return i;
             }
         }
@@ -133,7 +133,7 @@ public final class ShopBaritoneCollector {
         List<ItemEntity> items = level.getEntitiesOfClass(
                 ItemEntity.class,
                 box,
-                item -> !item.isRemoved() && ShopShulkerPacker.isShulkerBox(item.getItem()));
+                item -> !item.isRemoved() && ShulkerBoxUtils.isShulkerBox(item.getItem()));
         if (items.isEmpty()) {
             return null;
         }
@@ -142,7 +142,7 @@ public final class ShopBaritoneCollector {
         double bestScore = Double.MAX_VALUE;
         for (ItemEntity item : items) {
             // 优先锁定装有物品的满潜影盒，其次按距离最近挑选
-            double penalty = ShopShulkerPacker.isNonEmptyShulkerBox(item.getItem()) ? 0.0D : 1000.0D;
+            double penalty = ShulkerBoxUtils.isNonEmptyShulkerBox(item.getItem()) ? 0.0D : 1000.0D;
             double score = penalty + item.position().distanceToSqr(anchorCenter);
             if (score < bestScore) {
                 bestScore = score;
@@ -229,7 +229,7 @@ public final class ShopBaritoneCollector {
                 box,
                 item -> !item.isRemoved()
                         && !item.getItem().isEmpty()
-                        && ShopItemMatcher.sameTradeItem(item.getItem(), sample));
+                        && ItemMatchUtils.sameItem(item.getItem(), sample));
         if (items.isEmpty()) {
             return null;
         }
@@ -343,10 +343,10 @@ public final class ShopBaritoneCollector {
                 continue;
             }
             ItemStack stack = slot.getItem();
-            if (!ShopShulkerPacker.isShulkerBox(stack)) {
+            if (!ShulkerBoxUtils.isShulkerBox(stack)) {
                 continue;
             }
-            if (ShopShulkerPacker.isNonEmptyShulkerBox(stack)) {
+            if (ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
                 int matchedExisting = -1;
                 for (int j = 0; j < remainingExisting.size(); j++) {
                     if (ItemStack.isSameItemSameComponents(remainingExisting.get(j), stack)) {

@@ -3,16 +3,11 @@ package me.zuogeren.slimefunhelperplus.module.litematica.restock;
 import java.util.List;
 import me.matl114.accessors.hacks.PlayerNoFallStatusAccess;
 import me.matl114.hacks.MovTasks;
-import me.matl114.hacks.modules.inv.InventoryManager;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
 import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -196,52 +191,15 @@ public final class RemoteContainerOps {
     }
 
     public static void closeSilentContainerIfOpen(Minecraft mc) {
-        if (mc == null || mc.player == null || mc.getConnection() == null) {
-            return;
-        }
-        AbstractContainerMenu menu = mc.player.containerMenu;
-        if (menu != null && menu != mc.player.inventoryMenu) {
-            int syncId = menu.containerId;
-            mc.getConnection().send(new ServerboundContainerClosePacket(syncId));
-            mc.player.containerMenu = mc.player.inventoryMenu;
-            if (InventoryManager.INSTANCE != null
-                    && InventoryManager.INSTANCE.currentOpenScreenHandler != null
-                    && InventoryManager.INSTANCE.currentOpenScreenHandler.containerId == syncId) {
-                InventoryManager.INSTANCE.currentOpenScreenHandler = null;
-                InventoryManager.INSTANCE.currentOpenScreen = null;
-            }
-            if (ClientUtils.getScreen(mc) instanceof AbstractContainerScreen<?> screen
-                    && screen.getMenu().containerId == syncId) {
-                ClientUtils.setScreen(mc, null);
-            }
-        }
+        SilentContainerUtils.closeSilentContainerIfOpen(mc);
     }
 
     public static int countTopSlots(AbstractContainerMenu menu) {
-        if (menu == null) {
-            return 0;
-        }
-        int top = 0;
-        for (int i = 0; i < menu.slots.size(); i++) {
-            if (menu.getSlot(i).container instanceof Inventory) {
-                break;
-            }
-            top++;
-        }
-        return top;
+        return SilentContainerUtils.countTopSlots(menu);
     }
 
     public static SimpleContainer snapshotTop(AbstractContainerMenu menu, int topSize) {
-        SimpleContainer snapshot = new SimpleContainer(Math.max(0, topSize));
-        if (menu == null || topSize <= 0) {
-            return snapshot;
-        }
-        int limit = Math.min(topSize, menu.slots.size());
-        for (int i = 0; i < limit; i++) {
-            ItemStack s = menu.getSlot(i).getItem();
-            snapshot.setItem(i, (s == null || s.isEmpty()) ? ItemStack.EMPTY : s.copy());
-        }
-        return snapshot;
+        return SilentContainerUtils.snapshotTop(menu, topSize);
     }
 
     public static void updateContainerCache(

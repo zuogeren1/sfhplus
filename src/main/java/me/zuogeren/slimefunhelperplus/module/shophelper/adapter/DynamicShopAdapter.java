@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopPluginType;
+import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerProfile;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -47,10 +48,7 @@ public class DynamicShopAdapter implements ShopAdapter {
     }
 
     public static int getTopSize(AbstractContainerMenu menu) {
-        if (menu instanceof ChestMenu chestMenu) {
-            return chestMenu.getContainer().getContainerSize();
-        }
-        return Math.max(0, menu.slots.size() - 36);
+        return SilentContainerUtils.countTopSlots(menu);
     }
 
     @Override

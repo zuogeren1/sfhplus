@@ -25,18 +25,23 @@ import me.matl114.hacks.utils.move.goal.IPathGoal;
 import me.matl114.hooks.BaritoneHooks;
 import me.matl114.managers.Tasks;
 import me.matl114.utils.Debug;
-import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.DynamicShopAdapter;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopAdapter;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopClickStep;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ShopScreenKind;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.ViewBuySellShopAdapter;
-import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopAutoCrafter;
 import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopMaterialStock;
-import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipeIndex;
 import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner;
+import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
 import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
+import me.zuogeren.slimefunhelperplus.util.ContainerTaskCoordinator;
+import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
+import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
+import me.zuogeren.slimefunhelperplus.util.craft.AutoCrafter;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftRecipeDef;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftStep;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftingRecipeIndex;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -663,7 +668,7 @@ public final class SilentShopEngine {
         ShopServerProfile profile = store.getCurrentProfile();
         List<ShopRecipePlanner.CraftPlan> blueprintChunks = List.of();
         if (craftOrders != null && !craftOrders.isEmpty()) {
-            List<ShopRecipeIndex.CraftRecipeDef> recipes = ShopRecipeIndex.collectCraftingRecipes(mc);
+            List<CraftRecipeDef> recipes = CraftingRecipeIndex.collectCraftingRecipes(mc);
             ShopRecipePlanner planner = new ShopRecipePlanner(profile, recipes);
             int chunkSlotLimit = module.autoPackShulker.get()
                     ? Math.max(4, countEmptyLocalInventorySlots() - 3)
@@ -680,7 +685,7 @@ public final class SilentShopEngine {
         Map<String, Integer> initialPrepReserved = new HashMap<>();
         boolean prepNeedsCrafting = false;
         if (shulkerPrepPlan != null) {
-            int initialCraftCap = ShopShulkerPacker.countEmptyShulkerBoxes(mc) == 0 ? 1 : 0;
+            int initialCraftCap = ShulkerBoxUtils.countEmptyShulkerBoxes(mc) == 0 ? 1 : 0;
             ShopRecipePlanner.CraftPlan trimmedPrep =
                     ShopRecipePlanner.trimShulkerBoxFinalSteps(shulkerPrepPlan, initialCraftCap);
             List<ExtractRequest> prepExtracts = ShopRecipePlanner.toExtractRequests(trimmedPrep);
@@ -987,7 +992,7 @@ public final class SilentShopEngine {
             return false;
         }
         BlockPos origin = mc.player.blockPosition();
-        List<BlockPos> containers = ShopBaritoneCollector.findAllOpenableContainers(mc, origin, radius);
+        List<BlockPos> containers = BaritoneContainerHelper.findAllOpenableContainers(mc, origin, radius);
         if (containers.isEmpty()) {
             Debug.chat("§e[ShopHelper] 周围 " + radius + " 格内未找到可打开的箱子、木桶或潜影盒");
             if (onComplete != null) {
@@ -1298,7 +1303,7 @@ public final class SilentShopEngine {
             waitKind = WaitKind.NONE;
             collectStoreWaitingSettle = false;
             if (targetChestPos != null && mc.level != null) {
-                ShopBaritoneCollector.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
+                BaritoneContainerHelper.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
             }
             state = State.COLLECTING_FIND_CHEST;
             return;
@@ -1968,7 +1973,7 @@ public final class SilentShopEngine {
         }
         if (state == State.COLLECTING_OPEN_CHEST) {
             if (targetChestPos != null && mc.level != null) {
-                ShopBaritoneCollector.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
+                BaritoneContainerHelper.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
             }
             closeSilentContainerIfOpen();
             state = State.COLLECTING_FIND_CHEST;
@@ -2091,7 +2096,7 @@ public final class SilentShopEngine {
                 && !collectFinalDone
                 && isBaritoneShulkerCollectEnabled()
                 && activeShulkerPos != null
-                && ShopShulkerPacker.isShulkerBlockAt(mc, activeShulkerPos)) {
+                && ShulkerBoxUtils.isShulkerBlockAt(mc, activeShulkerPos)) {
             BlockPos lastBoxPos = activeShulkerPos;
             activeShulkerPos = null;
             collectFinalDone = true;
@@ -2199,25 +2204,7 @@ public final class SilentShopEngine {
     }
 
     private void closeSilentContainerIfOpen() {
-        if (mc.player == null || mc.getConnection() == null) {
-            return;
-        }
-        AbstractContainerMenu menu = mc.player.containerMenu;
-        if (menu != null && menu != mc.player.inventoryMenu) {
-            int syncId = menu.containerId;
-            mc.getConnection().send(new ServerboundContainerClosePacket(syncId));
-            mc.player.containerMenu = mc.player.inventoryMenu;
-            if (InventoryManager.INSTANCE != null
-                    && InventoryManager.INSTANCE.currentOpenScreenHandler != null
-                    && InventoryManager.INSTANCE.currentOpenScreenHandler.containerId == syncId) {
-                InventoryManager.INSTANCE.currentOpenScreenHandler = null;
-                InventoryManager.INSTANCE.currentOpenScreen = null;
-            }
-            if (ClientUtils.getScreen(mc) instanceof AbstractContainerScreen<?> screen
-                    && screen.getMenu().containerId == syncId) {
-                ClientUtils.setScreen(mc, null);
-            }
-        }
+        SilentContainerUtils.closeSilentContainerIfOpen(mc);
     }
 
     private void resetTaskState() {
@@ -2330,8 +2317,7 @@ public final class SilentShopEngine {
     }
 
     private boolean hasUsableCraftingTableNow() {
-        return ShopAutoCrafter.findNearbyCraftingTable(mc, failedCraftTables) != null
-                || ShopAutoCrafter.findCraftingTableInInventory(mc) >= 0;
+        return AutoCrafter.hasUsableCraftingTable(mc, failedCraftTables);
     }
 
     private boolean canCraftShulkerBoxOnSpot() {
@@ -2339,33 +2325,12 @@ public final class SilentShopEngine {
             return false;
         }
         boolean needTable = !hasUsableCraftingTableNow();
-        return ShopShulkerPacker.canCraftShulkerWithTempDrop(mc, collectPriorityBuyKeys(), needTable);
+        return ShulkerBoxUtils.canCraftShulkerWithTempDrop(mc, collectPriorityBuyKeys(), needTable);
     }
 
     private String diagnoseOnSpotShulkerUnavailable() {
-        if (shulkerCraftBlockedInTask) {
-            return "本轮现场合成已中止";
-        }
-        if (mc.player == null) {
-            return "玩家状态无效";
-        }
-        int shells = ShopShulkerPacker.countShulkerShells(mc);
-        int chests = ShopShulkerPacker.countChests(mc);
-        int planks = ShopShulkerPacker.countPlanks(mc);
-        int logs = ShopShulkerPacker.countLogs(mc);
-        boolean needTable = !hasUsableCraftingTableNow();
-        if (shells < 2) {
-            return "潜影壳不足（当前 " + shells + " 个，需 2 个）";
-        }
-        int plankEquiv = planks + logs * 4;
-        int planksNeed = (chests >= 1 ? 0 : 8) + (needTable ? 4 : 0);
-        if (plankEquiv < planksNeed) {
-            if (needTable) {
-                return "无工作台且木料不足（箱子×" + chests + "，木板等效×" + plankEquiv + "，合工作台+箱子需 " + planksNeed + "）";
-            }
-            return "缺箱子或木料（箱子×" + chests + "，木板等效×" + plankEquiv + "，需 1 箱子或 8 木板）";
-        }
-        return "背包无空位且无可临时丢弃腾位的物品";
+        return ShulkerBoxUtils.diagnoseOnSpotShulkerUnavailable(
+                mc, shulkerCraftBlockedInTask, !hasUsableCraftingTableNow(), "");
     }
 
     private void consumeShulkerPrepReservation() {
@@ -2403,7 +2368,7 @@ public final class SilentShopEngine {
         closeSilentContainerIfOpen();
         boolean needTable = !hasUsableCraftingTableNow();
         ShopRecipePlanner.CraftPlan plan = ShopRecipePlanner.buildSingleOnSpotShulkerPlan(
-                mc, ShopRecipeIndex.collectCraftingRecipes(mc), needTable);
+                mc, CraftingRecipeIndex.collectCraftingRecipes(mc), needTable);
         if (plan == null) {
             shulkerCraftBlockedInTask = true;
             Debug.chat("§e[ShopHelper] 无法构建现场合成空潜影盒方案（" + diagnoseOnSpotShulkerUnavailable() + "），结束剩余购买");
@@ -2431,7 +2396,7 @@ public final class SilentShopEngine {
 
     private boolean hasAnyPackableBatchBought() {
         for (TradeTarget t : tradeQueue) {
-            if (t.buy && t.batchBoughtCount > 0 && !ShopShulkerPacker.isShulkerBox(t.sample)) {
+            if (t.buy && t.batchBoughtCount > 0 && !ShulkerBoxUtils.isShulkerBox(t.sample)) {
                 return true;
             }
         }
@@ -2445,10 +2410,10 @@ public final class SilentShopEngine {
                 || !hasAnyPackableBatchBought()) {
             return false;
         }
-        boolean hasBox = ShopShulkerPacker.isReachableShulker(mc, activeShulkerPos)
+        boolean hasBox = ShulkerBoxUtils.isReachableShulker(mc, activeShulkerPos)
                 && !fullOrFailedShulkers.contains(activeShulkerPos);
         if (!hasBox
-                && ShopShulkerPacker.findEmptyShulkerSlot(mc) < 0
+                && ShulkerBoxUtils.findEmptyShulkerSlot(mc) < 0
                 && !canCraftShulkerBoxOnSpot()) {
             skippedLabels.add(current.label + "（背包已满且无空潜影盒）");
             return false;
@@ -2478,17 +2443,17 @@ public final class SilentShopEngine {
             packCooldownUntilTick = Tasks.getTick() + 2;
             return;
         }
-        if (ShopShulkerPacker.isReachableShulker(mc, activeShulkerPos)
+        if (ShulkerBoxUtils.isReachableShulker(mc, activeShulkerPos)
                 && !fullOrFailedShulkers.contains(activeShulkerPos)) {
             openPlacedShulker(activeShulkerPos);
             return;
         }
         activeShulkerPos = null;
-        int shulkerSlot = ShopShulkerPacker.findEmptyShulkerSlot(mc);
+        int shulkerSlot = ShulkerBoxUtils.findEmptyShulkerSlot(mc);
         if (shulkerSlot < 0) {
             if (canCraftShulkerBoxOnSpot()) {
                 boolean needTable = !hasUsableCraftingTableNow();
-                if (ShopShulkerPacker.canCraftShulkerFromInventory(mc, needTable)) {
+                if (ShulkerBoxUtils.canCraftShulkerFromInventory(mc, needTable)) {
                     startOnSpotShulkerCraft();
                 } else {
                     beginTempDropForShulkerCraft();
@@ -2499,14 +2464,14 @@ public final class SilentShopEngine {
             finishTask();
             return;
         }
-        BlockHitResult hit = ShopShulkerPacker.findPlacementTarget(mc, fullOrFailedShulkers);
+        BlockHitResult hit = ShulkerBoxUtils.findPlacementTarget(mc, fullOrFailedShulkers);
         if (hit == null) {
             Debug.chat("§e[ShopHelper] 附近找不到可安全放置潜影盒的位置，结束剩余购买");
             finishTask();
             return;
         }
         BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
-        if (!ShopShulkerPacker.placeEmptyShulker(mc, shulkerSlot, hit)) {
+        if (!ShulkerBoxUtils.placeEmptyShulker(mc, shulkerSlot, hit)) {
             fullOrFailedShulkers.add(placePos);
             packCooldownUntilTick = Tasks.getTick() + 2;
             return;
@@ -2556,7 +2521,7 @@ public final class SilentShopEngine {
         depositBoxFullDetected = false;
         clickedInCurrentShulker = false;
         beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
-        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, ShopShulkerPacker.openHitResult(pos));
+        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, ShulkerBoxUtils.openHitResult(pos));
     }
 
     private void tickPackingDeposit() {
@@ -2636,7 +2601,7 @@ public final class SilentShopEngine {
             int end = pass == 0 ? Math.min(totalSlots, topSize + 27) : totalSlots;
             for (int slotIdx = start; slotIdx < end; slotIdx++) {
                 ItemStack stack = menu.getSlot(slotIdx).getItem();
-                if (stack.isEmpty() || ShopShulkerPacker.isShulkerBox(stack)) {
+                if (stack.isEmpty() || ShulkerBoxUtils.isShulkerBox(stack)) {
                     continue;
                 }
                 for (TradeTarget t : tradeQueue) {
@@ -2655,7 +2620,7 @@ public final class SilentShopEngine {
                             continue;
                         }
                     }
-                    if (ShopShulkerPacker.hasSpaceFor(menu, stack)) {
+                    if (ShulkerBoxUtils.hasSpaceFor(menu, stack)) {
                         return new DepositPick(slotIdx, t, false);
                     }
                     foundTargetButBoxFull = true;
@@ -2670,7 +2635,7 @@ public final class SilentShopEngine {
             BlockPos fullBoxPos = activeShulkerPos;
             if (isBaritoneShulkerCollectEnabled()
                     && fullBoxPos != null
-                    && ShopShulkerPacker.isShulkerBlockAt(mc, fullBoxPos)) {
+                    && ShulkerBoxUtils.isShulkerBlockAt(mc, fullBoxPos)) {
                 activeShulkerPos = null;
                 depositBoxFullDetected = false;
                 closeSilentContainerIfOpen();
@@ -2701,7 +2666,7 @@ public final class SilentShopEngine {
     private boolean isBaritoneShulkerCollectEnabled() {
         return module.autoPackShulker.get()
                 && module.autoCollectFullShulker.get()
-                && ShopBaritoneCollector.isBaritoneAvailable();
+                && BaritoneContainerHelper.isBaritoneAvailable();
     }
 
     private void beginBaritoneCollect(BlockPos shulkerPos, boolean finishAfter) {
@@ -2732,9 +2697,9 @@ public final class SilentShopEngine {
         collectBreakStarted = false;
         collectStoreWaitingSettle = false;
         collectStoreSlotIndex = -1;
-        shulkerCountBeforeBreak = ShopShulkerPacker.countAllShulkerBoxes(mc);
+        shulkerCountBeforeBreak = ShulkerBoxUtils.countAllShulkerBoxes(mc);
         preBreakNonEmptyShulkers.clear();
-        preBreakNonEmptyShulkers.addAll(ShopShulkerPacker.snapshotNonEmptyShulkers(mc));
+        preBreakNonEmptyShulkers.addAll(ShulkerBoxUtils.snapshotNonEmptyShulkers(mc));
         preBreakAllShulkers.clear();
         snapshotAllShulkersInto(preBreakAllShulkers);
         collectPickupDetected = false;
@@ -2751,7 +2716,7 @@ public final class SilentShopEngine {
         }
         for (int i = 0; i < 36; i++) {
             ItemStack s = mc.player.getInventory().getItem(i);
-            if (ShopShulkerPacker.isShulkerBox(s)) {
+            if (ShulkerBoxUtils.isShulkerBox(s)) {
                 out.add(s.copyWithCount(1));
             }
         }
@@ -2759,7 +2724,7 @@ public final class SilentShopEngine {
 
     private void beginTempDropForShulkerCraft() {
         closeSilentContainerIfOpen();
-        int dropSlot = ShopShulkerPacker.findTempDropSlotForCraft(mc, collectPriorityBuyKeys());
+        int dropSlot = ShulkerBoxUtils.findTempDropSlotForCraft(mc, collectPriorityBuyKeys());
         if (dropSlot < 0) {
             Debug.chat("§e[ShopHelper] 背包已满且没有可临时丢弃腾位的物品，结束剩余购买");
             finishTask();
@@ -2796,7 +2761,7 @@ public final class SilentShopEngine {
             mc.player.setXRot(85.0F);
             int dropSlot = tempDropTargetSlot;
             if (dropSlot < 0 || dropSlot >= 36 || mc.player.getInventory().getItem(dropSlot).isEmpty()) {
-                dropSlot = ShopShulkerPacker.findTempDropSlotForCraft(mc, collectPriorityBuyKeys());
+                dropSlot = ShulkerBoxUtils.findTempDropSlotForCraft(mc, collectPriorityBuyKeys());
             }
             if (dropSlot < 0) {
                 tempDropActive = false;
@@ -2838,7 +2803,7 @@ public final class SilentShopEngine {
         int now = Tasks.getTick();
         ItemEntity drop = tempDroppedSample == null
                 ? null
-                : ShopBaritoneCollector.findDroppedMatchingItem(
+                : BaritoneContainerHelper.findDroppedMatchingItem(
                         mc.level, mc.player.blockPosition(), 4.5D, tempDroppedSample);
         int curCount = tempDroppedSample == null ? 0 : countMatchingInLocalInventory(tempDroppedSample);
         boolean minDelayPassed = tempDroppedThrowTick < 0 || now - tempDroppedThrowTick >= 42;
@@ -2858,7 +2823,7 @@ public final class SilentShopEngine {
             resumeAfterTempDropPickup();
             return;
         }
-        if (drop != null && minDelayPassed && ShopBaritoneCollector.isBaritoneAvailable()) {
+        if (drop != null && minDelayPassed && BaritoneContainerHelper.isBaritoneAvailable()) {
             Vec3 dropPos = drop.position();
             if (dropPos.distanceToSqr(mc.player.position()) > 1.21D
                     && (!baritoneCollectGoalActive
@@ -2871,7 +2836,7 @@ public final class SilentShopEngine {
 
     private void resumeAfterTempDropPickup() {
         if (activeShulkerPos != null
-                && ShopShulkerPacker.isReachableShulker(mc, activeShulkerPos)
+                && ShulkerBoxUtils.isReachableShulker(mc, activeShulkerPos)
                 && !fullOrFailedShulkers.contains(activeShulkerPos)) {
             openPlacedShulker(activeShulkerPos);
             return;
@@ -2921,7 +2886,7 @@ public final class SilentShopEngine {
             closeSilentContainerIfOpen();
             return;
         }
-        if (collectTargetShulkerPos == null || !ShopShulkerPacker.isShulkerBlockAt(mc, collectTargetShulkerPos)) {
+        if (collectTargetShulkerPos == null || !ShulkerBoxUtils.isShulkerBlockAt(mc, collectTargetShulkerPos)) {
             cancelCollectBaritone();
             if (mc.gameMode != null) {
                 mc.gameMode.stopDestroyBlock();
@@ -2950,8 +2915,8 @@ public final class SilentShopEngine {
             return;
         }
         cancelCollectBaritone();
-        ShopBaritoneCollector.selectAndEquipBestTool(mc, collectTargetShulkerPos);
-        Direction face = ShopBaritoneCollector.bestBreakFace(mc.player, collectTargetShulkerPos);
+        BaritoneContainerHelper.selectAndEquipBestTool(mc, collectTargetShulkerPos);
+        Direction face = BaritoneContainerHelper.bestBreakFace(mc.player, collectTargetShulkerPos);
         if (!collectBreakStarted) {
             collectBreakStarted = mc.gameMode.startDestroyBlock(collectTargetShulkerPos, face);
         } else {
@@ -2969,7 +2934,7 @@ public final class SilentShopEngine {
             return;
         }
         int now = Tasks.getTick();
-        if (collectPickupDetected || ShopShulkerPacker.countAllShulkerBoxes(mc) > shulkerCountBeforeBreak) {
+        if (collectPickupDetected || ShulkerBoxUtils.countAllShulkerBoxes(mc) > shulkerCountBeforeBreak) {
             if (!collectPickupDetected) {
                 collectPickupDetected = true;
                 collectSettleUntilTick = now + 3;
@@ -3006,7 +2971,7 @@ public final class SilentShopEngine {
         }
 
         BlockPos anchor = collectTargetShulkerPos != null ? collectTargetShulkerPos : mc.player.blockPosition();
-        ItemEntity drop = ShopBaritoneCollector.findDroppedShulker(mc.level, anchor, 6.0D);
+        ItemEntity drop = BaritoneContainerHelper.findDroppedShulker(mc.level, anchor, 6.0D);
         if (drop == null) {
             if (now >= collectDeadlineTick) {
                 cancelCollectBaritone();
@@ -3065,7 +3030,7 @@ public final class SilentShopEngine {
 
     @Nullable
     private ItemStack findNewlyCollectedNonEmptySample() {
-        List<ItemStack> current = ShopShulkerPacker.snapshotNonEmptyShulkers(mc);
+        List<ItemStack> current = ShulkerBoxUtils.snapshotNonEmptyShulkers(mc);
         List<ItemStack> remainingExisting = new ArrayList<>(preBreakNonEmptyShulkers);
         for (ItemStack cur : current) {
             int matched = -1;
@@ -3090,7 +3055,7 @@ public final class SilentShopEngine {
             return;
         }
         BlockPos origin = collectReturnPos != null ? collectReturnPos : mc.player.blockPosition();
-        BlockPos chest = ShopBaritoneCollector.findNearestAvailableChest(mc, origin, 6, fullOrFailedChests);
+        BlockPos chest = BaritoneContainerHelper.findNearestAvailableChest(mc, origin, 6, fullOrFailedChests);
         if (chest == null) {
             Debug.chat("§e[ShopHelper] 周围 6 格内未找到有空位的箱子/木桶，满潜影盒已保留在背包");
             beginCollectingReturn();
@@ -3109,10 +3074,10 @@ public final class SilentShopEngine {
     }
 
     private void tickCollectingMoveToChest() {
-        if (targetChestPos == null || !ShopBaritoneCollector.isOpenableChestOrBarrel(mc.level, targetChestPos)) {
+        if (targetChestPos == null || !BaritoneContainerHelper.isOpenableChestOrBarrel(mc.level, targetChestPos)) {
             cancelCollectBaritone();
             if (targetChestPos != null) {
-                ShopBaritoneCollector.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
+                BaritoneContainerHelper.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
             }
             state = State.COLLECTING_FIND_CHEST;
             return;
@@ -3132,7 +3097,7 @@ public final class SilentShopEngine {
             if (distSqr <= 20.25D) {
                 openTargetChestNow();
             } else {
-                ShopBaritoneCollector.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
+                BaritoneContainerHelper.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
                 state = State.COLLECTING_FIND_CHEST;
             }
         }
@@ -3148,13 +3113,13 @@ public final class SilentShopEngine {
         collectStoreWaitingSettle = false;
         collectStoreSlotIndex = -1;
         beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
-        ShopBaritoneCollector.openContainer(mc, targetChestPos);
+        BaritoneContainerHelper.openContainer(mc, targetChestPos);
     }
 
     private void tickCollectingOpenChest() {
         AbstractContainerMenu menu = mc.player.containerMenu;
         if (menu == null || menu == mc.player.inventoryMenu) {
-            ShopBaritoneCollector.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
+            BaritoneContainerHelper.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
             state = State.COLLECTING_FIND_CHEST;
             return;
         }
@@ -3165,7 +3130,7 @@ public final class SilentShopEngine {
     private void tickCollectingStoreChest() {
         AbstractContainerMenu menu = mc.player.containerMenu;
         if (menu == null || menu == mc.player.inventoryMenu) {
-            ShopBaritoneCollector.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
+            BaritoneContainerHelper.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
             state = State.COLLECTING_FIND_CHEST;
             return;
         }
@@ -3185,22 +3150,22 @@ public final class SilentShopEngine {
                 return;
             }
             collectStoreWaitingSettle = false;
-            ShopBaritoneCollector.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
+            BaritoneContainerHelper.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
             closeSilentContainerIfOpen();
             state = State.COLLECTING_FIND_CHEST;
             return;
         }
 
         int topSize = DynamicShopAdapter.getTopSize(menu);
-        int emptyTop = ShopBaritoneCollector.findEmptyTopSlot(menu, topSize);
+        int emptyTop = BaritoneContainerHelper.findEmptyTopSlot(menu, topSize);
         if (emptyTop < 0) {
-            ShopBaritoneCollector.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
+            BaritoneContainerHelper.markChestAndConnectedExcluded(mc.level, targetChestPos, fullOrFailedChests);
             closeSilentContainerIfOpen();
             state = State.COLLECTING_FIND_CHEST;
             return;
         }
 
-        int invSlot = ShopBaritoneCollector.findCollectedShulkerSlot(
+        int invSlot = BaritoneContainerHelper.findCollectedShulkerSlot(
                 menu,
                 topSize,
                 preBreakNonEmptyShulkers,
@@ -3221,7 +3186,7 @@ public final class SilentShopEngine {
     private void beginCollectingReturn() {
         closeSilentContainerIfOpen();
         cancelCollectBaritone();
-        if (collectReturnPos == null || ShopBaritoneCollector.isAtReturnPosition(mc.player, collectReturnPos)) {
+        if (collectReturnPos == null || BaritoneContainerHelper.isAtReturnPosition(mc.player, collectReturnPos)) {
             finishCollectingCycle();
             return;
         }
@@ -3234,7 +3199,7 @@ public final class SilentShopEngine {
     }
 
     private void tickCollectingReturn() {
-        if (ShopBaritoneCollector.isAtReturnPosition(mc.player, collectReturnPos)) {
+        if (BaritoneContainerHelper.isAtReturnPosition(mc.player, collectReturnPos)) {
             cancelCollectBaritone();
             finishCollectingCycle();
             return;
@@ -3245,7 +3210,7 @@ public final class SilentShopEngine {
                 && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
         if (now >= collectDeadlineTick || stalled) {
             cancelCollectBaritone();
-            if (!ShopBaritoneCollector.isAtReturnPosition(mc.player, collectReturnPos)) {
+            if (!BaritoneContainerHelper.isAtReturnPosition(mc.player, collectReturnPos)) {
                 Debug.chat("§e[ShopHelper] Baritone 返回原位未完全到位，继续任务");
             }
             finishCollectingCycle();
@@ -3310,18 +3275,18 @@ public final class SilentShopEngine {
         }
         while (!nearbyScanQueue.isEmpty()) {
             BlockPos pos = nearbyScanQueue.remove(0);
-            if (!ShopBaritoneCollector.isOpenableChestOrBarrel(mc.level, pos)
-                    && !ShopShulkerPacker.isShulkerBlockAt(mc, pos)) {
+            if (!BaritoneContainerHelper.isOpenableChestOrBarrel(mc.level, pos)
+                    && !ShulkerBoxUtils.isShulkerBlockAt(mc, pos)) {
                 continue;
             }
             currentNearbyScanPos = pos;
             double distSqr = mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos));
-            if (distSqr <= 16.0D || (distSqr <= 20.25D && !ShopBaritoneCollector.isBaritoneAvailable())) {
+            if (distSqr <= 16.0D || (distSqr <= 20.25D && !BaritoneContainerHelper.isBaritoneAvailable())) {
                 cancelCollectBaritone();
                 openNearbyScanContainer(pos);
                 return;
             }
-            if (ShopBaritoneCollector.isBaritoneAvailable()) {
+            if (BaritoneContainerHelper.isBaritoneAvailable()) {
                 collectStartTick = Tasks.getTick();
                 collectDeadlineTick = collectStartTick + 140;
                 setCollectBaritoneGoal(new GoalNearBlockPos(pos), Vec3.atCenterOf(pos));
@@ -3335,8 +3300,8 @@ public final class SilentShopEngine {
 
     private void tickScanChestMove() {
         if (currentNearbyScanPos == null
-                || (!ShopBaritoneCollector.isOpenableChestOrBarrel(mc.level, currentNearbyScanPos)
-                        && !ShopShulkerPacker.isShulkerBlockAt(mc, currentNearbyScanPos))) {
+                || (!BaritoneContainerHelper.isOpenableChestOrBarrel(mc.level, currentNearbyScanPos)
+                        && !ShulkerBoxUtils.isShulkerBlockAt(mc, currentNearbyScanPos))) {
             cancelCollectBaritone();
             currentNearbyScanPos = null;
             state = State.SCAN_CHEST_NEXT;
@@ -3367,7 +3332,7 @@ public final class SilentShopEngine {
         closeSilentContainerIfOpen();
         state = State.SCAN_CHEST_OPEN;
         beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
-        ShopBaritoneCollector.openContainer(mc, pos);
+        BaritoneContainerHelper.openContainer(mc, pos);
     }
 
     private void tickScanChestOpen() {
@@ -3390,8 +3355,8 @@ public final class SilentShopEngine {
                 if (stack == null || stack.isEmpty()) {
                     continue;
                 }
-                if (ShopShulkerPacker.isShulkerBox(stack)) {
-                    for (ItemStack inside : ShopShulkerPacker.readShulkerContents(stack)) {
+                if (ShulkerBoxUtils.isShulkerBox(stack)) {
+                    for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(stack)) {
                         recordNearbyScannedItem(inside);
                     }
                 } else {
@@ -3421,9 +3386,9 @@ public final class SilentShopEngine {
     private void beginScanChestReturn() {
         closeSilentContainerIfOpen();
         cancelCollectBaritone();
-        if (!ShopBaritoneCollector.isBaritoneAvailable()
+        if (!BaritoneContainerHelper.isBaritoneAvailable()
                 || collectReturnPos == null
-                || ShopBaritoneCollector.isAtReturnPosition(mc.player, collectReturnPos)) {
+                || BaritoneContainerHelper.isAtReturnPosition(mc.player, collectReturnPos)) {
             finishTask();
             return;
         }
@@ -3436,7 +3401,7 @@ public final class SilentShopEngine {
     }
 
     private void tickScanChestReturn() {
-        if (ShopBaritoneCollector.isAtReturnPosition(mc.player, collectReturnPos)) {
+        if (BaritoneContainerHelper.isAtReturnPosition(mc.player, collectReturnPos)) {
             cancelCollectBaritone();
             finishTask();
             return;
@@ -3554,7 +3519,7 @@ public final class SilentShopEngine {
         // 1) 优先复用本轮已放在地面且可触及的同批材料潜影盒
         for (Map.Entry<BlockPos, List<ItemStack>> entry : placedSourceShulkers.entrySet()) {
             BlockPos pos = entry.getKey();
-            if (failedSourceShulkers.contains(pos) || !ShopShulkerPacker.isReachableShulker(mc, pos)) {
+            if (failedSourceShulkers.contains(pos) || !ShulkerBoxUtils.isReachableShulker(mc, pos)) {
                 continue;
             }
             if (containsAnyNeededExtract(entry.getValue())) {
@@ -3580,17 +3545,17 @@ public final class SilentShopEngine {
         if (activeShulkerPos != null) {
             excluded.add(activeShulkerPos);
         }
-        BlockHitResult hit = ShopShulkerPacker.findPlacementTarget(mc, excluded, true);
+        BlockHitResult hit = ShulkerBoxUtils.findPlacementTarget(mc, excluded, true);
         if (hit == null) {
             Debug.chat("§e[ShopHelper] 附近找不到可放置材料潜影盒的位置，跳过取盒继续购买");
             finishExtractionPhase();
             return;
         }
         BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
-        List<ItemStack> snapshot = ShopShulkerPacker.readShulkerContents(
+        List<ItemStack> snapshot = ShulkerBoxUtils.readShulkerContents(
                 mc.player.getInventory().getItem(shulkerSlot));
-        if (!ShopShulkerPacker.placeFromSlot(
-                mc, shulkerSlot, hit, ShopShulkerPacker::isNonEmptyShulkerBox)) {
+        if (!ShulkerBoxUtils.placeFromSlot(
+                mc, shulkerSlot, hit, ShulkerBoxUtils::isNonEmptyShulkerBox)) {
             failedSourceShulkers.add(placePos);
             extractCooldownUntilTick = Tasks.getTick() + 2;
             return;
@@ -3639,7 +3604,7 @@ public final class SilentShopEngine {
         clickedInExtractShulker = false;
         state = State.EXTRACTING_TAKE;
         beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
-        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, ShopShulkerPacker.openHitResult(pos));
+        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, ShulkerBoxUtils.openHitResult(pos));
     }
 
     private void tickExtractingTake() {
@@ -3697,7 +3662,7 @@ public final class SilentShopEngine {
                 break;
             }
             ItemStack slotStack = menu.getSlot(foundSlot).getItem();
-            int destSlot = ShopShulkerPacker.findPlayerExtractTargetSlot(menu, topSize, slotStack);
+            int destSlot = ShulkerBoxUtils.findPlayerExtractTargetSlot(menu, topSize, slotStack);
             if (destSlot < 0) {
                 invFull = true;
                 break;
@@ -3815,10 +3780,10 @@ public final class SilentShopEngine {
         }
         for (int i = 0; i < 36; i++) {
             ItemStack stack = mc.player.getInventory().getItem(i);
-            if (!ShopShulkerPacker.isNonEmptyShulkerBox(stack)) {
+            if (!ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
                 continue;
             }
-            if (containsAnyNeededExtract(ShopShulkerPacker.readShulkerContents(stack))) {
+            if (containsAnyNeededExtract(ShulkerBoxUtils.readShulkerContents(stack))) {
                 return i;
             }
         }
@@ -3859,7 +3824,7 @@ public final class SilentShopEngine {
             return;
         }
         while (craftStepIndex < plan.steps().size()) {
-            ShopRecipePlanner.CraftStep step = plan.steps().get(craftStepIndex);
+            CraftStep step = plan.steps().get(craftStepIndex);
             if (remainingStepCrafts < 0) {
                 remainingStepCrafts = step.craftTimes();
             }
@@ -3898,27 +3863,27 @@ public final class SilentShopEngine {
                 craftCooldownUntilTick = Tasks.getTick() + 2;
                 return;
             }
-            BlockPos nearbyTable = ShopAutoCrafter.findNearbyCraftingTable(mc, failedCraftTables);
+            BlockPos nearbyTable = AutoCrafter.findNearbyCraftingTable(mc, failedCraftTables);
             if (nearbyTable != null) {
                 activeTablePos = nearbyTable;
                 state = State.CRAFTING_OPEN_TABLE;
                 beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
-                ShopAutoCrafter.openCraftingTable(mc, nearbyTable);
+                AutoCrafter.openCraftingTable(mc, nearbyTable);
                 return;
             }
-            int tableSlot = ShopAutoCrafter.findCraftingTableInInventory(mc);
+            int tableSlot = AutoCrafter.findCraftingTableInInventory(mc);
             if (tableSlot < 0) {
                 Debug.chat("§e[ShopHelper] 附近及背包中均无可用工作台，已保留原料供手动合成");
                 skipThreeByThreeSteps = true;
                 continue;
             }
-            BlockHitResult placeHit = ShopAutoCrafter.findTablePlacement(mc, failedCraftTables);
+            BlockHitResult placeHit = AutoCrafter.findTablePlacement(mc, failedCraftTables);
             if (placeHit == null) {
                 Debug.chat("§e[ShopHelper] 附近找不到可放置工作台的位置，已保留原料供手动合成");
                 skipThreeByThreeSteps = true;
                 continue;
             }
-            if (!ShopAutoCrafter.placeCraftingTable(mc, tableSlot, placeHit)) {
+            if (!AutoCrafter.placeCraftingTable(mc, tableSlot, placeHit)) {
                 craftCooldownUntilTick = Tasks.getTick() + 2;
                 craftTablePlaceRetries++;
                 if (craftTablePlaceRetries > 2) {
@@ -3942,7 +3907,7 @@ public final class SilentShopEngine {
                 && mc.level.getBlockState(pendingTablePos).getBlock() instanceof CraftingTableBlock) {
             resolved = pendingTablePos;
         } else {
-            BlockPos nearby = ShopAutoCrafter.findNearbyCraftingTable(mc, failedCraftTables);
+            BlockPos nearby = AutoCrafter.findNearbyCraftingTable(mc, failedCraftTables);
             if (nearby != null) {
                 resolved = nearby;
             }
@@ -3953,7 +3918,7 @@ public final class SilentShopEngine {
             craftTablePlaceRetries = 0;
             state = State.CRAFTING_OPEN_TABLE;
             beginWait(WaitKind.OPEN_AND_CONTENT, module.responseTimeoutTicks.get());
-            ShopAutoCrafter.openCraftingTable(mc, activeTablePos);
+            AutoCrafter.openCraftingTable(mc, activeTablePos);
             return;
         }
         if (Tasks.getTick() >= craftDeadlineTick) {
@@ -3984,7 +3949,7 @@ public final class SilentShopEngine {
         if (Tasks.getTick() < craftCooldownUntilTick) {
             return;
         }
-        ShopRecipePlanner.CraftStep step = currentCraftStep();
+        CraftStep step = currentCraftStep();
         if (step == null) {
             state = State.CRAFTING_PREPARE;
             return;
@@ -3994,7 +3959,7 @@ public final class SilentShopEngine {
             state = State.CRAFTING_PREPARE;
             return;
         }
-        int batch = ShopAutoCrafter.maxCraftableBatches(menu, step, remainingStepCrafts);
+        int batch = AutoCrafter.maxCraftableBatches(menu, step, remainingStepCrafts);
         if (batch <= 0) {
             craftStepIndex++;
             remainingStepCrafts = -1;
@@ -4002,11 +3967,11 @@ public final class SilentShopEngine {
             return;
         }
         int outPerCraft = Math.max(1, step.recipe().output().getCount());
-        int freeOutputCap = ShopAutoCrafter.countOutputCapacity(menu, step.recipe().output());
+        int freeOutputCap = AutoCrafter.countOutputCapacity(menu, step.recipe().output());
         int maxBatchesBySpace = freeOutputCap / outPerCraft;
         if (maxBatchesBySpace <= 0) {
             int gridSize = step.recipe().fits2x2() ? 4 : 9;
-            ShopAutoCrafter.clearCraftingGrid(mc, menu, gridSize);
+            AutoCrafter.clearCraftingGrid(mc, menu, gridSize);
             if (!craftingShulkerOnSpot
                     && module.autoPackShulker.get()
                     && tryPauseCraftingToPack(currentCraftPlan(), craftStepIndex)) {
@@ -4025,7 +3990,7 @@ public final class SilentShopEngine {
             return;
         }
         batch = Math.min(batch, maxBatchesBySpace);
-        ShopAutoCrafter.fillCraftingGrid(mc, menu, step, batch);
+        AutoCrafter.fillCraftingGrid(mc, menu, step, batch);
         expectedCraftBatch = batch;
         craftOutputCountBeforeTake = countMatchingInMenuPlayerSlots(menu, step.recipe().output());
         craftCooldownUntilTick = Tasks.getTick() + 1;
@@ -4037,7 +4002,7 @@ public final class SilentShopEngine {
         if (Tasks.getTick() < craftCooldownUntilTick) {
             return;
         }
-        ShopRecipePlanner.CraftStep step = currentCraftStep();
+        CraftStep step = currentCraftStep();
         if (step == null) {
             state = State.CRAFTING_PREPARE;
             return;
@@ -4069,7 +4034,7 @@ public final class SilentShopEngine {
                 craftOutputCountBeforeTake = afterCount;
             }
             int gridSize = step.recipe().fits2x2() ? 4 : 9;
-            ShopAutoCrafter.clearCraftingGrid(mc, menu, gridSize);
+            AutoCrafter.clearCraftingGrid(mc, menu, gridSize);
             if (remainingStepCrafts > 0
                     && !craftingShulkerOnSpot
                     && module.autoPackShulker.get()
@@ -4081,7 +4046,7 @@ public final class SilentShopEngine {
             return;
         }
         if (Tasks.getTick() >= craftDeadlineTick) {
-            ShopAutoCrafter.clearCraftingGrid(mc, menu, step.recipe().fits2x2() ? 4 : 9);
+            AutoCrafter.clearCraftingGrid(mc, menu, step.recipe().fits2x2() ? 4 : 9);
             skippedLabels.add(ShopItemMatcher.displayLabel(step.recipe().output()) + "（合成结果未同步）");
             craftStepIndex++;
             remainingStepCrafts = -1;
@@ -4094,9 +4059,9 @@ public final class SilentShopEngine {
         if (plan == null) {
             return false;
         }
-        boolean hasBox = (ShopShulkerPacker.isReachableShulker(mc, activeShulkerPos)
+        boolean hasBox = (ShulkerBoxUtils.isReachableShulker(mc, activeShulkerPos)
                         && !fullOrFailedShulkers.contains(activeShulkerPos))
-                || ShopShulkerPacker.findEmptyShulkerSlot(mc) >= 0
+                || ShulkerBoxUtils.findEmptyShulkerSlot(mc) >= 0
                 || canCraftShulkerBoxOnSpot();
         if (!hasBox) {
             return false;
@@ -4117,7 +4082,7 @@ public final class SilentShopEngine {
         Set<String> addedKeys = new HashSet<>();
         for (int i = 0; i <= currentStepIdx && i < plan.steps().size(); i++) {
             ItemStack out = plan.steps().get(i).recipe().output();
-            if (out == null || out.isEmpty() || ShopShulkerPacker.isShulkerBox(out)) {
+            if (out == null || out.isEmpty() || ShulkerBoxUtils.isShulkerBox(out)) {
                 continue;
             }
             String key = ShopItemMatcher.toCacheKey(out);
@@ -4133,9 +4098,9 @@ public final class SilentShopEngine {
         }
         // 也顺带清理之前已完成的合成批次留在背包里的成品（只要不再作为当前剩余步骤原料）
         for (int c = 0; c < activeCraftChunkIndex && c < craftChunks.size(); c++) {
-            for (ShopRecipePlanner.CraftStep prevStep : craftChunks.get(c).steps()) {
+            for (CraftStep prevStep : craftChunks.get(c).steps()) {
                 ItemStack out = prevStep.recipe().output();
-                if (out == null || out.isEmpty() || ShopShulkerPacker.isShulkerBox(out)) {
+                if (out == null || out.isEmpty() || ShulkerBoxUtils.isShulkerBox(out)) {
                     continue;
                 }
                 String key = ShopItemMatcher.toCacheKey(out);
@@ -4171,7 +4136,7 @@ public final class SilentShopEngine {
     }
 
     @Nullable
-    private ShopRecipePlanner.CraftStep currentCraftStep() {
+    private CraftStep currentCraftStep() {
         ShopRecipePlanner.CraftPlan plan = currentCraftPlan();
         if (plan == null) {
             return null;
@@ -4187,7 +4152,7 @@ public final class SilentShopEngine {
         if (craftingShulkerOnSpot) {
             craftingShulkerOnSpot = false;
             onSpotShulkerPlan = null;
-            if (ShopShulkerPacker.findEmptyShulkerSlot(mc) >= 0) {
+            if (ShulkerBoxUtils.findEmptyShulkerSlot(mc) >= 0) {
                 consumeShulkerPrepReservation();
                 beginShulkerPackingNow();
                 return;
@@ -4250,15 +4215,15 @@ public final class SilentShopEngine {
         if (nextCraftChunkIndex < craftChunks.size()) {
             pendingCraftChunkLoadOnResume = true;
             if (module.autoPackShulker.get() && countEmptyLocalInventorySlots() < 8) {
-                boolean hasBox = (ShopShulkerPacker.isReachableShulker(mc, activeShulkerPos)
+                boolean hasBox = (ShulkerBoxUtils.isReachableShulker(mc, activeShulkerPos)
                                 && !fullOrFailedShulkers.contains(activeShulkerPos))
-                        || ShopShulkerPacker.findEmptyShulkerSlot(mc) >= 0
+                        || ShulkerBoxUtils.findEmptyShulkerSlot(mc) >= 0
                         || canCraftShulkerBoxOnSpot();
                 if (hasBox) {
                     tradeQueue.clear();
-                    for (ShopRecipePlanner.CraftStep step : finishedPlan.steps()) {
+                    for (CraftStep step : finishedPlan.steps()) {
                         ItemStack out = step.recipe().output();
-                        if (ShopShulkerPacker.isShulkerBox(out)) {
+                        if (ShulkerBoxUtils.isShulkerBox(out)) {
                             continue;
                         }
                         TradeTarget craftedTarget = new TradeTarget(
@@ -4676,8 +4641,7 @@ public final class SilentShopEngine {
     }
 
     private static boolean isOtherModuleContainerBusy() {
-        LitematicaHelperModule helper = LitematicaHelperModule.INSTANCE;
-        return helper != null && helper.isAnyContainerTaskBusy();
+        return ContainerTaskCoordinator.isAnyOtherModuleBusy("shop_helper");
     }
 
     public static boolean isVanillaContainerTitle(@Nullable Component title, @Nullable String rawTitle) {
@@ -4913,7 +4877,7 @@ public final class SilentShopEngine {
             }
             int totalChunks = Math.max(1, craftChunks.size());
             int chunkIdx = Math.max(1, Math.min(activeCraftChunkIndex + 1, totalChunks));
-            ShopRecipePlanner.CraftStep step = currentCraftStep();
+            CraftStep step = currentCraftStep();
             String outName = step != null ? ShopItemMatcher.displayLabel(step.recipe().output()) : "合成";
             return "§b[ShopHelper] §3自动合成中: §e[批次 "
                     + chunkIdx

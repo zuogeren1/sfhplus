@@ -4,10 +4,6 @@ import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 
 import fi.dy.masa.litematica.gui.GuiMaterialList;
 import fi.dy.masa.litematica.materials.MaterialListBase;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -29,14 +25,13 @@ import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryInde
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.PlanRowKind;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.PlanSnapshot;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialBuyScreen;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerStore;
-import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner.CraftStep;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
-import net.fabricmc.loader.api.FabricLoader;
+import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
+import me.zuogeren.slimefunhelperplus.util.MarkdownExportUtils;
+import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
+import me.zuogeren.slimefunhelperplus.util.craft.CraftStep;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -234,7 +229,7 @@ public class MaterialFetchScreen extends GenericScreen {
     private void reloadPlan() {
         allRows.clear();
         Minecraft mc = Minecraft.getInstance();
-        emptyShulkerCount = ShopShulkerPacker.countEmptyShulkerBoxes(mc);
+        emptyShulkerCount = ShulkerBoxUtils.countEmptyShulkerBoxes(mc);
         LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
         if (mod == null || mc.player == null) {
             applyFilter();
@@ -303,7 +298,7 @@ public class MaterialFetchScreen extends GenericScreen {
                             k -> new Acc(
                                     k,
                                     miss.sample().copyWithCount(1),
-                                    ShopItemMatcher.displayLabel(miss.sample()),
+                                    ItemMatchUtils.displayLabel(miss.sample()),
                                     new LinkedHashMap<>()));
                     acc.byProduct().merge(row.displayName, miss.count(), Integer::sum);
                 }
@@ -654,7 +649,7 @@ public class MaterialFetchScreen extends GenericScreen {
                         String sub = String.format("缺 %d · 已有 %d", row.shortage, row.availableInInv);
                         if (row.craftPlan != null && !row.craftPlan.missingNeeds().isEmpty()) {
                             WarehouseCraftPlanner.RawNeed first = row.craftPlan.missingNeeds().getFirst();
-                            sub += " · 缺料如 " + first.count() + "×" + ShopItemMatcher.displayLabel(first.sample());
+                            sub += " · 缺料如 " + first.count() + "×" + ItemMatchUtils.displayLabel(first.sample());
                         }
                         EfCanvas.text(ctx, trimToWidth(sub, 275), rx + 44, ry + 16, 0xFF7A7A84);
                         boolean treeable = hasTree(row);
@@ -771,18 +766,7 @@ public class MaterialFetchScreen extends GenericScreen {
     }
 
     private void drawQuickBtn(VDrawContext ctx, int x, int y, int w, int h, String label, boolean active, boolean hovered) {
-        int bg = active
-                ? (hovered ? 0xE04A602C : 0xC02F3D1E)
-                : (hovered ? 0xD034343B : 0xB818181E);
-        int border = active ? pal.signal() : (hovered ? 0xC0FFFFFF : 0x70CCCCCC);
-        int fg = active ? pal.signal() : (hovered ? 0xFFFFFFFF : pal.ink());
-        EfCanvas.fill(ctx, x, y, w, h, bg);
-        EfCanvas.fill(ctx, x, y, w, 1, border);
-        EfCanvas.fill(ctx, x, y + h - 1, w, 1, border);
-        EfCanvas.fill(ctx, x, y, 1, h, border);
-        EfCanvas.fill(ctx, x + w - 1, y, 1, h, border);
-        String drawn = trimToWidth(label, Math.max(8, w - 6));
-        EfCanvas.text(ctx, drawn, x + (w - EfCanvas.textWidth(drawn)) / 2, y + (h - 8) / 2, fg);
+        EfCanvas.quickButton(ctx, pal, x, y, w, h, label, active, hovered);
     }
 
     private void paintMissingSummaryRow(VDrawContext ctx, int px, int py, int relX, int relY, VisibleSlot slot) {
@@ -1102,7 +1086,7 @@ public class MaterialFetchScreen extends GenericScreen {
                         requests.add(new MaterialFetchEngine.FetchGoalRequest(
                                 raw.cacheKey(),
                                 raw.sample(),
-                                ShopItemMatcher.displayLabel(raw.sample()),
+                                ItemMatchUtils.displayLabel(raw.sample()),
                                 raw.count()));
                     }
                     craftSteps.addAll(r.craftPlan.steps());
@@ -1249,7 +1233,7 @@ public class MaterialFetchScreen extends GenericScreen {
         int rightW = EfCanvas.textWidth(rightTag);
         int textX = iconX + 20;
         int maxLabelW = Math.max(40, (rx + LIST_W - 22 - rightW) - textX);
-        String namePart = ShopItemMatcher.displayLabel(node.sample()) + " ×" + node.requiredCount();
+        String namePart = ItemMatchUtils.displayLabel(node.sample()) + " ×" + node.requiredCount();
         if (!node.children().isEmpty() && node.producedCount() > node.requiredCount()) {
             namePart += " (产" + node.producedCount() + ")";
         }
@@ -1289,20 +1273,7 @@ public class MaterialFetchScreen extends GenericScreen {
     }
 
     private static String trimToWidth(String text, int maxW) {
-        if (text == null || text.isEmpty() || EfCanvas.textWidth(text) <= maxW) {
-            return text == null ? "" : text;
-        }
-        String ellipsis = "…";
-        int limit = Math.max(0, maxW - EfCanvas.textWidth(ellipsis));
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            String next = sb.toString() + text.charAt(i);
-            if (EfCanvas.textWidth(next) > limit) {
-                break;
-            }
-            sb.append(text.charAt(i));
-        }
-        return sb + ellipsis;
+        return EfCanvas.ellipsis(text, maxW);
     }
 
     @Override
@@ -1464,66 +1435,24 @@ public class MaterialFetchScreen extends GenericScreen {
             int kindCount,
             long totalQty,
             String unitLabel) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.keyboardHandler != null) {
-            mc.keyboardHandler.setClipboard(markdown);
-        }
-        String baseName = ShopServerStore.sanitizeKey(
-                title == null || title.isBlank() ? "missing_materials" : title);
-        String fileName = baseName + suffix + now.format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")) + ".md";
-        Path exportDir = FabricLoader.getInstance()
-                .getConfigDir()
-                .resolve("slimefunhelper-plus")
-                .resolve("litematica-helper")
-                .resolve("exports");
-        try {
-            Files.createDirectories(exportDir);
-            Path outFile = exportDir.resolve(fileName);
-            Files.writeString(outFile, markdown, StandardCharsets.UTF_8);
-            Debug.chat(
-                    "§a[LitematicaHelper] 已导出 §f"
-                            + kindCount
-                            + " §a"
-                            + unitLabel
-                            + "（共 §e"
-                            + totalQty
-                            + " §a个）到剪贴板与 §b"
-                            + outFile.toAbsolutePath());
-        } catch (IOException e) {
-            Debug.info("[LitematicaHelper] 导出 Markdown 文件失败（已复制到剪贴板）: " + e.getMessage());
-            Debug.chat(
-                    "§a[LitematicaHelper] 已将 §f"
-                            + kindCount
-                            + " §a"
-                            + unitLabel
-                            + "复制到剪贴板（写入文件失败: "
-                            + e.getMessage()
-                            + "）");
-        }
+        MarkdownExportUtils.writeExport(
+                markdown,
+                title,
+                "missing_materials",
+                suffix,
+                "litematica-helper",
+                "LitematicaHelper",
+                now,
+                kindCount,
+                totalQty,
+                unitLabel);
     }
 
     private static String escapeMarkdownCell(String text) {
-        if (text == null || text.isEmpty()) {
-            return "";
-        }
-        return text.replace("|", "\\|").replace("\r", "").replace("\n", " ");
+        return MarkdownExportUtils.escapeCell(text);
     }
 
     private static String formatStackSummary(int count, int maxStack) {
-        if (count <= 0) {
-            return "0 个";
-        }
-        if (maxStack <= 1) {
-            return count + " 个";
-        }
-        int stacks = count / maxStack;
-        int rem = count % maxStack;
-        if (stacks <= 0) {
-            return rem + " 个";
-        }
-        if (rem == 0) {
-            return stacks + " 组";
-        }
-        return stacks + " 组 + " + rem + " 个";
+        return MarkdownExportUtils.formatStackSummary(count, maxStack);
     }
 }

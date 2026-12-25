@@ -809,6 +809,31 @@ public final class EfCanvas {
         return sb + dots;
     }
 
+    /** 面板上方外部快捷开关按钮（仿 QuickButton 样式），供投影收集与商店补全界面共用。 */
+    public static void quickButton(
+            VDrawContext ctx,
+            Palette pal,
+            int x,
+            int y,
+            int w,
+            int h,
+            String label,
+            boolean active,
+            boolean hovered) {
+        int bg = active
+                ? (hovered ? 0xE04A602C : 0xC02F3D1E)
+                : (hovered ? 0xD034343B : 0xB818181E);
+        int border = active ? pal.signal() : (hovered ? 0xC0FFFFFF : 0x70CCCCCC);
+        int fg = active ? pal.signal() : (hovered ? 0xFFFFFFFF : pal.ink());
+        fill(ctx, x, y, w, h, bg);
+        fill(ctx, x, y, w, 1, border);
+        fill(ctx, x, y + h - 1, w, 1, border);
+        fill(ctx, x, y, 1, h, border);
+        fill(ctx, x + w - 1, y, 1, h, border);
+        String drawn = ellipsis(label, Math.max(8, w - 6));
+        text(ctx, drawn, x + (w - textWidth(drawn)) / 2, y + (h - 8) / 2, fg);
+    }
+
     private static int drawnWideWidth(String text, int tracking, float stretch, boolean fontOptimize) {
         return Math.round(trackedWidth(text, tracking, fontOptimize) * stretch);
     }
