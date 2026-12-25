@@ -12,8 +12,8 @@
 | --- | --- |
 | Minecraft | `26.1.2` / `26.2` / `26.3`（按游戏版本选择对应 jar） |
 | 运行环境 | Fabric Client（`Fabric Loader >= 0.19.5`，`Java >= 25`，需安装 `Fabric API`） |
-| 必装前置 | `SlimefunHelper` 宿主（`0.4.0` 需搭配宿主 `1.2.2.4` 及以上；如需配套官方 `SlimefunHelper-Backport`，请查看本仓库 [`official-backport`](https://github.com/zuogeren1/sfhplus/tree/official-backport) 分支） |
-| 可选联动 | `conflux-map`（兼容 `0.1.16` ~ `0.1.20+`）、`Litematica` + `MaLiLib`、`Litematica-Printer`（Hana/Yur1Ca 分支）、`JEI`、`Baritone`、`Quick Menu (Renewed)`（均未安装时对应联动自动跳过） |
+| 必装前置 | `SlimefunHelper` 宿主（`0.6.0` 需搭配宿主 `1.2.2.6` 及以上；如需配套官方 `SlimefunHelper-Backport`，请查看本仓库 [`official-backport`](https://github.com/zuogeren1/sfhplus/tree/official-backport) 分支） |
+| 可选联动 | `conflux-map`（兼容 `0.1.16` ~ `0.1.21-beta.1`）、`Litematica` + `MaLiLib`、`Litematica-Printer`（Hana/Yur1Ca 分支，兼容 RC10 / RC14）、`QuickShulker`、`JEI`、`Baritone`、`Quick Menu (Renewed)`（均未安装时对应联动自动跳过） |
 
 ---
 
@@ -36,10 +36,12 @@
 
 | 模块 | 所属分组 | 默认状态 | 说明 |
 | --- | --- | --- | --- |
-| `ShopHelper` | `Tasks` | 关闭 | 多商店全静默快捷买/卖、仅主动扫描写入目录缓存（防误录）、拼音/ID 搜索交易面板（`!!sh`，支持右键删除条目与价格悬浮提示）、投影材料列表一键商店补全（JEI 递归买料/库存复用自动合成、缺上游原料物展开合成树、空潜影盒暂存/估盒/现合、Baritone 自动收盒存箱、周围箱子排除与缺失材料 Markdown 导出） |
-| `RemoteRestock` | `Tasks` | 关闭 | 与 `Litematica-Printer` 联动的远程补货模块（仅安装 `Litematica` + `MaLiLib` + `Litematica-Printer` 时注册）：木棍选区独立容器缓存与自动扫盒（支持 Baritone / 优先传送）、悬停式远程取货、背包满 LRU 归还直连取物、按渲染层动态多取，以及三级传送（无墙 1 刻直传 → 3 拍门字形穿墙传送 → 分段路径规划） |
+| `LitematicaHelper` | `Tasks` | 关闭 | 投影助手（仅安装 `Litematica` + `MaLiLib` 时注册），配置页分「自动收集」「投影商店补全」「打印远程补货（装打印机时显示）」三个折叠分类：复用宿主 `ChestHistory` 与木棍选区白名单（支持锁定起点的范围半径、Baritone/包传送、未记录容器扫描、箱内潜影盒整盒取货、4 层递归合成树、工作台/2×2 自动合成、满包空潜影盒装箱与 QuickShulker 双模式、指定卸货容器、仍缺跳转商店补全），并整合原 `RemoteRestock` 打印机远程补货（`!!lh` / `!!litematicahelper`） |
+| `ShopHelper` | `Tasks` | 关闭 | 多商店全静默快捷买/卖、仅主动扫描写入目录缓存（防误录）、拼音/ID 搜索交易面板（`!!sh`，支持右键删除条目与价格悬浮提示）、投影材料列表商店补全引擎（JEI 递归买料/库存复用自动合成、缺上游原料物展开合成树、空潜影盒暂存/估盒/现合、Baritone 自动收盒存箱、周围箱子排除与缺失材料 Markdown 导出） |
+| `AutoBeeydFarm` | `Survival` | 关闭 | 自动蜂场：在密闭蜂房或 Litematica 木棍选区内通过 Baritone 自动巡逻采集蜂蜜瓶/蜜脾，支持营火防蛰、掉落捡取与箱子存取补给循环 |
+| `AfkBot` | `Tasks` | 关闭 | 后台挂机小号：在同进程建立轻量独立协议连接，支持离线 / IAS 正版账号、自动重连、进服命令、服务器自定义登录屏转发（`DialogScreen`）与格式化聊天日志过滤 |
 | `Hotbar` | `Inv` | 默认关闭 | 扩展快捷栏：同时展示多条背包快捷栏（支持纵向与横向超长排版）、滚轮防抖切栏换手，并提供视觉固定整行交换、单格借位、单格交换与仅预选模式 |
-| `NewClickGui` | `Tasks` | 触发打开 | 全新自绘界面，含模块化开关列表、`ALL` 全局分组与「收藏」分组（全分组收藏模块置顶，原版 ClickGui 同步支持收藏分组与配置页右上角收藏星）、搜索（含 Baritone 分类搜索框）、模块/全局配置页面与多种自绘控件；支持调节背景不透明度、界面动效、字体排版优化，也可开启「接管多人游戏界面的 ClickGui」用多人游戏右上角按钮打开 |
+| `NewClickGui` | `Tasks` | 触发打开 | 全新自绘界面，含模块化开关列表、`ALL` 全局分组与「收藏」分组（全分组收藏模块置顶，原版 ClickGui 同步支持收藏分组与配置页右上角收藏星）、搜索（含 Baritone 分类搜索框）、快捷键行右侧「运行一次」按钮、模块/全局配置页面与多种自绘控件；支持调节背景不透明度、界面动效、字体排版优化，也可开启「接管多人游戏界面的 ClickGui」用多人游戏右上角按钮打开 |
 | `Settings` | `Tasks` | 全局配置 | 集中管理插件统一设置，提供「模块语言」（`ENGLISH` / `CHINESE`）、「重写宿主创造飞行」（还原原版创造飞行手感并兼容其他 mod 调速）及「打印机放置使用数据包」（仅安装 Hana/Yur1Ca 分支 `Litematica-Printer` 时显示） |
 | `CustomModel` | `Render` | 默认关闭 | 加载本地 `.ysm` 自定义玩家模型替换自身外观（**仅本地自己可见，不向服务端或他人同步**）；内置模型选择页、动作预览与动画轮盘（当前仍在持续打磨中） |
 | `CarbonRender` | `Render` | 默认关闭 | 物品模型 GPU 实例化渲染（移植自 Carbon，以世界掉落物为主）：重复物品几何只上传一次并合并绘制；仅在 OpenGL 3.3 及以上启用，不支持或出错时自动退回原版，关闭后完全交还原版 |
@@ -59,8 +61,9 @@
 - **商店助手缓存与导出目录**：
   - `config/slimefunhelper-plus/shophelper/servers/`：按服务器地址隔离缓存商品目录与价格信息；
   - `config/slimefunhelper-plus/shophelper/exports/`：投影缺失且不可补全材料的一键 Markdown 导出文件。
-- **收藏与地图标记持久化文件**：
+- **收藏、白名单与地图标记持久化文件**：
   - `config/slimefunhelper-plus/favorites.json`：ClickGui / `NewClickGui` 收藏模块列表；
+  - `config/slimefunhelper-plus/litematica-helper-whitelist.json`：投影助手白名单容器与指定卸货容器（按服务器与维度隔离，自动兼容读取旧 `litefetch-whitelist.json`）；
   - `config/slimefunhelper-plus/conflux/completed-structures.json`：Conflux 种子预测结构标点的已完成标记（按服务器/世界与维度隔离）。
 
 ---
