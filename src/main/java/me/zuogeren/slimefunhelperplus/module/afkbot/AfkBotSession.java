@@ -36,6 +36,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.dialog.DialogConnectionAccess;
 import net.minecraft.client.gui.screens.dialog.DialogScreen;
 import net.minecraft.client.gui.screens.dialog.DialogScreens;
+import net.minecraft.client.gui.screens.dialog.WaitingForResponseScreen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ClientRegistryLayer;
 import net.minecraft.client.multiplayer.KnownPacksManager;
@@ -185,6 +186,8 @@ public final class AfkBotSession {
     private volatile @Nullable AfkBotIasHelper.BotCredentials activeCredentials;
     private volatile @Nullable String lastError;
     private volatile @Nullable Screen activeDialogScreen;
+    private volatile long lastDialogActionMillis;
+    private volatile @Nullable Screen lastDialogPreviousScreen;
     private volatile long onlineSinceMillis;
     private volatile int joinCommandCooldownTicks;
     private volatile int reconnectTicksLeft;
@@ -540,8 +543,8 @@ public final class AfkBotSession {
             try {
                 Screen current = ClientUtils.getScreen();
                 Screen previous = explicitPrevious != null ? explicitPrevious : current;
-                if (previous != null && previous == activeDialogScreen && previous instanceof DialogScreen<?> ds) {
-                    previous = ds.previousScreen();
+                if (previous != null && previous == activeDialogScreen) {
+                    previous = unwrapDialogPrevious(previous);
                 }
                 DialogConnectionAccess access = new DialogConnectionAccess() {
                     @Override
@@ -555,6 +558,7 @@ public final class AfkBotSession {
                             String normalized = cmd.startsWith("/") ? cmd.substring(1).trim() : cmd.trim();
                             if (!normalized.isEmpty()) {
                                 if (state == State.ONLINE) {
+                                    markDialogActionSubmitted();
                                     send(new ServerboundChatCommandPacket(normalized));
                                 } else {
                                     notifyMainChat("§e[AfkBot] 当前处于配置阶段，无法通过弹窗执行聊天命令: /" + normalized);
@@ -571,6 +575,7 @@ public final class AfkBotSession {
                     @Override
                     public void sendCustomAction(Identifier id, Optional<Tag> payload) {
                         if (id != null) {
+                            markDialogActionSubmitted();
                             send(new ServerboundCustomClickActionPacket(id, payload == null ? Optional.empty() : payload));
                         }
                     }
@@ -599,14 +604,47 @@ public final class AfkBotSession {
         });
     }
 
+    private void markDialogActionSubmitted() {
+        Screen dialog = activeDialogScreen;
+        lastDialogActionMillis = System.currentTimeMillis();
+        lastDialogPreviousScreen = unwrapDialogPrevious(dialog);
+    }
+
+    private boolean matchesActiveWaitingScreen(Screen screen) {
+        if (!(screen instanceof WaitingForResponseScreen wrs) || activeDialogScreen == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() - lastDialogActionMillis > 3000L) {
+            return false;
+        }
+        return wrs.previousScreen() == lastDialogPreviousScreen;
+    }
+
+    private static @Nullable Screen unwrapDialogPrevious(@Nullable Screen screen) {
+        if (screen instanceof DialogScreen<?> ds) {
+            return ds.previousScreen();
+        }
+        if (screen instanceof WaitingForResponseScreen wrs) {
+            return wrs.previousScreen();
+        }
+        return null;
+    }
+
     private static void ensureDialogScreenHook() {
         if (!DIALOG_HOOK_REGISTERED.compareAndSet(false, true)) {
             return;
         }
         ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
             AfkBotSession owner = ACTIVE_DIALOG_OWNER;
-            if (owner == null || screen != owner.activeDialogScreen) {
+            if (owner == null) {
                 return;
+            }
+            if (screen != owner.activeDialogScreen) {
+                // 提交弹窗按钮后原版会同步切到 WaitingForResponseScreen（默认前 5 秒禁 ESC 且隐藏返回按钮），一并接管收起入口
+                if (!owner.matchesActiveWaitingScreen(screen)) {
+                    return;
+                }
+                owner.activeDialogScreen = screen;
             }
             int btnW = 72;
             int btnH = 20;
@@ -616,7 +654,7 @@ public final class AfkBotSession {
                     .bounds(btnX, btnY, btnW, btnH)
                     .build();
             Screens.getWidgets(screen).add(closeBtn);
-            // 无论服务端 Dialog 是否设置 canCloseWithEscape=false，都允许主号按 ESC 收起弹窗而不踢掉小号
+            // 无论服务端 Dialog 是否设置 canCloseWithEscape=false，或等待屏仍在倒计时，都允许主号按 ESC 收起而不踢掉小号
             ScreenKeyboardEvents.allowKeyPress(screen).register((s, keyEvent) -> {
                 if (s == owner.activeDialogScreen && keyEvent.key() == InputConstants.KEY_ESCAPE) {
                     owner.closeActiveDialogOnly();
@@ -635,11 +673,13 @@ public final class AfkBotSession {
                 return;
             }
             activeDialogScreen = null;
+            lastDialogActionMillis = 0L;
+            lastDialogPreviousScreen = null;
             if (ACTIVE_DIALOG_OWNER == this) {
                 ACTIVE_DIALOG_OWNER = null;
             }
             if (ClientUtils.getScreen() == dialog) {
-                Screen restore = dialog instanceof DialogScreen<?> ds ? ds.previousScreen() : null;
+                Screen restore = unwrapDialogPrevious(dialog);
                 if (restore == dialog) {
                     restore = null;
                 }
@@ -658,11 +698,13 @@ public final class AfkBotSession {
         mc.execute(() -> {
             Screen dialog = activeDialogScreen;
             activeDialogScreen = null;
+            lastDialogActionMillis = 0L;
+            lastDialogPreviousScreen = null;
             if (ACTIVE_DIALOG_OWNER == this) {
                 ACTIVE_DIALOG_OWNER = null;
             }
             if (dialog != null && ClientUtils.getScreen() == dialog) {
-                Screen restore = dialog instanceof DialogScreen<?> ds ? ds.previousScreen() : null;
+                Screen restore = unwrapDialogPrevious(dialog);
                 if (restore == dialog) {
                     restore = null;
                 }
