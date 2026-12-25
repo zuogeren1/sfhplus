@@ -1,5 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.litematica.ui;
 
+import fi.dy.masa.litematica.gui.GuiMaterialList;
 import fi.dy.masa.litematica.materials.MaterialListBase;
 import fi.dy.masa.litematica.materials.MaterialListEntry;
 import fi.dy.masa.litematica.materials.MaterialListUtils;
@@ -2217,7 +2218,16 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
 
     @Override
     public void onClose() {
-        ClientUtils.setScreen(Minecraft.getInstance(), this.parentScreen);
+        Minecraft mc = Minecraft.getInstance();
+        if (this.parentScreen != null) {
+            ClientUtils.setScreen(mc, this.parentScreen);
+            return;
+        }
+        if (this.materialList != null) {
+            ClientUtils.setScreen(mc, new GuiMaterialList(this.materialList));
+            return;
+        }
+        ClientUtils.setScreen(mc, null);
     }
 
     private static void closeToGame() {
