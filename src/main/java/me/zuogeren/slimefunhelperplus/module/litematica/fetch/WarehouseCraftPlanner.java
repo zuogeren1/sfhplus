@@ -13,6 +13,7 @@ import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipeIndex.Cr
 import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner.CraftStep;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -88,6 +89,48 @@ public final class WarehouseCraftPlanner {
     }
 
     /**
+     * 按当前剩余库存规划空潜影盒补合方案（支持「箱子+潜影壳」「木板→箱子」「原木→木板→箱子」递归）。
+     * 若需求盒数 {@code deficitBoxes} 无法全部补足，自动退化到可完整合成的最大盒数。
+     */
+    @Nullable
+    public WarehouseCraftPlan planUpfrontShulkerBoxes(int deficitBoxes, Map<String, Integer> pool) {
+        if (deficitBoxes <= 0 || pool == null || pool.isEmpty()) {
+            return null;
+        }
+        ItemStack box = new ItemStack(Items.SHULKER_BOX);
+        String boxKey = ShopItemMatcher.toCacheKey(box);
+        if (boxKey.isEmpty() || !recipesByOutput.containsKey(boxKey)) {
+            return null;
+        }
+        WarehouseCraftPlan full = plan(box, boxKey, deficitBoxes, pool);
+        if (full != null && full.fullyCovered()) {
+            return full;
+        }
+        if (deficitBoxes == 1) {
+            return null;
+        }
+        int lo = 1;
+        int hi = deficitBoxes - 1;
+        int bestK = 0;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            Map<String, Integer> probe = new HashMap<>(pool);
+            WarehouseCraftPlan candidate = plan(box, boxKey, mid, probe);
+            if (candidate != null && candidate.fullyCovered()) {
+                bestK = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if (bestK <= 0) {
+            return null;
+        }
+        WarehouseCraftPlan best = plan(box, boxKey, bestK, pool);
+        return (best != null && best.fullyCovered()) ? best : null;
+    }
+
+    /**
      * 尝试用 {@code pool} 中的可用仓库库存规划合成 {@code amount} 个目标物品。
      *
      * <p>若完全可合成则直接扣减 {@code pool} 并返回 {@code fullyCovered = true} 的计划；
@@ -108,6 +151,7 @@ public final class WarehouseCraftPlanner {
         WarehouseCraftPlan bestPartial = null;
         for (CraftRecipeDef recipe : candidates) {
             Map<String, Integer> trialPool = new HashMap<>(pool);
+            Map<String, Integer> trialSurplus = new HashMap<>();
             Map<String, RawNeed> rawAcc = new LinkedHashMap<>();
             Map<String, RawNeed> missAcc = new LinkedHashMap<>();
             List<CraftStep> steps = new ArrayList<>();
@@ -117,12 +161,10 @@ public final class WarehouseCraftPlanner {
             int perCraft = Math.max(1, recipe.output().getCount());
             int times = (amount + perCraft - 1) / perCraft;
             int produced = times * perCraft;
-            boolean ok = resolveRecipe(recipe, times, trialPool, rawAcc, missAcc, steps, treeChildren, visiting, 0);
+            boolean ok = resolveRecipe(
+                    recipe, times, trialPool, trialSurplus, rawAcc, missAcc, steps, treeChildren, visiting, 0);
             if (ok) {
-                int surplus = produced - amount;
-                if (surplus > 0) {
-                    trialPool.merge(targetKey, surplus, Integer::sum);
-                }
+                // 不把单行目标产物的余量写回共享仓库池，保证各行计划相互独立、重排或取消勾选时不产生悬空依赖
                 pool.clear();
                 pool.putAll(trialPool);
                 return new WarehouseCraftPlan(
@@ -154,6 +196,7 @@ public final class WarehouseCraftPlanner {
             CraftRecipeDef recipe,
             int craftTimes,
             Map<String, Integer> pool,
+            Map<String, Integer> surplusPool,
             Map<String, RawNeed> rawAcc,
             Map<String, RawNeed> missAcc,
             List<CraftStep> steps,
@@ -172,7 +215,7 @@ public final class WarehouseCraftPlanner {
                 pattern.add(ItemStack.EMPTY);
                 continue;
             }
-            ItemStack chosen = pickBestOption(options, pool, visiting, depth);
+            ItemStack chosen = pickBestOption(options, pool, surplusPool, visiting, depth);
             if (chosen == null || chosen.isEmpty()) {
                 return false;
             }
@@ -190,7 +233,8 @@ public final class WarehouseCraftPlanner {
             String key = req.getKey();
             int need = req.getValue();
             ItemStack sample = samplesByKey.get(key);
-            TreeNode childNode = satisfyIngredient(key, sample, need, pool, rawAcc, missAcc, steps, visiting, depth + 1);
+            TreeNode childNode = satisfyIngredient(
+                    key, sample, need, pool, surplusPool, rawAcc, missAcc, steps, visiting, depth + 1);
             treeOut.add(childNode);
             if (childNode.isUnavailable()) {
                 allOk = false;
@@ -206,18 +250,26 @@ public final class WarehouseCraftPlanner {
             ItemStack sample,
             int need,
             Map<String, Integer> pool,
+            Map<String, Integer> surplusPool,
             Map<String, RawNeed> rawAcc,
             Map<String, RawNeed> missAcc,
             List<CraftStep> steps,
             Set<String> visiting,
             int depth) {
-        int have = pool.getOrDefault(key, 0);
-        int takeDirect = Math.min(have, need);
+        // 先复用本方案内先前步骤已经合成出来的副产物余量，不计入仓库取货需求
+        int haveSurplus = surplusPool.getOrDefault(key, 0);
+        int takeSurplus = Math.min(haveSurplus, need);
+        if (takeSurplus > 0) {
+            surplusPool.put(key, haveSurplus - takeSurplus);
+        }
+        int afterSurplus = need - takeSurplus;
+        int haveWarehouse = pool.getOrDefault(key, 0);
+        int takeDirect = Math.min(haveWarehouse, afterSurplus);
         if (takeDirect > 0) {
-            pool.put(key, have - takeDirect);
+            pool.put(key, haveWarehouse - takeDirect);
             mergeNeed(rawAcc, key, sample, takeDirect);
         }
-        int stillNeed = need - takeDirect;
+        int stillNeed = afterSurplus - takeDirect;
         if (stillNeed <= 0) {
             return new TreeNode(key, sample.copyWithCount(1), need, need, takeDirect, 0, List.of());
         }
@@ -225,12 +277,14 @@ public final class WarehouseCraftPlanner {
             visiting.add(key);
             TreeNode bestPartialNode = null;
             Map<String, Integer> bestSubPool = null;
+            Map<String, Integer> bestSubSurplus = null;
             Map<String, RawNeed> bestSubRaw = null;
             Map<String, RawNeed> bestSubMiss = null;
             List<CraftStep> bestSubSteps = null;
             try {
                 for (CraftRecipeDef sub : recipesByOutput.get(key)) {
                     Map<String, Integer> subPool = new HashMap<>(pool);
+                    Map<String, Integer> subSurplus = new HashMap<>(surplusPool);
                     Map<String, RawNeed> subRaw = new LinkedHashMap<>();
                     Map<String, RawNeed> subMiss = new LinkedHashMap<>();
                     List<CraftStep> subSteps = new ArrayList<>();
@@ -238,22 +292,25 @@ public final class WarehouseCraftPlanner {
                     int perCraft = Math.max(1, sub.output().getCount());
                     int subTimes = (stillNeed + perCraft - 1) / perCraft;
                     int subProd = subTimes * perCraft;
-                    boolean ok = resolveRecipe(sub, subTimes, subPool, subRaw, subMiss, subSteps, subChildren, visiting, depth);
+                    boolean ok = resolveRecipe(
+                            sub, subTimes, subPool, subSurplus, subRaw, subMiss, subSteps, subChildren, visiting, depth);
                     TreeNode candidate = new TreeNode(
                             key,
                             sample.copyWithCount(1),
                             need,
-                            takeDirect + subProd,
+                            takeSurplus + takeDirect + subProd,
                             takeDirect,
                             0,
                             List.copyOf(subChildren));
                     if (ok) {
                         int surplus = subProd - stillNeed;
                         if (surplus > 0) {
-                            subPool.merge(key, surplus, Integer::sum);
+                            subSurplus.merge(key, surplus, Integer::sum);
                         }
                         pool.clear();
                         pool.putAll(subPool);
+                        surplusPool.clear();
+                        surplusPool.putAll(subSurplus);
                         for (RawNeed rn : subRaw.values()) {
                             mergeNeed(rawAcc, rn.cacheKey(), rn.sample(), rn.count());
                         }
@@ -264,6 +321,7 @@ public final class WarehouseCraftPlanner {
                             && (bestPartialNode == null || subMiss.size() < bestSubMiss.size())) {
                         bestPartialNode = candidate;
                         bestSubPool = subPool;
+                        bestSubSurplus = subSurplus;
                         bestSubRaw = subRaw;
                         bestSubMiss = subMiss;
                         bestSubSteps = subSteps;
@@ -275,6 +333,8 @@ public final class WarehouseCraftPlanner {
             if (bestPartialNode != null) {
                 pool.clear();
                 pool.putAll(bestSubPool);
+                surplusPool.clear();
+                surplusPool.putAll(bestSubSurplus);
                 for (RawNeed rn : bestSubRaw.values()) {
                     mergeNeed(rawAcc, rn.cacheKey(), rn.sample(), rn.count());
                 }
@@ -286,15 +346,21 @@ public final class WarehouseCraftPlanner {
             }
         }
         mergeNeed(missAcc, key, sample, stillNeed);
-        return new TreeNode(key, sample.copyWithCount(1), need, takeDirect, takeDirect, stillNeed, List.of());
+        return new TreeNode(
+                key, sample.copyWithCount(1), need, takeSurplus + takeDirect, takeDirect, stillNeed, List.of());
     }
 
     @Nullable
     private ItemStack pickBestOption(
-            List<ItemStack> options, Map<String, Integer> pool, Set<String> visiting, int depth) {
+            List<ItemStack> options,
+            Map<String, Integer> pool,
+            Map<String, Integer> surplusPool,
+            Set<String> visiting,
+            int depth) {
         ItemStack bestStock = null;
         int bestStockCount = 0;
         ItemStack bestCraftable = null;
+        int bestCraftScore = -1;
         ItemStack fallback = null;
         for (ItemStack opt : options) {
             if (opt == null || opt.isEmpty()) {
@@ -307,16 +373,17 @@ public final class WarehouseCraftPlanner {
             if (fallback == null) {
                 fallback = opt;
             }
-            int have = pool.getOrDefault(key, 0);
+            int have = pool.getOrDefault(key, 0) + surplusPool.getOrDefault(key, 0);
             if (have > bestStockCount) {
                 bestStockCount = have;
                 bestStock = opt;
             }
-            if (bestCraftable == null
-                    && depth < MAX_DEPTH
-                    && !visiting.contains(key)
-                    && recipesByOutput.containsKey(key)) {
-                bestCraftable = opt;
+            if (depth < MAX_DEPTH && !visiting.contains(key) && recipesByOutput.containsKey(key)) {
+                int score = scoreImmediateCraftability(key, pool, surplusPool);
+                if (bestCraftable == null || score > bestCraftScore) {
+                    bestCraftScore = score;
+                    bestCraftable = opt;
+                }
             }
         }
         if (bestStock != null) {
@@ -326,6 +393,51 @@ public final class WarehouseCraftPlanner {
             return bestCraftable;
         }
         return fallback;
+    }
+
+    /** 评估标签候选项能否直接用当前库存合成（例如仅有丛林原木时优先选丛林木板而非橡木木板）。 */
+    private int scoreImmediateCraftability(
+            String outputKey, Map<String, Integer> pool, Map<String, Integer> surplusPool) {
+        List<CraftRecipeDef> recipes = recipesByOutput.get(outputKey);
+        if (recipes == null || recipes.isEmpty()) {
+            return 0;
+        }
+        int best = 0;
+        for (CraftRecipeDef def : recipes) {
+            int recipeMin = Integer.MAX_VALUE;
+            boolean hasAnySlot = false;
+            for (List<ItemStack> slotOpts : def.slotOptions()) {
+                if (slotOpts == null || slotOpts.isEmpty()) {
+                    continue;
+                }
+                hasAnySlot = true;
+                int slotBest = 0;
+                for (ItemStack opt : slotOpts) {
+                    if (opt == null || opt.isEmpty()) {
+                        continue;
+                    }
+                    String optKey = ShopItemMatcher.toCacheKey(opt);
+                    if (optKey.isEmpty()) {
+                        continue;
+                    }
+                    int have = pool.getOrDefault(optKey, 0) + surplusPool.getOrDefault(optKey, 0);
+                    if (have > slotBest) {
+                        slotBest = have;
+                    }
+                }
+                if (slotBest <= 0) {
+                    recipeMin = 0;
+                    break;
+                }
+                if (slotBest < recipeMin) {
+                    recipeMin = slotBest;
+                }
+            }
+            if (hasAnySlot && recipeMin != Integer.MAX_VALUE && recipeMin > best) {
+                best = recipeMin;
+            }
+        }
+        return best;
     }
 
     private static void mergeNeed(Map<String, RawNeed> acc, String key, ItemStack sample, int add) {

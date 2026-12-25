@@ -22,6 +22,7 @@ import java.util.Set;
 import me.matl114.gui.GenericScreen;
 import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.utils.Debug;
+import me.matl114.utils.world.ContainerPosition;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.PlanRow;
@@ -122,9 +123,6 @@ public class MaterialFetchScreen extends GenericScreen {
 
     private record VisibleSlot(int index, DisplayEntry entry, int relY, int height) {}
 
-    private record ShulkerEstimate(
-            int selectedSlots, int selectedBoxes, int allSlots, int allBoxes, int deficit) {}
-
     private static final int FOOTER_Y = 242;
     private static final int EXPORT_BTN_X = 256;
     private static final int EXPORT_BTN_W = 58;
@@ -160,7 +158,15 @@ public class MaterialFetchScreen extends GenericScreen {
     private int inRadiusContainers = 0;
     private int recordedInRadius = 0;
     private int unrecordedInRadius = 0;
+    private int dumpDeductedCount = 0;
     private int emptyShulkerCount = 0;
+    private Map<String, Integer> warehouseCounts = Map.of();
+    private List<FetchInventoryIndex.WarehouseEmptyShulker> warehouseEmptyShulkers = List.of();
+    @Nullable
+    private WarehouseCraftPlanner shulkerPlanner;
+    private FetchInventoryIndex.ShulkerPrepResult shulkerPrep =
+            new FetchInventoryIndex.ShulkerPrepResult(
+                    0, 0, 0, 0, 0, 0, 0, 0, List.of(), null, List.of(), Map.of(), Map.of(), false);
 
     public MaterialFetchScreen(Screen parentScreen, MaterialListBase materialList) {
         super(Component.translatable("sfhplus.litematica_helper.fetch_screen.title"), PANEL_W, PANEL_H);
@@ -240,6 +246,11 @@ public class MaterialFetchScreen extends GenericScreen {
         double previewRadius = mod.getFetchEngine().getLockedAnchorPos() != null
                 ? mod.getFetchEngine().getLockedRadius()
                 : radiusValue;
+        ContainerPosition dumpChest =
+                (mod.fetchDumpEnabled.get() && mc.level != null)
+                        ? mod.getWhitelist().getDumpChest(mc.level.dimension())
+                        : null;
+        Set<ContainerPosition> excluded = dumpChest != null ? Set.of(dumpChest) : null;
         PlanSnapshot snap = FetchInventoryIndex.buildPlan(
                 mc,
                 mod.getWhitelist(),
@@ -247,14 +258,21 @@ public class MaterialFetchScreen extends GenericScreen {
                 previewAnchor,
                 previewRadius,
                 mod.fetchShulkerBoxes.get(),
-                mod.fetchAutoCraft.get());
+                mod.fetchAutoCraft.get(),
+                excluded,
+                dumpChest);
         totalWhitelistInDim = snap.totalWhitelistInDim();
         inRadiusContainers = snap.inRadiusContainers();
         recordedInRadius = snap.recordedInRadius();
         unrecordedInRadius = snap.unrecordedInRadius();
+        dumpDeductedCount = snap.dumpDeductedCount();
+        warehouseCounts = snap.warehouseCounts();
+        warehouseEmptyShulkers = snap.warehouseEmptyShulkers();
+        shulkerPlanner = new WarehouseCraftPlanner(mc);
         allRows.addAll(snap.rows());
         rebuildMissingSummaries();
         applyFilter();
+        recomputeShulkerPrep();
     }
 
     /** 汇总所有仓库缺失/无法完整合成项的缺失上游原料（无配方缺失项按自身计入）。 */
@@ -485,6 +503,7 @@ public class MaterialFetchScreen extends GenericScreen {
                     if (val >= 0) {
                         row.fetchAmount = Math.min(Math.max(val, 0), Math.max(0, row.warehouseTotal()));
                         row.selected = row.fetchAmount > 0;
+                        recomputeShulkerPrep();
                     }
                 });
                 this.addRenderableWidget(box);
@@ -516,7 +535,8 @@ public class MaterialFetchScreen extends GenericScreen {
             }
         }
         String topSummary = String.format(
-                "直取 %d · 可合成 %d · 缺料 %d · 空盒 %d", directCount, craftCount, missingCount, emptyShulkerCount);
+                "直取 %d · 可合成 %d · 缺料 %d · 空盒 %d",
+                directCount, craftCount, missingCount, shulkerPrep.usableEmptyBoxesInInv());
         EfCanvas.text(ctx, topSummary, px + PANEL_W - 10 - EfCanvas.textWidth(topSummary), py + 10, pal.ink2());
 
         // 面板上方外部快捷按钮条（模仿 QuickButton，减轻面板内部拥挤）
@@ -529,10 +549,10 @@ public class MaterialFetchScreen extends GenericScreen {
         String scanLabel = unrecordedInRadius > 0 ? "扫描未记(" + unrecordedInRadius + ")" : "重新扫盒";
         drawQuickBtn(ctx, px + SCAN_BTN_X, py + TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H, scanLabel, unrecordedInRadius > 0,
                 inRect(relX, relY, SCAN_BTN_X, TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H));
-        ShulkerEstimate boxEst = computeShulkerEstimate();
+        FetchInventoryIndex.ShulkerPrepResult boxEst = this.shulkerPrep;
         boolean shulkerOn = mod != null && mod.fetchAutoPackEmptyShulker.get();
         String shulkerTxt = shulkerOn
-                ? "潜影盒:开 空" + emptyShulkerCount + "/需" + boxEst.selectedBoxes()
+                ? "潜影盒:开 空" + boxEst.usableEmptyBoxesInInv() + "/需" + boxEst.selectedBoxes()
                 : "潜影盒:关(需" + boxEst.selectedBoxes() + "盒)";
         drawQuickBtn(ctx, px + SHULKER_BTN_X, py + TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H, shulkerTxt, shulkerOn,
                 inRect(relX, relY, SHULKER_BTN_X, TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H));
@@ -631,7 +651,7 @@ public class MaterialFetchScreen extends GenericScreen {
                         String badge = "可合成 ×" + row.craftPlan.expectedProduced() + arrow;
                         EfCanvas.text(ctx, badge, rx + LIST_W - 14 - EfCanvas.textWidth(badge), ry + 10, 0xFFE5B567);
                     } else {
-                        String sub = String.format("缺 %d · 背包已有 %d", row.shortage, row.availableInInv);
+                        String sub = String.format("缺 %d · 已有 %d", row.shortage, row.availableInInv);
                         if (row.craftPlan != null && !row.craftPlan.missingNeeds().isEmpty()) {
                             WarehouseCraftPlanner.RawNeed first = row.craftPlan.missingNeeds().getFirst();
                             sub += " · 缺料如 " + first.count() + "×" + ShopItemMatcher.displayLabel(first.sample());
@@ -677,8 +697,13 @@ public class MaterialFetchScreen extends GenericScreen {
                     selTotal += r.fetchAmount;
                 }
             }
-            footerText = String.format("已选 %d 种 / 共 %d 个 | 命中白名单 %d/%d 容器",
-                    selTypes, selTotal, inRadiusContainers, totalWhitelistInDim);
+            int prepBoxes = shulkerOn ? boxEst.totalAutoSuppliedBoxes() : 0;
+            footerText = String.format("已选 %d 种 / 共 %d 个%s | 命中白名单 %d/%d 容器",
+                    selTypes,
+                    selTotal,
+                    prepBoxes > 0 ? " +补" + prepBoxes + "盒" : "",
+                    inRadiusContainers,
+                    totalWhitelistInDim);
         }
         EfCanvas.text(ctx, trimToWidth(footerText, EXPORT_BTN_X - 16), px + LIST_X, py + FOOTER_Y + 6, pal.ink2());
 
@@ -706,28 +731,31 @@ public class MaterialFetchScreen extends GenericScreen {
     }
 
     private String buildStatusLine(@Nullable LitematicaHelperModule mod) {
+        String dumpSuffix = dumpDeductedCount > 0 ? " | 卸货箱已有 " + dumpDeductedCount + " 个" : "";
         if (mod != null && mod.getFetchEngine().getLockedAnchorPos() != null) {
             Vec3 a = mod.getFetchEngine().getLockedAnchorPos();
             return String.format(
-                    "已锁定起点 (%.0f, %.0f, %.0f) | 半径 %s | 已记 %d / 未记 %d | 状态: %s",
+                    "已锁定起点 (%.0f, %.0f, %.0f) | 半径 %s | 已记 %d / 未记 %d%s | 状态: %s",
                     a.x,
                     a.y,
                     a.z,
                     MaterialFetchEngine.formatRadius(mod.getFetchEngine().getLockedRadius()),
                     recordedInRadius,
                     unrecordedInRadius,
+                    dumpSuffix,
                     mod.getFetchEngine().getMode());
         }
         Minecraft mc = Minecraft.getInstance();
         Vec3 p = mc.player == null ? Vec3.ZERO : mc.player.position();
         return String.format(
-                "点击开始将锁定当前位置 (%.0f, %.0f, %.0f) 为圆心 | 半径 %s | 已记 %d / 未记 %d",
+                "点击开始将锁定当前位置 (%.0f, %.0f, %.0f) 为圆心 | 半径 %s | 已记 %d / 未记 %d%s",
                 p.x,
                 p.y,
                 p.z,
                 MaterialFetchEngine.formatRadius(radiusValue),
                 recordedInRadius,
-                unrecordedInRadius);
+                unrecordedInRadius,
+                dumpSuffix);
     }
 
     private void drawBtn(VDrawContext ctx, int x, int y, int w, int h, String label, boolean accent, boolean hovered) {
@@ -801,30 +829,18 @@ public class MaterialFetchScreen extends GenericScreen {
         EfCanvas.text(ctx, bottomRight, rx + LIST_W - 14 - EfCanvas.textWidth(bottomRight), ry + 16, 0xFFD46A6A);
     }
 
-    private ShulkerEstimate computeShulkerEstimate() {
-        int selSlots = 0;
-        int allSlots = 0;
-        for (PlanRow row : allRows) {
-            if (row.kind == PlanRowKind.MISSING || row.fetchAmount <= 0) {
-                continue;
-            }
-            if (ShopShulkerPacker.isShulkerBox(row.sample)) {
-                continue;
-            }
-            int maxStack = Math.max(1, row.sample.getMaxStackSize());
-            int count = (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE && row.craftPlan != null)
-                    ? Math.max(row.fetchAmount, row.craftPlan.expectedProduced())
-                    : row.fetchAmount;
-            int slots = (count + maxStack - 1) / maxStack;
-            allSlots += slots;
-            if (row.selected) {
-                selSlots += slots;
-            }
-        }
-        int selBoxes = selSlots <= 0 ? 0 : (selSlots + 26) / 27;
-        int allBoxes = allSlots <= 0 ? 0 : (allSlots + 26) / 27;
-        int deficit = Math.max(0, selBoxes - emptyShulkerCount);
-        return new ShulkerEstimate(selSlots, selBoxes, allSlots, allBoxes, deficit);
+    private void recomputeShulkerPrep() {
+        LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
+        boolean allowAutoFind = mod == null || mod.fetchAutoFindShulkerMaterials.get();
+        this.shulkerPrep = FetchInventoryIndex.computeShulkerPrep(
+                Minecraft.getInstance(),
+                this.materialList,
+                this.allRows,
+                this.warehouseCounts,
+                this.warehouseEmptyShulkers,
+                this.emptyShulkerCount,
+                this.shulkerPlanner,
+                allowAutoFind);
     }
 
     private void paintTooltip(VDrawContext ctx, int mouseX, int mouseY, int relX, int relY) {
@@ -832,7 +848,7 @@ public class MaterialFetchScreen extends GenericScreen {
             LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
             boolean shulkerOn = mod != null && mod.fetchAutoPackEmptyShulker.get();
             boolean quickOn = mod != null && mod.fetchQuickShulkerEnabled.get();
-            ShulkerEstimate est = computeShulkerEstimate();
+            FetchInventoryIndex.ShulkerPrepResult est = this.shulkerPrep;
             List<Component> lines = new ArrayList<>();
             lines.add(Component.literal("§f空潜影盒自动装箱（当前设置: " + (shulkerOn ? "§a开启" : "§7关闭") + "§f）"));
             lines.add(Component.literal("§7开启后收集/合成途中背包将满时，自动将材料装入§b空潜影盒§7并继续。"));
@@ -846,16 +862,65 @@ public class MaterialFetchScreen extends GenericScreen {
                             + " 个§7潜影盒（全清单共约 "
                             + est.allBoxes()
                             + " 个）"));
+            String reservedNote = est.schematicReservedBoxesInInv() > 0
+                    ? " §7(另预留 " + est.schematicReservedBoxesInInv() + " 个供投影材料)"
+                    : "";
             if (est.deficit() > 0) {
                 lines.add(Component.literal(
-                        "§a背包空潜影盒: §f"
-                                + emptyShulkerCount
-                                + " 个 §7| §e还差 §f"
+                        "§a背包可用空潜影盒: §f"
+                                + est.usableEmptyBoxesInInv()
+                                + " 个"
+                                + reservedNote
+                                + " §7| §e还差 §f"
                                 + est.deficit()
                                 + " 个§e才能装全"));
-                lines.add(Component.literal("§7请在背包放入足够空盒，或开启自动卸货容器。"));
+                if (est.warehouseEmptyBoxesCount() > 0) {
+                    lines.add(Component.literal(
+                            "§b仓库已有可用空盒: §f"
+                                    + est.warehouseEmptyBoxesCount()
+                                    + "/"
+                                    + est.deficit()
+                                    + " 个 §7(优先直接取用，避开投影所需潜影盒)"));
+                }
+                if (est.plan() != null) {
+                    int canPrep = est.plan().expectedProduced();
+                    int craftNeed = Math.max(1, est.deficit() - est.warehouseEmptyBoxesCount());
+                    String srcTag;
+                    if (!est.warehouseFetchRequests().isEmpty()) {
+                        srcTag = est.usesCarriedShulker() ? "随身盒+仓库取料" : "需从仓库取料";
+                    } else if (est.usesCarriedShulker()) {
+                        srcTag = "从随身潜影盒提取";
+                    } else {
+                        srcTag = "全用随身材料";
+                    }
+                    lines.add(Component.literal(
+                            "§b可自动用箱子+潜影壳合成: §f"
+                                    + canPrep
+                                    + "/"
+                                    + craftNeed
+                                    + " 个 §7("
+                                    + est.plan().summaryText()
+                                    + " · "
+                                    + srcTag
+                                    + ")"));
+                }
+                if (est.totalAutoSuppliedBoxes() > 0) {
+                    if (shulkerOn) {
+                        lines.add(Component.literal("§a点击「开始收集」时会优先取可用空盒，不足再补齐材料现场合盒"));
+                    } else {
+                        lines.add(Component.literal("§7开启本开关后点击「开始收集」将自动寻找空盒或补齐材料现场合盒"));
+                    }
+                } else {
+                    boolean autoFindOn = mod == null || mod.fetchAutoFindShulkerMaterials.get();
+                    lines.add(Component.literal(
+                            autoFindOn
+                                    ? "§c背包、随身潜影盒与仓库中均无可用空盒及足够合盒材料，无法自动补盒"
+                                    : "§c随身散装箱子/潜影壳不足（已关闭「缺空潜影盒时自动寻找」）"));
+                    lines.add(Component.literal("§7请在背包放入足够空盒，或开启自动卸货容器。"));
+                }
             } else {
-                lines.add(Component.literal("§a背包空潜影盒: §f" + emptyShulkerCount + " 个（已足够装下当前勾选项）"));
+                lines.add(Component.literal(
+                        "§a背包可用空潜影盒: §f" + est.usableEmptyBoxesInInv() + " 个" + reservedNote + "（已足够装下当前勾选项）"));
             }
             ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
             return;
@@ -987,6 +1052,7 @@ public class MaterialFetchScreen extends GenericScreen {
                     r.selected = true;
                 }
             }
+            recomputeShulkerPrep();
             return true;
         }
         if (inRect(rx, ry, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H)) {
@@ -996,6 +1062,7 @@ public class MaterialFetchScreen extends GenericScreen {
             for (PlanRow r : filteredRows) {
                 r.selected = false;
             }
+            recomputeShulkerPrep();
             return true;
         }
         if (inRect(rx, ry, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H)) {
@@ -1033,14 +1100,31 @@ public class MaterialFetchScreen extends GenericScreen {
                         && r.craftPlan.fullyCovered()) {
                     for (WarehouseCraftPlanner.RawNeed raw : r.craftPlan.rawNeeds()) {
                         requests.add(new MaterialFetchEngine.FetchGoalRequest(
-                                raw.cacheKey(), raw.sample(), raw.cacheKey(), raw.count()));
+                                raw.cacheKey(),
+                                raw.sample(),
+                                ShopItemMatcher.displayLabel(raw.sample()),
+                                raw.count()));
                     }
                     craftSteps.addAll(r.craftPlan.steps());
                 } else if (r.kind == PlanRowKind.MISSING) {
                     hasMissing = true;
                 }
             }
-            if (mod.getFetchEngine().startFetch(requests, craftSteps, hasMissing, this.materialList, radiusValue)) {
+            recomputeShulkerPrep();
+            boolean enablePrep = mod.fetchAutoPackEmptyShulker.get() && this.shulkerPrep.totalAutoSuppliedBoxes() > 0;
+            List<MaterialFetchEngine.FetchGoalRequest> prepReqs =
+                    enablePrep ? this.shulkerPrep.allPrepFetchRequests() : List.of();
+            Map<String, Integer> prepReserved =
+                    enablePrep ? this.shulkerPrep.reservedCounts() : Map.of();
+            if (mod.getFetchEngine().startFetch(
+                    requests,
+                    craftSteps,
+                    hasMissing,
+                    this.materialList,
+                    radiusValue,
+                    prepReqs,
+                    prepReserved,
+                    this.shulkerPrep.invSchematicShulkerReserved())) {
                 ClientUtils.setScreen(Minecraft.getInstance(), null);
             }
             return true;
@@ -1077,10 +1161,12 @@ public class MaterialFetchScreen extends GenericScreen {
                 }
                 if (row.kind == PlanRowKind.DIRECT_FETCH && rx - LIST_X < QTY_BOX_REL_X) {
                     row.selected = !row.selected;
+                    recomputeShulkerPrep();
                     return true;
                 }
                 if (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE) {
                     row.selected = !row.selected;
+                    recomputeShulkerPrep();
                     return true;
                 }
                 return false;

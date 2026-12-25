@@ -139,7 +139,13 @@ public final class ShopAutoCrafter {
         return Math.min(cap, maxPerFill);
     }
 
-    /** 统计当前玩家背包槽位还能容纳多少个 {@code outputSample} 合成产物。 */
+    private static boolean isMainInventorySlot(Slot slot) {
+        return slot.container instanceof Inventory
+                && slot.getContainerSlot() >= 0
+                && slot.getContainerSlot() < 36;
+    }
+
+    /** 统计当前玩家主背包槽位（不含盔甲与副手）还能容纳多少个 {@code outputSample} 合成产物。 */
     public static int countOutputCapacity(AbstractContainerMenu menu, ItemStack outputSample) {
         if (menu == null || outputSample == null || outputSample.isEmpty()) {
             return 0;
@@ -148,7 +154,7 @@ public final class ShopAutoCrafter {
         int capacity = 0;
         for (int i = 0; i < menu.slots.size(); i++) {
             Slot slot = menu.getSlot(i);
-            if (!(slot.container instanceof Inventory)) {
+            if (!isMainInventorySlot(slot)) {
                 continue;
             }
             ItemStack cur = slot.getItem();
@@ -168,14 +174,14 @@ public final class ShopAutoCrafter {
         int total = 0;
         for (int i = 0; i < menu.slots.size(); i++) {
             Slot slot = menu.getSlot(i);
-            if (slot.container instanceof Inventory && ShopItemMatcher.sameTradeItem(slot.getItem(), sample)) {
+            if (isMainInventorySlot(slot) && ShopItemMatcher.sameTradeItem(slot.getItem(), sample)) {
                 total += slot.getItem().getCount();
             }
         }
         return total;
     }
 
-    /** 清空合成格（1..gridSize），把残留物快速移回背包。 */
+    /** 清空合成格（1..gridSize），把残留物快速移回主背包。 */
     public static void clearCraftingGrid(Minecraft mc, AbstractContainerMenu menu, int gridSize) {
         if (mc == null || mc.player == null || mc.gameMode == null || menu == null) {
             return;
@@ -183,7 +189,7 @@ public final class ShopAutoCrafter {
         if (!menu.getCarried().isEmpty()) {
             for (int i = gridSize + 1; i < menu.slots.size(); i++) {
                 Slot slot = menu.getSlot(i);
-                if (slot.container instanceof Inventory && slot.getItem().isEmpty()) {
+                if (isMainInventorySlot(slot) && slot.getItem().isEmpty()) {
                     mc.gameMode.handleContainerInput(
                             menu.containerId, i, 0, ContainerInput.PICKUP, mc.player);
                     break;
@@ -242,7 +248,7 @@ public final class ShopAutoCrafter {
     private static int findPlayerInventorySlot(AbstractContainerMenu menu, ItemStack sample) {
         for (int i = 0; i < menu.slots.size(); i++) {
             Slot slot = menu.getSlot(i);
-            if (slot.container instanceof Inventory
+            if (isMainInventorySlot(slot)
                     && !slot.getItem().isEmpty()
                     && ShopItemMatcher.sameTradeItem(slot.getItem(), sample)) {
                 return i;

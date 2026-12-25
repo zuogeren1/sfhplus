@@ -363,6 +363,8 @@
   "litematica-helper.fetch.open-shop-on-shortfall.tooltips": "Automatically open the Shop Fill screen after fetching/crafting finishes if materials are still missing",
   "litematica-helper.fetch.auto-pack-empty-shulker": "Auto Pack Empty Shulker Boxes",
   "litematica-helper.fetch.auto-pack-empty-shulker.tooltips": "Pack collected items into carried empty shulker boxes when inventory gets full; pause when out of empty boxes",
+  "litematica-helper.fetch.auto-find-shulker-materials": "Auto-Find Empty Shulkers / Craft Materials",
+  "litematica-helper.fetch.auto-find-shulker-materials.tooltips": "When usable empty shulker boxes are insufficient (protecting shulker boxes needed by the schematic), automatically fetch spare empty shulker boxes from whitelisted containers within the locked radius first, then fall back to shulker shells, chests, or wood from carried shulkers and warehouse containers; when off, only loose items already in inventory are used",
   "litematica-helper.fetch.dump-enabled": "Auto Deposit Full Boxes to Dump Container",
   "litematica-helper.fetch.dump-enabled.tooltips": "Deposit packed shulker boxes into the designated dump container after each pack cycle",
   "litematica-helper.fetch.set-dump-chest-hotkey": "Set Dump Container Hotkey",

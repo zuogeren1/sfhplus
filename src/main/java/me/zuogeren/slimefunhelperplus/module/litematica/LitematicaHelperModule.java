@@ -125,6 +125,11 @@ public final class LitematicaHelperModule extends BaseModule {
             .defaultValue(true)
             .build();
 
+    public final FlagRef fetchAutoFindShulkerMaterials = flagBuilder(
+                    fetchSection.add("auto-find-shulker-materials"))
+            .defaultValue(true)
+            .build();
+
     public final FlagRef fetchDumpEnabled = flagBuilder(fetchSection.add("dump-enabled"))
             .defaultValue(false)
             .build();
@@ -355,6 +360,10 @@ public final class LitematicaHelperModule extends BaseModule {
             return false;
         }
         try {
+            ContainerPosition dumpChest =
+                    fetchDumpEnabled.get() ? whitelist.getDumpChest(mc.level.dimension()) : null;
+            java.util.Set<ContainerPosition> excluded =
+                    dumpChest != null ? java.util.Set.of(dumpChest) : null;
             FetchInventoryIndex.PlanSnapshot snapshot = FetchInventoryIndex.buildPlan(
                     mc,
                     whitelist,
@@ -362,7 +371,8 @@ public final class LitematicaHelperModule extends BaseModule {
                     mc.player.position(),
                     radius,
                     fetchShulkerBoxes.get(),
-                    fetchAutoCraft.get());
+                    fetchAutoCraft.get(),
+                    excluded);
             List<MaterialFetchEngine.FetchGoalRequest> requests = new ArrayList<>();
             List<CraftStep> craftSteps = new ArrayList<>();
             boolean hasMissing = false;
@@ -375,14 +385,47 @@ public final class LitematicaHelperModule extends BaseModule {
                         && row.craftPlan.fullyCovered()) {
                     for (WarehouseCraftPlanner.RawNeed raw : row.craftPlan.rawNeeds()) {
                         requests.add(new MaterialFetchEngine.FetchGoalRequest(
-                                raw.cacheKey(), raw.sample(), raw.cacheKey(), raw.count()));
+                                raw.cacheKey(),
+                                raw.sample(),
+                                me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher.displayLabel(
+                                        raw.sample()),
+                                raw.count()));
                     }
                     craftSteps.addAll(row.craftPlan.steps());
                 } else if (row.kind == FetchInventoryIndex.PlanRowKind.MISSING) {
                     hasMissing = true;
                 }
             }
-            return fetchEngine.startFetch(requests, craftSteps, hasMissing, list, radius);
+            List<MaterialFetchEngine.FetchGoalRequest> prepReqs = List.of();
+            java.util.Map<String, Integer> prepReserved = java.util.Map.of();
+            java.util.Map<String, Integer> schematicShulkerReserved = java.util.Map.of();
+            if (!requests.isEmpty() || !craftSteps.isEmpty()) {
+                int emptyBoxes = me.zuogeren.slimefunhelperplus.module.shophelper.ShopShulkerPacker
+                        .countEmptyShulkerBoxes(mc);
+                FetchInventoryIndex.ShulkerPrepResult prep = FetchInventoryIndex.computeShulkerPrep(
+                        mc,
+                        list,
+                        snapshot.rows(),
+                        snapshot.warehouseCounts(),
+                        snapshot.warehouseEmptyShulkers(),
+                        emptyBoxes,
+                        null,
+                        fetchAutoFindShulkerMaterials.get());
+                schematicShulkerReserved = prep.invSchematicShulkerReserved();
+                if (fetchAutoPackEmptyShulker.get() && prep.totalAutoSuppliedBoxes() > 0) {
+                    prepReqs = prep.allPrepFetchRequests();
+                    prepReserved = prep.reservedCounts();
+                }
+            }
+            return fetchEngine.startFetch(
+                    requests,
+                    craftSteps,
+                    hasMissing,
+                    list,
+                    radius,
+                    prepReqs,
+                    prepReserved,
+                    schematicShulkerReserved);
         } catch (Throwable t) {
             Debug.chat("§c[LitematicaHelper] 读取选中投影材料失败：" + t.getMessage());
             return false;

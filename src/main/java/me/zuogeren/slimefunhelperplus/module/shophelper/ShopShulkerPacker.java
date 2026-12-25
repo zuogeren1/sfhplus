@@ -462,7 +462,7 @@ public final class ShopShulkerPacker {
         if (!hasShulkerCraftMaterials(mc, alsoNeedCraftingTable)) {
             return false;
         }
-        return findTempDropSlotForCraft(mc, priorityBuyKeys) >= 0;
+        return findTempDropSlotForCraft(mc, priorityBuyKeys, alsoNeedCraftingTable) >= 0;
     }
 
     /**
@@ -470,10 +470,15 @@ public final class ShopShulkerPacker {
      * 优先选择本轮刚购入的物品；绝不丢弃潜影盒、箱子、潜影壳、工作台、必要木料或工具/装备。
      */
     public static int findTempDropSlotForCraft(Minecraft mc, @Nullable Set<String> priorityBuyKeys) {
+        return findTempDropSlotForCraft(mc, priorityBuyKeys, false);
+    }
+
+    public static int findTempDropSlotForCraft(
+            Minecraft mc, @Nullable Set<String> priorityBuyKeys, boolean alsoNeedCraftingTable) {
         if (mc == null || mc.player == null) {
             return -1;
         }
-        boolean protectWood = countChests(mc) < 1;
+        boolean protectWood = countChests(mc) < 1 || alsoNeedCraftingTable;
         int bestSlot = -1;
         int bestScore = Integer.MIN_VALUE;
         for (int i = 0; i < 36; i++) {

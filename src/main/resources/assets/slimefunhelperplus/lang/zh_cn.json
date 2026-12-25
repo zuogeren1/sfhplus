@@ -363,6 +363,8 @@
   "litematica-helper.fetch.open-shop-on-shortfall.tooltips": "自动收集与合成结束后若仍有缺料，自动弹出商店补购界面以便补齐剩余材料",
   "litematica-helper.fetch.auto-pack-empty-shulker": "满包自动装入空潜影盒",
   "litematica-helper.fetch.auto-pack-empty-shulker.tooltips": "背包快满时自动把本次收集到的材料装入随身空潜影盒，空盒用完暂停提醒",
+  "litematica-helper.fetch.auto-find-shulker-materials": "缺空潜影盒时自动寻找空盒/材料",
+  "litematica-helper.fetch.auto-find-shulker-materials.tooltips": "开启后，可用空潜影盒不足时（自动避开投影材料本身所需的潜影盒），开局与收集/合成途中会优先从锁定半径内的白名单仓库寻找已有空潜影盒，若无足够空盒再从随身潜影盒与仓库寻找潜影壳、箱子或木料现场合成；关闭后仅使用背包已有散装材料",
   "litematica-helper.fetch.dump-enabled": "满盒自动存入卸货容器",
   "litematica-helper.fetch.dump-enabled.tooltips": "开启后每次装满并回收潜影盒时，自动前往已设置的卸货容器存入",
   "litematica-helper.fetch.set-dump-chest-hotkey": "设置卸货容器热键",

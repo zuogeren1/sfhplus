@@ -20,9 +20,11 @@ import me.matl114.gui.GenericScreen;
 import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.managers.Tasks;
 import me.matl114.utils.Debug;
+import me.matl114.utils.world.ContainerPosition;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
+import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopHelperModule;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
@@ -40,6 +42,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -257,6 +260,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     private boolean jeiAvailable = false;
 
     private int totalExcludedFromChests = 0;
+    private int totalDeductedFromDumpChest = 0;
 
     public LitematicaMaterialBuyScreen(Screen parentScreen, MaterialListBase materialList) {
         this(parentScreen, materialList, Map.of(), 0);
@@ -524,6 +528,8 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         ShopMaterialStock scanStock = this.baseStock.copy();
         Map<String, Integer> remainingChestPool = new LinkedHashMap<>(this.nearbyChestExcluded);
         this.totalExcludedFromChests = 0;
+        this.totalDeductedFromDumpChest = 0;
+        Map<String, Integer> dumpPool = resolveDumpChestPool(mc);
 
         for (MaterialListEntry entry : missing) {
             if (entry == null || entry.getStack() == null || entry.getStack().isEmpty()) {
@@ -532,11 +538,23 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             int targetMissing = multiplier == 1
                     ? entry.getCountMissing()
                     : entry.getCountTotal() * multiplier;
-            int shortage = Math.max(0, targetMissing - entry.getCountAvailable());
-            if (shortage <= 0) {
+            int invAvail = Math.max(0, entry.getCountAvailable());
+            int rawShortage = Math.max(0, targetMissing - invAvail);
+            if (rawShortage <= 0) {
                 continue;
             }
             String cacheKey = ShopItemMatcher.toCacheKey(entry.getStack());
+            int dumpHave = dumpPool.getOrDefault(cacheKey, 0);
+            int dumpUsed = Math.min(rawShortage, Math.max(0, dumpHave));
+            if (dumpUsed > 0) {
+                dumpPool.put(cacheKey, dumpHave - dumpUsed);
+                this.totalDeductedFromDumpChest += dumpUsed;
+            }
+            int shortage = rawShortage - dumpUsed;
+            if (shortage <= 0) {
+                continue;
+            }
+            int combinedAvail = invAvail + dumpUsed;
             int chestHave = remainingChestPool.getOrDefault(cacheKey, 0);
             int chestExcluded = Math.min(shortage, Math.max(0, chestHave));
             if (chestExcluded > 0) {
@@ -556,7 +574,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                         cached,
                         name,
                         shortage,
-                        entry.getCountAvailable(),
+                        combinedAvail,
                         chestExcluded,
                         null,
                         null);
@@ -570,7 +588,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 directCount++;
             } else {
                 pendingCrafts.add(new PendingCraftEntry(
-                        entry.getStack(), cacheKey, shortage, entry.getCountAvailable(), chestExcluded));
+                        entry.getStack(), cacheKey, shortage, combinedAvail, chestExcluded));
             }
         }
 
@@ -635,6 +653,38 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         rebuildMissingSummaries();
         recomputeBoxEstimate(scanStock);
         applyFilter();
+    }
+
+    /** 读取投影助手已配置的卸货容器缓存；若手动「扫箱排除」已覆盖该容器所在 6 格范围则跳过，避免重复扣减。 */
+    private Map<String, Integer> resolveDumpChestPool(@Nullable Minecraft mc) {
+        LitematicaHelperModule lhMod = LitematicaHelperModule.INSTANCE;
+        if (lhMod == null || !lhMod.fetchDumpEnabled.get() || mc == null || mc.level == null) {
+            return new LinkedHashMap<>();
+        }
+        ContainerPosition dumpChest = lhMod.getWhitelist().getDumpChest(mc.level.dimension());
+        if (dumpChest == null) {
+            return new LinkedHashMap<>();
+        }
+        if (scannedChestContainerCount > 0 && mc.player != null && isWithinBoxRadius(mc.player.blockPosition(), dumpChest, 6)) {
+            return new LinkedHashMap<>();
+        }
+        return new LinkedHashMap<>(FetchInventoryIndex.collectDumpChestCounts(mc, dumpChest));
+    }
+
+    private static boolean isWithinBoxRadius(BlockPos origin, ContainerPosition pos, int radius) {
+        BlockPos p1 = pos.getFirst().getPos();
+        if (Math.abs(p1.getX() - origin.getX()) <= radius
+                && Math.abs(p1.getY() - origin.getY()) <= radius
+                && Math.abs(p1.getZ() - origin.getZ()) <= radius) {
+            return true;
+        }
+        if (pos.isDouble()) {
+            BlockPos p2 = pos.getSecond().getPos();
+            return Math.abs(p2.getX() - origin.getX()) <= radius
+                    && Math.abs(p2.getY() - origin.getY()) <= radius
+                    && Math.abs(p2.getZ() - origin.getZ()) <= radius;
+        }
+        return false;
     }
 
     /** 汇总所有不可补全项的不可购买上游原料（无配方的缺失基础物品按自身计入）。 */
@@ -839,6 +889,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 + craftableCount
                 + " · 无售 "
                 + unavailableCount
+                + (totalDeductedFromDumpChest > 0 ? " · 卸货箱 " + totalDeductedFromDumpChest : "")
                 + " | "
                 + serverKey;
         EfCanvas.text(ctx, summary, px + PANEL_W - 10 - EfCanvas.textWidth(summary), py + 10, pal.ink2());
@@ -1014,7 +1065,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 sub = "缺 " + row.shortage + " 个 · 箱有" + row.chestExcludedAmount + " 仍需买" + row.buyAmount;
                 subColor = 0xFF8CD6E8;
             } else {
-                sub = "缺 " + row.shortage + " 个 · 背包已有 " + row.available + " 个";
+                sub = "缺 " + row.shortage + " 个 · 已有 " + row.available + " 个";
             }
             EfCanvas.text(ctx, trimToWidth(sub, textMaxW), rx + 44, ry + 16, subColor);
 
