@@ -5,6 +5,7 @@ import cn.net.rms.confluxmap.mc.ui.GuiDraw;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -175,7 +176,8 @@ public final class ConfluxMapOverlayRenderer {
                     mapAngle,
                     circular,
                     mc.font.lineHeight,
-                    relief);
+                    relief,
+                    resolveMinimapChunkEdgeY(mc, player, relief));
             if (view == null) {
                 logMinimapState(2, "skipped: the minimap viewport geometry is unusable");
                 return;
@@ -222,6 +224,29 @@ public final class ConfluxMapOverlayRenderer {
         } catch (Throwable e) {
             warnOnce("draw the conflux minimap overlay", e);
         }
+    }
+
+    /**
+     * 2.5D 小地图的 {@code relief.referenceY} 随玩家高度变化；已加载区块边界属于地表平面，
+     * 需锚定到玩家下方地表高度（与全屏地图的 {@code reliefReferenceY} 口径一致），避免飞高时边界线随玩家上浮。
+     */
+    private static double resolveMinimapChunkEdgeY(
+            Minecraft mc, PlayerView player, ConfluxMapOverlay.Relief relief) {
+        if (relief == null) {
+            return Double.NaN;
+        }
+        if (mc.level == null || mc.level.dimensionType().hasCeiling()) {
+            return relief.referenceY();
+        }
+        int bx = (int) Math.floor(player.x());
+        int bz = (int) Math.floor(player.z());
+        if (mc.level.hasChunk(bx >> 4, bz >> 4)) {
+            int groundY = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz);
+            if (groundY > mc.level.getMinY()) {
+                return groundY;
+            }
+        }
+        return mc.level.getSeaLevel();
     }
 
     /** 异常只记一次日志，避免每帧刷屏 */

@@ -264,7 +264,8 @@ public final class ConfluxMapOverlay {
             int fontHeight,
             double mapAngleDegrees,
             double clipRadius,
-            Relief relief) {
+            Relief relief,
+            double overlayWorldY) {
         public Viewport(
                 double centerX,
                 double centerZ,
@@ -291,11 +292,46 @@ public final class ConfluxMapOverlay {
                     fontHeight,
                     mapAngleDegrees,
                     clipRadius,
-                    null);
+                    null,
+                    Double.NaN);
+        }
+
+        public Viewport(
+                double centerX,
+                double centerZ,
+                double scale,
+                double screenCenterX,
+                double screenCenterY,
+                int left,
+                int top,
+                int right,
+                int bottom,
+                int fontHeight,
+                double mapAngleDegrees,
+                double clipRadius,
+                Relief relief) {
+            this(
+                    centerX,
+                    centerZ,
+                    scale,
+                    screenCenterX,
+                    screenCenterY,
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    fontHeight,
+                    mapAngleDegrees,
+                    clipRadius,
+                    relief,
+                    Double.NaN);
         }
 
         private double defaultWorldY() {
-            return relief != null ? relief.referenceY() : 0.0;
+            if (relief == null) {
+                return 0.0;
+            }
+            return Double.isFinite(overlayWorldY) ? overlayWorldY : relief.referenceY();
         }
 
         /** 世界 {@code (blockX, blockZ)} -> 屏幕 X（2.5D 模式下落在 {@code relief.referenceY} 平面） */
@@ -481,6 +517,32 @@ public final class ConfluxMapOverlay {
             boolean circular,
             int fontHeight,
             Relief relief) {
+        return minimapViewport(
+                centerX,
+                centerZ,
+                scale,
+                screenCenterX,
+                screenCenterY,
+                size,
+                mapAngleDegrees,
+                circular,
+                fontHeight,
+                relief,
+                Double.NaN);
+    }
+
+    public static Viewport minimapViewport(
+            double centerX,
+            double centerZ,
+            double scale,
+            float screenCenterX,
+            float screenCenterY,
+            int size,
+            double mapAngleDegrees,
+            boolean circular,
+            int fontHeight,
+            Relief relief,
+            double overlayWorldY) {
         if (!Double.isFinite(centerX) || !Double.isFinite(centerZ) || !(scale > 0.0) || !Double.isFinite(scale)) {
             return null;
         }
@@ -507,7 +569,7 @@ public final class ConfluxMapOverlay {
         Relief validRelief = relief != null && relief.valid() ? relief : null;
         return new Viewport(
                 centerX, centerZ, scale, screenCenterX, screenCenterY, left, top, right, bottom, lineHeight, mapAngleDegrees,
-                clipRadius, validRelief);
+                clipRadius, validRelief, overlayWorldY);
     }
 
     /**
