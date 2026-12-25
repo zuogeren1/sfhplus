@@ -405,10 +405,16 @@ public final class AfkBotSession {
                 }
                 connection = conn;
                 state = State.LOGIN;
+                AfkBotConnections.register(conn);
             }
-            conn.initiateServerboundPlayConnection(
-                    parsed.getHost(), parsed.getPort(), new LoginListener(gen, conn, credentials));
-            conn.send(new ServerboundHelloPacket(credentials.name(), credentials.uuid()));
+            try {
+                conn.initiateServerboundPlayConnection(
+                        parsed.getHost(), parsed.getPort(), new LoginListener(gen, conn, credentials));
+                conn.send(new ServerboundHelloPacket(credentials.name(), credentials.uuid()));
+            } catch (Throwable inner) {
+                AfkBotConnections.unregister(conn);
+                throw inner;
+            }
         } catch (Throwable t) {
             if (isCurrentGen(gen)) {
                 String msg = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
@@ -461,6 +467,7 @@ public final class AfkBotSession {
     private void disconnectLocked(@Nullable Component reason) {
         Connection conn = connection;
         connection = null;
+        AfkBotConnections.unregister(conn);
         if (conn != null && conn.isConnected()) {
             try {
                 conn.disconnect(reason != null ? reason : Component.literal("AfkBot disconnected"));
@@ -475,7 +482,9 @@ public final class AfkBotSession {
             if (generation != gen) {
                 return;
             }
+            Connection prev = connection;
             connection = null;
+            AfkBotConnections.unregister(prev);
             onlineSinceMillis = 0L;
             pendingJoinCommands.clear();
             positionInitialized = false;
@@ -910,7 +919,7 @@ public final class AfkBotSession {
         });
     }
 
-    private final class LoginListener implements ClientLoginPacketListener {
+    private final class LoginListener implements ClientLoginPacketListener, AfkBotConnections.BotPacketListener {
         private final int gen;
         private final Connection conn;
         private final AfkBotIasHelper.BotCredentials credentials;
@@ -1013,6 +1022,7 @@ public final class AfkBotSession {
 
         @Override
         public void onDisconnect(DisconnectionDetails details) {
+            AfkBotConnections.unregister(conn);
             onConnectionClosed(details);
         }
 
@@ -1022,7 +1032,7 @@ public final class AfkBotSession {
         }
     }
 
-    private final class ConfigListener implements ClientConfigurationPacketListener {
+    private final class ConfigListener implements ClientConfigurationPacketListener, AfkBotConnections.BotPacketListener {
         private final int gen;
         private final Connection conn;
         private final GameProfile profile;
@@ -1174,6 +1184,7 @@ public final class AfkBotSession {
 
         @Override
         public void onDisconnect(DisconnectionDetails details) {
+            AfkBotConnections.unregister(conn);
             onConnectionClosed(details);
         }
 

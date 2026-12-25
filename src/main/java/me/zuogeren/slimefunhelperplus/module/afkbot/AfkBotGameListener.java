@@ -10,7 +10,7 @@ import net.minecraft.network.protocol.game.ClientGamePacketListener;
 /**
  * 后台挂机小号的 PLAY 阶段包监听器：只响应保活、心跳、传送确认、区块批次、聊天与断开，其余渲染/实体包直接忽略。
  */
-final class AfkBotGameListener implements ClientGamePacketListener {
+final class AfkBotGameListener implements ClientGamePacketListener, AfkBotConnections.BotPacketListener {
     private final AfkBotSession session;
 
     AfkBotGameListener(AfkBotSession session) {
@@ -25,6 +25,7 @@ final class AfkBotGameListener implements ClientGamePacketListener {
 
     @Override
     public void onDisconnect(DisconnectionDetails details) {
+        AfkBotConnections.unregister(session.connection());
         session.onConnectionClosed(details);
     }
 

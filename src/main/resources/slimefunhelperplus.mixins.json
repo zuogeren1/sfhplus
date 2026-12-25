@@ -19,7 +19,9 @@
 		"FlightCreativeRewriteMixin",
 		"EditBoxRightClickClearMixin",
 		"ChatProgressBarMixin",
-		"CameraLockMixin"
+		"CameraLockMixin",
+		"PacketManagerAfkBotGuardMixin",
+		"ListenerAfkBotGuardMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
