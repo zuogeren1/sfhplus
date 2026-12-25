@@ -178,7 +178,11 @@ public class MaterialFetchScreen extends GenericScreen {
     }
 
     @Override
+    //#if MC >= 260400
+    //$$ public void extractBackground(GuiGraphicsExtractor graphics) {}
+    //#else
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {}
+    //#endif
 
     @Override
     protected void init0() {

@@ -110,15 +110,18 @@ tasks.named('compileJava') {
 // 「引用脚本对象」并让 processResources 失败（和宿主 common.gradle 同一处类型的问题）。
 def pluginResourcesVersion = project.mod_version
 def pluginResourcesMinecraftVersion = project.minecraft_version
+def pluginResourcesMinecraftDependency = (project.findProperty("minecraft_dependency") ?: pluginResourcesMinecraftVersion).toString()
 
 processResources {
 	inputs.property "version", pluginResourcesVersion
 	inputs.property "minecraft_version", pluginResourcesMinecraftVersion
+	inputs.property "minecraft_dependency", pluginResourcesMinecraftDependency
 
 	filesMatching("fabric.mod.json") {
 		expand(
 				"version": pluginResourcesVersion,
-				"minecraft_version": pluginResourcesMinecraftVersion
+				"minecraft_version": pluginResourcesMinecraftVersion,
+				"minecraft_dependency": pluginResourcesMinecraftDependency
 		)
 	}
 }

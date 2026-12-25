@@ -1,10 +1,15 @@
 package me.zuogeren.slimefunhelperplus.module.afkbot;
 
 import com.mojang.authlib.GameProfile;
-import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+//#if MC >= 260400
+//$$ import javax.crypto.spec.IvParameterSpec;
+//#else
+import java.math.BigInteger;
 import java.security.PublicKey;
+import javax.crypto.Cipher;
+//#endif
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -22,7 +27,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import com.mojang.blaze3d.platform.InputConstants;
 import me.matl114.hacks.utils.ClientUtils;
@@ -99,8 +103,26 @@ import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.login.ClientLoginPacketListener;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
+//#if MC >= 260400
+//$$ import net.minecraft.SharedConstants;
+//$$ import net.minecraft.network.QueryProperties;
+//$$ import net.minecraft.network.ServerConnectionDetails;
+//$$ import net.minecraft.network.protocol.login.ClientboundApplyOptionsPacket;
+//$$ import net.minecraft.network.protocol.login.ClientboundKeyPacket;
+//$$ import net.minecraft.network.protocol.login.ClientboundSetupCompressionPacket;
+//$$ import net.minecraft.network.protocol.login.ConnectionOptionsPacket;
+//$$ import net.minecraft.network.protocol.login.ServerLoginPacketListener;
+//$$ import net.minecraft.network.protocol.login.ServerboundOptionsAppliedPacket;
+//$$ import net.minecraft.util.crypto.CryptException;
+//$$ import net.minecraft.util.crypto.PublicPeerInfo;
+//$$ import net.minecraft.util.crypto.SessionKeyExchange;
+//$$ import net.minecraft.util.crypto.SessionKeys;
+//$$ import net.minecraft.util.crypto.StreamCryptoUtils;
+//#else
 import net.minecraft.network.protocol.login.ClientboundHelloPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginCompressionPacket;
+import net.minecraft.util.Crypt;
+//#endif
 import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket;
 import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
@@ -113,7 +135,6 @@ import net.minecraft.server.dialog.Dialog;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.network.EventLoopGroupHolder;
 import net.minecraft.server.packs.resources.CloseableResourceManager;
-import net.minecraft.util.Crypt;
 import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -411,8 +432,15 @@ public final class AfkBotSession {
                 AfkBotConnections.register(conn);
             }
             try {
+                //#if MC >= 260400
+                //$$ conn.initiateServerboundPlayConnection(
+                //$$         ServerConnectionDetails.remoteConnection(
+                //$$                 parsed.getHost(), parsed.getPort(), socketAddr, QueryProperties.EMPTY),
+                //$$         new LoginListener(gen, conn, credentials));
+                //#else
                 conn.initiateServerboundPlayConnection(
                         parsed.getHost(), parsed.getPort(), new LoginListener(gen, conn, credentials));
+                //#endif
                 conn.send(new ServerboundHelloPacket(credentials.name(), credentials.uuid()));
             } catch (Throwable inner) {
                 AfkBotConnections.unregister(conn);
@@ -972,6 +1000,134 @@ public final class AfkBotSession {
             this.credentials = credentials;
         }
 
+        //#if MC >= 260400
+        //$$ private @Nullable SessionKeys pendingSessionKeys;
+        //$$ private StreamCryptoUtils.@Nullable IVPair pendingIvSeeds;
+        //$$ private int pendingCompressionThreshold;
+        //$$
+        //$$ @Override
+        //$$ public void handleKey(ClientboundKeyPacket packet) {
+        //$$     try {
+        //$$         int protocolVersion = SharedConstants.getCurrentVersion().protocolVersion();
+        //$$         SessionKeyExchange exchange = SessionKeyExchange.createClientSide(
+        //$$                 credentials.name(), protocolVersion, packet.salt(), packet.shouldAuthenticate());
+        //$$         PublicPeerInfo serverInfo = new PublicPeerInfo(packet.serverKey(), packet.serverId());
+        //$$         SessionKeys sessionKeys = exchange.createSessionKeys(serverInfo);
+        //$$         byte[] signature = sessionKeys.computeIntegrityDigest();
+        //$$         this.pendingIvSeeds = new StreamCryptoUtils.IVGenerator(signature).generatePair();
+        //$$         if (packet.shouldAuthenticate()) {
+        //$$             if (!credentials.online() || credentials.accessToken().isEmpty()) {
+        //$$                 throw new IllegalStateException("该服务器为正版验证服，请切换到 IAS 正版账号");
+        //$$             }
+        //$$             String authDigest = sessionKeys.computeKeysAuthenticationDigest();
+        //$$             Thread authThread = new Thread(
+        //$$                     () -> {
+        //$$                         try {
+        //$$                             Minecraft.getInstance()
+        //$$                                     .services()
+        //$$                                     .sessionService()
+        //$$                                     .joinServer(
+        //$$                                             credentials.uuid(),
+        //$$                                             credentials.accessToken(),
+        //$$                                             authDigest);
+        //$$                             if (!isCurrentGen(gen)) {
+        //$$                                 return;
+        //$$                             }
+        //$$                             sendKeys(sessionKeys, signature);
+        //$$                         } catch (Throwable t) {
+        //$$                             String err = "正版会话校验失败: " + t.getMessage();
+        //$$                             lastError = err;
+        //$$                             conn.disconnect(Component.literal(err));
+        //$$                             scheduleReconnectOrIdle(gen, err);
+        //$$                         }
+        //$$                     },
+        //$$                     "SFH+-AfkBot-Auth");
+        //$$             authThread.setDaemon(true);
+        //$$             authThread.start();
+        //$$         } else {
+        //$$             sendKeys(sessionKeys, signature);
+        //$$         }
+        //$$     } catch (Throwable t) {
+        //$$         String err = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+        //$$         lastError = err;
+        //$$         conn.disconnect(Component.literal(err));
+        //$$         scheduleReconnectOrIdle(gen, err);
+        //$$     }
+        //$$ }
+        //$$
+        //$$ private void sendKeys(SessionKeys sessionKeys, byte[] signature) {
+        //$$     this.pendingSessionKeys = sessionKeys;
+        //$$     PublicPeerInfo clientPeerInfo = sessionKeys.peerInfo(SessionKeyExchange.DEFAULT_CLIENT_SIDE);
+        //$$     conn.send(new ServerboundKeyPacket(clientPeerInfo.publicKey(), signature));
+        //$$ }
+        //$$
+        //$$ @Override
+        //$$ public void handleLoginFinished(ClientboundLoginFinishedPacket packet) {
+        //$$     if (!isCurrentGen(gen)) {
+        //$$         return;
+        //$$     }
+        //$$     GameProfile profile = packet.gameProfile();
+        //$$     ConfigListener configListener = new ConfigListener(gen, conn, profile);
+        //$$     state = State.CONFIGURING;
+        //$$     conn.setupInboundProtocol(ConfigurationProtocols.CLIENTBOUND, configListener);
+        //$$     applyConnectionOptions(packet.options(), ServerboundLoginAcknowledgedPacket.INSTANCE);
+        //$$     conn.setupOutboundProtocol(ConfigurationProtocols.SERVERBOUND);
+        //$$     conn.send(new ServerboundClientInformationPacket(ClientInformation.createDefault()));
+        //$$ }
+        //$$
+        //$$ @Override
+        //$$ public void handleDisconnect(ClientboundLoginDisconnectPacket packet) {
+        //$$     onRemoteDisconnect(packet.reason());
+        //$$ }
+        //$$
+        //$$ @Override
+        //$$ public void handleCompression(ClientboundSetupCompressionPacket packet) {
+        //$$     this.pendingCompressionThreshold = packet.compressionThreshold();
+        //$$ }
+        //$$
+        //$$ @Override
+        //$$ public void handleEnableOptions(ClientboundApplyOptionsPacket packet) {
+        //$$     applyConnectionOptions(packet.options(), ServerboundOptionsAppliedPacket.INSTANCE);
+        //$$ }
+        //$$
+        //$$ private void applyConnectionOptions(
+        //$$         @ConnectionOptionsPacket.Flags byte options,
+        //$$         Packet<? extends ServerLoginPacketListener> response) {
+        //$$     if (ConnectionOptionsPacket.isEncryption(options)) {
+        //$$         SessionKeys sessionKeys = this.pendingSessionKeys;
+        //$$         StreamCryptoUtils.IVPair ivs = this.pendingIvSeeds;
+        //$$         if (sessionKeys == null || ivs == null) {
+        //$$             throw new IllegalStateException("Key not initialized");
+        //$$         }
+        //$$         SecretKey inKey = sessionKeys.inboundStreamKey(SessionKeyExchange.DEFAULT_CLIENT_SIDE);
+        //$$         IvParameterSpec inIv = ivs.serverToClient();
+        //$$         try {
+        //$$             conn.setInboundEncryptionKey(StreamCryptoUtils.getCipher(2, inKey, inIv));
+        //$$         } catch (CryptException e) {
+        //$$             throw new IllegalStateException("Failed to setup inbound key", e);
+        //$$         }
+        //$$     }
+        //$$     if (ConnectionOptionsPacket.isCompression(options) && !conn.isMemoryConnection()) {
+        //$$         conn.setupInboundCompression(this.pendingCompressionThreshold, false);
+        //$$     }
+        //$$     conn.send(response);
+        //$$     if (ConnectionOptionsPacket.isEncryption(options)) {
+        //$$         SessionKeys sessionKeys = this.pendingSessionKeys;
+        //$$         StreamCryptoUtils.IVPair ivs = this.pendingIvSeeds;
+        //$$         SecretKey outKey = sessionKeys.outboundStreamKey(SessionKeyExchange.DEFAULT_CLIENT_SIDE);
+        //$$         IvParameterSpec outIv = ivs.clientToServer();
+        //$$         try {
+        //$$             conn.setOutboundEncryptionKey(StreamCryptoUtils.getCipher(1, outKey, outIv));
+        //$$         } catch (CryptException e) {
+        //$$             throw new IllegalStateException("Failed to setup outbound key", e);
+        //$$         }
+        //$$         this.pendingSessionKeys = null;
+        //$$     }
+        //$$     if (ConnectionOptionsPacket.isCompression(options) && !conn.isMemoryConnection()) {
+        //$$         conn.setupOutboundCompression(this.pendingCompressionThreshold);
+        //$$     }
+        //$$ }
+        //#else
         @Override
         public void handleHello(ClientboundHelloPacket packet) {
             try {
@@ -1051,6 +1207,7 @@ public final class AfkBotSession {
                 conn.setupCompression(packet.getCompressionThreshold(), false);
             }
         }
+        //#endif
 
         @Override
         public void handleCustomQuery(ClientboundCustomQueryPacket packet) {
@@ -1217,6 +1374,12 @@ public final class AfkBotSession {
         //#if MC >= 260300
         //$$ @Override
         //$$ public void handlePostEffects(net.minecraft.network.protocol.common.ClientboundPostEffectsPacket packet) {}
+        //#endif
+        //#if MC >= 260400
+        //$$ @Override
+        //$$ public void handleCommands(net.minecraft.network.protocol.game.ClientboundCommandsPacket packet) {}
+        //$$ @Override
+        //$$ public void onPacketError(Packet<?> packet, Exception exception) {}
         //#endif
 
         @Override

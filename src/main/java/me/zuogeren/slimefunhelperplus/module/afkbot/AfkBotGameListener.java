@@ -612,5 +612,11 @@ final class AfkBotGameListener implements ClientGamePacketListener, AfkBotConnec
     //$$ @Override
     //$$ public void handleAddTransientBlockPacket(net.minecraft.network.protocol.game.ClientboundAddTransientBlockPacket p0) {}
     //#endif
+    //#if MC >= 260400
+    //$$ @Override
+    //$$ public void handleAddEntityMotion(net.minecraft.network.protocol.game.ClientboundAddEntityMotionPacket p0) {}
+    //$$ @Override
+    //$$ public void onPacketError(net.minecraft.network.protocol.Packet<?> packet, Exception exception) {}
+    //#endif
 
 }

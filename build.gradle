@@ -18,9 +18,11 @@ preprocess {
 	def mc2612 = createNode('26.1.2', 26_01_02, '')
 	def mc262 = createNode('26.2', 26_02_00, '')
 	def mc263 = createNode('26.3', 26_03_00, '')
+	def mc2641 = createNode('26.4.1', 26_04_01, '')
 
 	mc2612.link(mc262, file('versions/mapping-26.1.2-26.2.txt'))
 	mc262.link(mc263, file('versions/mapping-26.2-26.3.txt'))
+	mc262.link(mc2641, file('versions/mapping-26.2-26.4.1.txt'))
 
 	for (final def node in getNodes()) {
 		findProject(node.project).ext.mcVersion = node.mcVersion

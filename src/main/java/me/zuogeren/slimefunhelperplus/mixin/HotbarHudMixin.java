@@ -58,6 +58,114 @@ public abstract class HotbarHudMixin {
         }
     }
 
+    //#if MC >= 260400
+    //$$ @Inject(
+    //$$         method = "extractItemHotbar(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
+    //$$         at = @At("HEAD"),
+    //$$         cancellable = true,
+    //$$         require = 0)
+    //$$ private void sfhplus$renderMultiHotbar(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+    //$$     if (!HotbarModule.isModuleActive()) {
+    //$$         return;
+    //$$     }
+    //$$     ci.cancel();
+    //$$     HotbarRenderer.render(graphics, graphics.deltaTracker());
+    //$$ }
+    //$$
+    //$$ @WrapOperation(
+    //$$         method = "extractHotbarAndDecorations(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
+    //$$         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Hud;extractPlayerHealth(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"),
+    //$$         require = 0)
+    //$$ private void sfhplus$shiftPlayerHealth(Hud instance, GuiGraphicsExtractor graphics, Operation<Void> original) {
+    //$$     boolean shifted = sfhplus$beginVerticalShift(graphics);
+    //$$     try {
+    //$$         original.call(instance, graphics);
+    //$$     } finally {
+    //$$         sfhplus$endVerticalShift(graphics, shifted);
+    //$$     }
+    //$$ }
+    //$$
+    //$$ @WrapOperation(
+    //$$         method = "extractHotbarAndDecorations(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
+    //$$         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Hud;extractVehicleHealth(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"),
+    //$$         require = 0)
+    //$$ private void sfhplus$shiftVehicleHealth(Hud instance, GuiGraphicsExtractor graphics, Operation<Void> original) {
+    //$$     boolean shifted = sfhplus$beginVerticalShift(graphics);
+    //$$     try {
+    //$$         original.call(instance, graphics);
+    //$$     } finally {
+    //$$         sfhplus$endVerticalShift(graphics, shifted);
+    //$$     }
+    //$$ }
+    //$$
+    //$$ @WrapOperation(
+    //$$         method = "extractHotbarAndDecorations(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
+    //$$         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/contextualbar/ContextualBar;extractBackground(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"),
+    //$$         require = 0)
+    //$$ private void sfhplus$shiftContextualBarBackground(
+    //$$         ContextualBar instance, GuiGraphicsExtractor graphics, Operation<Void> original) {
+    //$$     boolean shifted = sfhplus$beginVerticalShift(graphics);
+    //$$     try {
+    //$$         original.call(instance, graphics);
+    //$$     } finally {
+    //$$         sfhplus$endVerticalShift(graphics, shifted);
+    //$$     }
+    //$$ }
+    //$$
+    //$$ @WrapOperation(
+    //$$         method = "extractHotbarAndDecorations(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
+    //$$         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/contextualbar/ContextualBar;extractExperienceLevel(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/gui/Font;I)V"),
+    //$$         require = 0)
+    //$$ private void sfhplus$shiftExperienceLevel(
+    //$$         GuiGraphicsExtractor graphics, Font font, int level, Operation<Void> original) {
+    //$$     boolean shifted = sfhplus$beginVerticalShift(graphics);
+    //$$     try {
+    //$$         original.call(graphics, font, level);
+    //$$     } finally {
+    //$$         sfhplus$endVerticalShift(graphics, shifted);
+    //$$     }
+    //$$ }
+    //$$
+    //$$ @WrapOperation(
+    //$$         method = "extractHotbarAndDecorations(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
+    //$$         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/contextualbar/ContextualBar;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"),
+    //$$         require = 0)
+    //$$ private void sfhplus$shiftContextualBarRenderState(
+    //$$         ContextualBar instance, GuiGraphicsExtractor graphics, Operation<Void> original) {
+    //$$     boolean shifted = sfhplus$beginVerticalShift(graphics);
+    //$$     try {
+    //$$         original.call(instance, graphics);
+    //$$     } finally {
+    //$$         sfhplus$endVerticalShift(graphics, shifted);
+    //$$     }
+    //$$ }
+    //$$
+    //$$ @WrapOperation(
+    //$$         method = "extractHotbarAndDecorations(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
+    //$$         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Hud;extractSelectedItemName(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"),
+    //$$         require = 0)
+    //$$ private void sfhplus$shiftSelectedItemName(Hud instance, GuiGraphicsExtractor graphics, Operation<Void> original) {
+    //$$     boolean shifted = sfhplus$beginVerticalShift(graphics);
+    //$$     try {
+    //$$         original.call(instance, graphics);
+    //$$     } finally {
+    //$$         sfhplus$endVerticalShift(graphics, shifted);
+    //$$     }
+    //$$ }
+    //$$
+    //$$ @WrapOperation(
+    //$$         method = "extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
+    //$$         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Hud;extractOverlayMessage(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"),
+    //$$         require = 0)
+    //$$ private void sfhplus$shiftOverlayMessage(Hud instance, GuiGraphicsExtractor graphics, Operation<Void> original) {
+    //$$     boolean shifted = sfhplus$beginVerticalShift(graphics);
+    //$$     try {
+    //$$         original.call(instance, graphics);
+    //$$     } finally {
+    //$$         sfhplus$endVerticalShift(graphics, shifted);
+    //$$     }
+    //$$ }
+    //#else
     @Inject(
             method =
                     "extractItemHotbar(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V",
@@ -261,4 +369,5 @@ public abstract class HotbarHudMixin {
             sfhplus$endVerticalShift(graphics, shifted);
         }
     }
+    //#endif
 }

@@ -5,7 +5,10 @@
  */
 package me.zuogeren.slimefunhelperplus.module.carbon;
 
-//#if MC >= 260300
+//#if MC >= 260400
+//$$ import com.mojang.renderpearl.api.textures.FilterMode;
+//$$ import java.lang.reflect.Method;
+//#elseif MC >= 260300
 //$$ import com.mojang.renderpearl.api.textures.FilterMode;
 //$$ import com.mojang.renderpearl.backend.opengl.GlSampler;
 //$$ import com.mojang.renderpearl.backend.opengl.GlTexture;
@@ -122,8 +125,13 @@ final class GpuFrame implements AutoCloseable {
             glDisable(GL_POLYGON_OFFSET_FILL);
             glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
             glActiveTexture(GL_TEXTURE2);
+            //#if MC >= 260400
+            //$$ glBindTexture(GL_TEXTURE_2D, glTextureId(minecraft.gameRenderer.levelLightmap().texture()));
+            //$$ glBindSampler(2, glSamplerId(RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR)));
+            //#else
             glBindTexture(GL_TEXTURE_2D, ((GlTexture) minecraft.gameRenderer.levelLightmap().texture()).glId());
             glBindSampler(2, ((GlSampler) RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR)).getId());
+            //#endif
             var lights = RenderSystem.getShaderLights();
             if (lights != null) {
                 glBindBufferRange(GL_UNIFORM_BUFFER, 3, ((CarbonBufferAccess) lights.buffer()).carbon$handle(), lights.offset(), lights.length());
@@ -131,7 +139,11 @@ final class GpuFrame implements AutoCloseable {
             return;
         }
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+        //#if MC >= 260400
+        //$$ glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, glTextureId(color), 0);
+        //#else
         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ((GlTexture) color).glId(), 0);
+        //#endif
         // 挂主目标自己的深度纹理做遮挡。两个前提缺一不可：
         //   ① 出图点必须在 render3dHud 清深度之前（见 CarbonFlushMixin），否则挂上来的是全 0 的远平面；
         //   ② 比较方向跟版本走：26.2 起是反向 Z（近=1 远=0，GEQUAL），26.1.2 及更早是正向 Z（LEQUAL），
@@ -139,6 +151,16 @@ final class GpuFrame implements AutoCloseable {
         // 世界深度后面还有后处理与手部通道要用；这里只写自己的片元（远处被 GEQUAL 剔掉），手部通道之前会清深度。
         boolean withDepth = false;
         try {
+            //#if MC >= 260400
+            //$$ if (isGlTexture(depth)) {
+            //$$     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, glTextureId(depth), 0);
+            //$$     withDepth = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            //$$     if (!withDepth) {
+            //$$         // 多重采样 / 格式不匹配时退回「只挂颜色」，宁可穿墙也不要整块不完整
+            //$$         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+            //$$     }
+            //$$ }
+            //#else
             if (depth instanceof GlTexture depthTexture) {
                 glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTexture.glId(), 0);
                 withDepth = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
@@ -147,6 +169,7 @@ final class GpuFrame implements AutoCloseable {
                     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
                 }
             }
+            //#endif
         } catch (Throwable ignored) {
             withDepth = false;
         }
@@ -171,8 +194,13 @@ final class GpuFrame implements AutoCloseable {
         glDisable(GL_POLYGON_OFFSET_FILL);
         glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
         glActiveTexture(GL_TEXTURE2);
+        //#if MC >= 260400
+        //$$ glBindTexture(GL_TEXTURE_2D, glTextureId(minecraft.gameRenderer.levelLightmap().texture()));
+        //$$ glBindSampler(2, glSamplerId(RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR)));
+        //#else
         glBindTexture(GL_TEXTURE_2D, ((GlTexture) minecraft.gameRenderer.levelLightmap().texture()).glId());
         glBindSampler(2, ((GlSampler) RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR)).getId());
+        //#endif
         var lighting = RenderSystem.getShaderLights();
         if (lighting != null) {
             glBindBufferRange(GL_UNIFORM_BUFFER, 3, ((CarbonBufferAccess) lighting.buffer()).carbon$handle(), lighting.offset(), lighting.length());
@@ -196,9 +224,51 @@ final class GpuFrame implements AutoCloseable {
     void bindTexture(int unit, Identifier id) {
         var texture = Minecraft.getInstance().getTextureManager().getTexture(id);
         glActiveTexture(GL_TEXTURE0 + unit);
+        //#if MC >= 260400
+        //$$ glBindTexture(GL_TEXTURE_2D, glTextureId(texture.textureView().texture()));
+        //$$ glBindSampler(unit, glSamplerId(texture.sampler()));
+        //#else
         glBindTexture(GL_TEXTURE_2D, ((GlTexture) texture.getTexture()).glId());
         glBindSampler(unit, ((GlSampler) texture.getSampler()).getId());
+        //#endif
     }
+
+    //#if MC >= 260400
+    //$$ private static volatile Method glTextureIdMethod;
+    //$$ private static volatile Method glSamplerIdMethod;
+    //$$
+    //$$ private static boolean isGlTexture(Object obj) {
+    //$$     return obj != null && obj.getClass().getName().equals("com.mojang.renderpearl.backend.opengl.GlTexture");
+    //$$ }
+    //$$
+    //$$ private static int glTextureId(Object texture) {
+    //$$     try {
+    //$$         Method m = glTextureIdMethod;
+    //$$         if (m == null) {
+    //$$             m = texture.getClass().getDeclaredMethod("glId");
+    //$$             m.setAccessible(true);
+    //$$             glTextureIdMethod = m;
+    //$$         }
+    //$$         return (int) m.invoke(texture);
+    //$$     } catch (ReflectiveOperationException e) {
+    //$$         throw new IllegalStateException("Failed to read GlTexture#glId", e);
+    //$$     }
+    //$$ }
+    //$$
+    //$$ private static int glSamplerId(Object sampler) {
+    //$$     try {
+    //$$         Method m = glSamplerIdMethod;
+    //$$         if (m == null) {
+    //$$             m = sampler.getClass().getDeclaredMethod("getId");
+    //$$             m.setAccessible(true);
+    //$$             glSamplerIdMethod = m;
+    //$$         }
+    //$$         return (int) m.invoke(sampler);
+    //$$     } catch (ReflectiveOperationException e) {
+    //$$         throw new IllegalStateException("Failed to read GlSampler#getId", e);
+    //$$     }
+    //$$ }
+    //#endif
 
     @Override
     public void close() {

@@ -33,7 +33,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class FirstPersonArmMixin {
 
     @Inject(
+            //#if MC >= 260400
+            //$$ method = "submitRightHand(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;ILnet/minecraft/resources/Identifier;Z)V",
+            //#else
             method = "renderRightHand(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;ILnet/minecraft/resources/Identifier;Z)V",
+            //#endif
             at = @At("HEAD"),
             cancellable = true)
     private void sfhplus$renderRightHand(PoseStack poseStack, SubmitNodeCollector collector, int light,
@@ -46,7 +50,11 @@ public abstract class FirstPersonArmMixin {
     }
 
     @Inject(
+            //#if MC >= 260400
+            //$$ method = "submitLeftHand(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;ILnet/minecraft/resources/Identifier;Z)V",
+            //#else
             method = "renderLeftHand(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;ILnet/minecraft/resources/Identifier;Z)V",
+            //#endif
             at = @At("HEAD"),
             cancellable = true)
     private void sfhplus$renderLeftHand(PoseStack poseStack, SubmitNodeCollector collector, int light,

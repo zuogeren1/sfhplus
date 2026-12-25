@@ -163,7 +163,11 @@ public class ModelRouletteScreen extends GenericScreen {
      * 默认的模糊 + 菜单底会把模型糊掉，所以这一层整块不画，只留 {@link RouletteTheme#VEIL} 的压暗。
      */
     @Override
+    //#if MC >= 260400
+    //$$ public void extractBackground(GuiGraphicsExtractor graphics) {}
+    //#else
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {}
+    //#endif
 
     @Override
     protected void init0() {

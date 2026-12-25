@@ -14,7 +14,11 @@ import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+//#if MC >= 260400
+//$$ import net.minecraft.client.gui.screens.social.EntityPortraitWidget;
+//#else
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+//#endif
 import net.minecraft.network.chat.Component;
 
 /**
@@ -138,7 +142,11 @@ public class ActionPreviewScreen extends GenericScreen {
 
     /** 世界留在背后：预览动作时要看得见角色本身，压暗交给 {@link #paint} 里那层 VEIL。 */
     @Override
+    //#if MC >= 260400
+    //$$ public void extractBackground(GuiGraphicsExtractor graphics) {}
+    //#else
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {}
+    //#endif
 
     @Override
     protected void refreshWidgets() {
@@ -382,10 +390,15 @@ public class ActionPreviewScreen extends GenericScreen {
             return;
         }
         int size = Math.max(8, Math.round(h * 0.45F));
+        //#if MC >= 260400
+        //$$ EntityPortraitWidget.extractEntityInInventoryFollowsMouse(
+        //$$         graphics, x, y, x + w, y + h, size, 0.0F, minecraft.player);
+        //#else
         int centerX = x + w / 2;
         int centerY = y + h / 2;
         InventoryScreen.extractEntityInInventoryFollowsMouse(
                 graphics, x, y, x + w, y + h, size, 0.0F, centerX, centerY, minecraft.player);
+        //#endif
     }
 
     /** 取底层 {@link GuiGraphicsExtractor}：{@link VDrawContext} 没暴露实例入口，push 后立刻 pop 保持栈平衡。 */

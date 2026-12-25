@@ -22,7 +22,11 @@ import me.zuogeren.slimefunhelperplus.ui.EfWidget;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
+//#if MC >= 260400
+//$$ import net.minecraft.client.gui.screens.social.EntityPortraitWidget;
+//#else
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+//#endif
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Pose;
@@ -238,7 +242,11 @@ public class ModelPickerScreen extends GenericScreen {
      * 压暗交给 {@link #paint} 里那层 VEIL，这里整块不画。
      */
     @Override
+    //#if MC >= 260400
+    //$$ public void extractBackground(GuiGraphicsExtractor graphics) {}
+    //#else
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {}
+    //#endif
 
     @Override
     protected void refreshWidgets() {
@@ -762,10 +770,15 @@ public class ModelPickerScreen extends GenericScreen {
             return;
         }
         int size = Math.max(8, Math.round(h * 0.45F));
+        //#if MC >= 260400
+        //$$ EntityPortraitWidget.extractEntityInInventoryFollowsMouse(
+        //$$         graphics, x, y, x + w, y + h, size, 0.0F, minecraft.player);
+        //#else
         int centerX = x + w / 2;
         int centerY = y + h / 2;
         InventoryScreen.extractEntityInInventoryFollowsMouse(
                 graphics, x, y, x + w, y + h, size, 0.0F, centerX, centerY, minecraft.player);
+        //#endif
     }
 
     /**

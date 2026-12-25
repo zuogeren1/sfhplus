@@ -5,7 +5,8 @@
  */
 package me.zuogeren.slimefunhelperplus.module.carbon.mixin;
 
-//#if MC >= 260300
+//#if MC >= 260400
+//#elseif MC >= 260300
 //$$ import com.mojang.renderpearl.backend.opengl.GlBuffer;
 //#else
 import com.mojang.blaze3d.opengl.GlBuffer;
@@ -14,7 +15,11 @@ import me.zuogeren.slimefunhelperplus.module.carbon.CarbonBufferAccess;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
+//#if MC >= 260400
+//$$ @Mixin(targets = "com.mojang.renderpearl.backend.opengl.GlBuffer")
+//#else
 @Mixin(GlBuffer.class)
+//#endif
 public interface GlBufferAccessor extends CarbonBufferAccess {
     @Override
     @Accessor("handle")

@@ -481,7 +481,7 @@ public final class MolangVariables {
                 // YSMBinding:97-98 读的都是 netHeadYaw / headPitch）：x 轴旋转是偏航、y 轴旋转是俯仰，
                 // 别按字面把 x 当俯仰。
                 case "ysm.head_yaw", "query.head_x_rotation" -> avatar == null ? Float.NaN
-                        : -Mth.clamp(Mth.wrapDegrees(avatar.yRot), -85.0F, 85.0F);
+                        : -Math.clamp(Mth.wrapDegrees(avatar.yRot), -85.0F, 85.0F);
                 case "ysm.head_pitch", "query.head_y_rotation" -> avatar == null ? Float.NaN : -avatar.xRot;
                 case "ysm.block_light" -> light(p, LightLayer.BLOCK);
                 case "ysm.sky_light" -> light(p, LightLayer.SKY);
@@ -801,15 +801,15 @@ public final class MolangVariables {
         float bodyRot = Mth.rotLerp(partial, p.yBodyRotO, p.yBodyRot);
         float sin = Mth.sin(bodyRot * 0.017453292F);
         float cos = -Mth.cos(bodyRot * 0.017453292F);
-        float flap = Mth.clamp((float) dy * 10.0F, -6.0F, 32.0F);
-        float lean = Mth.clamp((float) (dx * sin + dz * cos) * 100.0F, 0.0F, 150.0F);
+        float flap = Math.clamp((float) dy * 10.0F, -6.0F, 32.0F);
+        float lean = Math.clamp((float) (dx * sin + dz * cos) * 100.0F, 0.0F, 150.0F);
         // 走路摆动：SPM 的 fSin2 是「竖直位移 + 步幅正弦 × 上下颠簸幅度」
         flap += Mth.sin(state.getInterpolatedWalkDistance(partial) * 6.0F) * 32.0F
                 * state.getInterpolatedBob(partial);
         if (p.isCrouching()) {
             flap += 25.0F;
         }
-        return Mth.clamp((6.0F + lean / 2.0F + flap) / 108.0F, 0.0F, 1.0F);
+        return Math.clamp((6.0F + lean / 2.0F + flap) / 108.0F, 0.0F, 1.0F);
     }
 
     /** {@code ysm.elytra_rot_z}：鞘翅下摆的 Z 旋转，**度**（SPM {@code YSMBinding:374-376} 对 {@code getRotZ} 取 toDegrees）。 */

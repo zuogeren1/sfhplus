@@ -8,7 +8,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
 import me.zuogeren.slimefunhelperplus.module.custommodel.format.ysm.RawYsmModel;
 import net.minecraft.client.Minecraft;
+//#if MC >= 260400
+//$$ import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+//$$ import net.minecraft.client.renderer.texture.TextureResources;
+//#else
 import net.minecraft.client.renderer.texture.DynamicTexture;
+//#endif
 import net.minecraft.resources.Identifier;
 import rip.ysm.imagestream.avif.AvifDecoder;
 import rip.ysm.imagestream.webp.WebpDecoder;
@@ -43,6 +48,37 @@ public final class ModelTexture {
 
     /** 占位图边长：够看出「这张贴图没解出来」，又不占显存。 */
     private static final int PLACEHOLDER_SIZE = 16;
+
+    //#if MC >= 260400
+    //$$ private static final Map<Identifier, TextureResources> GPU_RESOURCES = new ConcurrentHashMap<>();
+    //$$ private static final Map<Identifier, Boolean> TRANSLUCENT_BY_ID = new ConcurrentHashMap<>();
+    //$$
+    //$$ public static boolean hasTranslucentPixels(Identifier id) {
+    //$$     return id != null && Boolean.TRUE.equals(TRANSLUCENT_BY_ID.get(id));
+    //$$ }
+    //$$
+    //$$ private static boolean scanTranslucentPixels(NativeImage image) {
+    //$$     int width = image.getWidth();
+    //$$     int height = image.getHeight();
+    //$$     for (int y = 0; y < height; y++) {
+    //$$         for (int x = 0; x < width; x++) {
+    //$$             int alpha = image.getPixel(x, y) >>> 24;
+    //$$             if (alpha != 0 && alpha != 255) {
+    //$$                 return true;
+    //$$             }
+    //$$         }
+    //$$     }
+    //$$     return false;
+    //$$ }
+    //$$
+    //$$ private static void releaseGpuResource(Identifier id) {
+    //$$     TRANSLUCENT_BY_ID.remove(id);
+    //$$     TextureResources res = GPU_RESOURCES.remove(id);
+    //$$     if (res != null) {
+    //$$         res.close();
+    //$$     }
+    //$$ }
+    //#endif
 
     private static volatile Identifier placeholder;
 
@@ -112,6 +148,9 @@ public final class ModelTexture {
             }
             try {
                 Minecraft.getInstance().getTextureManager().release(id);
+                //#if MC >= 260400
+                //$$ releaseGpuResource(id);
+                //#endif
             } catch (Throwable throwable) {
                 CustomModelModule.logDebug("[SFH+] 卡片贴图释放失败 key=" + key + ": " + throwable);
             }
@@ -142,6 +181,9 @@ public final class ModelTexture {
         }
         try {
             Minecraft.getInstance().getTextureManager().release(id);
+            //#if MC >= 260400
+            //$$ releaseGpuResource(id);
+            //#endif
         } catch (Throwable throwable) {
             CustomModelModule.logDebug("[SFH+] 贴图释放失败 key=" + key + ": " + throwable);
         }
@@ -199,9 +241,21 @@ public final class ModelTexture {
      */
     private static Identifier registerImage(NativeImage image, String key, String pathPrefix) {
         try {
-            DynamicTexture dynamic = new DynamicTexture(() -> "sfh-model-" + key, image);
             Identifier id = Identifier.fromNamespaceAndPath("slimefunhelperplus", pathPrefix + key);
+            //#if MC >= 260400
+            //$$ boolean translucent = scanTranslucentPixels(image);
+            //$$ TextureResources resources = TextureResources.from2dImage(() -> "sfh-model-" + key, image);
+            //$$ image.close();
+            //$$ Minecraft.getInstance().getTextureManager().registerProvider(id, new ExternalTextureProvider(resources));
+            //$$ TextureResources prev = GPU_RESOURCES.put(id, resources);
+            //$$ if (prev != null && prev != resources) {
+            //$$     prev.close();
+            //$$ }
+            //$$ TRANSLUCENT_BY_ID.put(id, translucent);
+            //#else
+            DynamicTexture dynamic = new DynamicTexture(() -> "sfh-model-" + key, image);
             Minecraft.getInstance().getTextureManager().register(id, dynamic);
+            //#endif
             return id;
         } catch (Throwable throwable) {
             CustomModelModule.logDebug("[SFH+] 贴图注册失败 key=" + key + ": " + throwable);

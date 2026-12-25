@@ -23,7 +23,11 @@ import me.zuogeren.slimefunhelperplus.module.custommodel.texture.ModelTexture;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+//#if MC >= 260400
+//$$ import me.zuogeren.slimefunhelperplus.module.custommodel.texture.ModelTexture;
+//#else
 import net.minecraft.client.renderer.texture.DynamicTexture;
+//#endif
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
@@ -2706,6 +2710,9 @@ public final class ModelRuntime {
         if (texture == null) {
             return false;
         }
+        //#if MC >= 260400
+        //$$ return ModelTexture.hasTranslucentPixels(texture);
+        //#else
         try {
             if (!(Minecraft.getInstance().getTextureManager().getTexture(texture) instanceof DynamicTexture dynamic)) {
                 return false;
@@ -2728,6 +2735,7 @@ public final class ModelRuntime {
             CustomModelModule.logDebug("[SFH+] 贴图 alpha 扫描失败，按不透明处理: " + texture + " " + failure);
         }
         return false;
+        //#endif
     }
 
     /** 这个模型有没有发光骨（骨名前缀 {@code ysmGlow}）；没有就不必提交第二趟。 */
@@ -2995,7 +3003,7 @@ public final class ModelRuntime {
         // 再减 bodyRot 会把它当成绝对角用，转过头时被 clamp 顶死，看起来就是「只有身体在转」。
         if (avatar != null) {
             float headX = (float) Math.toRadians(-avatar.xRot);
-            float headY = (float) Math.toRadians(-net.minecraft.util.Mth.clamp(
+            float headY = (float) Math.toRadians(-Math.clamp(
                     net.minecraft.util.Mth.wrapDegrees(avatar.yRot), -85.0F, 85.0F));
             for (int i = 0; i < bones.size(); i++) {
                 if (!isHeadBone(bones.get(i).name)) {

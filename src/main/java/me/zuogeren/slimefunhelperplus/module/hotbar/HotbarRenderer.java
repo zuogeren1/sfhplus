@@ -5,7 +5,15 @@ import net.minecraft.client.AttackIndicatorStatus;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+//#if MC >= 260400
+//$$ import net.minecraft.client.gui.GuiPipeline;
+//#elseif MC >= 260300
+//$$ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+//$$ import net.minecraft.client.renderer.RenderPipelines;
+//#else
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import net.minecraft.client.renderer.RenderPipelines;
+//#endif
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Inventory;
@@ -35,6 +43,11 @@ public final class HotbarRenderer {
     private static final int SLOT_STEP = 20;
     private static final int SLOTS_PER_BAR = 9;
     private static final int CENTER_HUD_HALF_WIDTH = 96;
+    //#if MC >= 260400
+    //$$ private static final GuiPipeline HOTBAR_PIPELINE = GuiPipeline.TEXTURED;
+    //#else
+    private static final RenderPipeline HOTBAR_PIPELINE = RenderPipelines.GUI_TEXTURED;
+    //#endif
 
     private HotbarRenderer() {}
 
@@ -156,10 +169,10 @@ public final class HotbarRenderer {
         for (int rowIdx = 0; rowIdx < displayed.size(); rowIdx++) {
             int barTop = bottomBarTop - rowIdx * rowStep;
             graphics.blitSprite(
-                    RenderPipelines.GUI_TEXTURED, HOTBAR_SPRITE, barLeft, barTop, VANILLA_HOTBAR_WIDTH, HOTBAR_HEIGHT);
+                    HOTBAR_PIPELINE, HOTBAR_SPRITE, barLeft, barTop, VANILLA_HOTBAR_WIDTH, HOTBAR_HEIGHT);
             if (displayed.get(rowIdx) == selectedRow) {
                 graphics.blitSprite(
-                        RenderPipelines.GUI_TEXTURED,
+                        HOTBAR_PIPELINE,
                         HOTBAR_SELECTION_SPRITE,
                         barLeft - 1 + selectedCol * SLOT_STEP,
                         barTop - 1,
@@ -205,11 +218,11 @@ public final class HotbarRenderer {
 
         if (totalBars == 1) {
             graphics.blitSprite(
-                    RenderPipelines.GUI_TEXTURED, HOTBAR_SPRITE, barLeft, barTop, VANILLA_HOTBAR_WIDTH, HOTBAR_HEIGHT);
+                    HOTBAR_PIPELINE, HOTBAR_SPRITE, barLeft, barTop, VANILLA_HOTBAR_WIDTH, HOTBAR_HEIGHT);
         } else {
             // 按原版 182x22 切片无缝拼接成一整条超长快捷栏：左 1px 边框 + N*9 个 20px 格槽 + 右 1px 边框
             graphics.blitSprite(
-                    RenderPipelines.GUI_TEXTURED,
+                    HOTBAR_PIPELINE,
                     HOTBAR_SPRITE,
                     VANILLA_HOTBAR_WIDTH,
                     HOTBAR_HEIGHT,
@@ -222,7 +235,7 @@ public final class HotbarRenderer {
             for (int s = 0; s < totalSlots; s++) {
                 int sliceTexX = 1 + (s % SLOTS_PER_BAR) * SLOT_STEP;
                 graphics.blitSprite(
-                        RenderPipelines.GUI_TEXTURED,
+                        HOTBAR_PIPELINE,
                         HOTBAR_SPRITE,
                         VANILLA_HOTBAR_WIDTH,
                         HOTBAR_HEIGHT,
@@ -234,7 +247,7 @@ public final class HotbarRenderer {
                         HOTBAR_HEIGHT);
             }
             graphics.blitSprite(
-                    RenderPipelines.GUI_TEXTURED,
+                    HOTBAR_PIPELINE,
                     HOTBAR_SPRITE,
                     VANILLA_HOTBAR_WIDTH,
                     HOTBAR_HEIGHT,
@@ -249,7 +262,7 @@ public final class HotbarRenderer {
         int selectedRowIdx = Math.max(0, displayed.indexOf(selectedRow));
         int selectedFlat = selectedRowIdx * SLOTS_PER_BAR + selectedCol;
         graphics.blitSprite(
-                RenderPipelines.GUI_TEXTURED,
+                HOTBAR_PIPELINE,
                 HOTBAR_SELECTION_SPRITE,
                 barLeft - 1 + selectedFlat * SLOT_STEP,
                 barTop - 1,
@@ -285,9 +298,9 @@ public final class HotbarRenderer {
             int barTop) {
         if (!offhand.isEmpty()) {
             if (offhandArm == HumanoidArm.LEFT) {
-                graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR_OFFHAND_LEFT_SPRITE, barLeft - 29, barTop - 1, 29, 24);
+                graphics.blitSprite(HOTBAR_PIPELINE, HOTBAR_OFFHAND_LEFT_SPRITE, barLeft - 29, barTop - 1, 29, 24);
             } else {
-                graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR_OFFHAND_RIGHT_SPRITE, barRight, barTop - 1, 29, 24);
+                graphics.blitSprite(HOTBAR_PIPELINE, HOTBAR_OFFHAND_RIGHT_SPRITE, barRight, barTop - 1, 29, 24);
             }
         }
         if (mc.options.attackIndicator().get() == AttackIndicatorStatus.HOTBAR) {
@@ -297,9 +310,9 @@ public final class HotbarRenderer {
                 int x = offhandArm == HumanoidArm.RIGHT ? barLeft - 22 : barRight + 6;
                 int progress = (int) (attackStrengthScale * 19.0F);
                 graphics.blitSprite(
-                        RenderPipelines.GUI_TEXTURED, HOTBAR_ATTACK_INDICATOR_BACKGROUND_SPRITE, x, y, 18, 18);
+                        HOTBAR_PIPELINE, HOTBAR_ATTACK_INDICATOR_BACKGROUND_SPRITE, x, y, 18, 18);
                 graphics.blitSprite(
-                        RenderPipelines.GUI_TEXTURED,
+                        HOTBAR_PIPELINE,
                         HOTBAR_ATTACK_INDICATOR_PROGRESS_SPRITE,
                         18,
                         18,

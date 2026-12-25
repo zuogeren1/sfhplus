@@ -117,6 +117,14 @@ public final class CarbonRenderer {
             }
             checked = true;
             try {
+                //#if MC >= 260400
+                //$$ // 26.4 默认后端为 Vulkan，Carbon 依赖 GL33 原生接口，非 OpenGL 后端直接安全降级
+                //$$ var device = com.mojang.blaze3d.systems.RenderSystem.getDevice();
+                //$$ if (device == null || !device.getClass().getName().contains(".opengl.")) {
+                //$$     available = false;
+                //$$     return false;
+                //$$ }
+                //#endif
                 var capabilities = GL.getCapabilities();
                 available = capabilities.OpenGL33;
             } catch (Throwable exception) {
