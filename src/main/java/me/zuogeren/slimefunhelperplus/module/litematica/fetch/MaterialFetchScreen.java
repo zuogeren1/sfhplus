@@ -54,24 +54,29 @@ public class MaterialFetchScreen extends GenericScreen {
     private static final int PANEL_H = 276;
     private static final int VEIL = 0x90000000;
 
+    private static final int TOP_BAR_Y = -22;
+    private static final int TOP_BAR_H = 18;
+    private static final int MODE_BTN_X = 0;
+    private static final int MODE_BTN_W = 68;
+    private static final int SCAN_BTN_X = 72;
+    private static final int SCAN_BTN_W = 94;
+    private static final int SHULKER_BTN_X = 170;
+    private static final int SHULKER_BTN_W = 114;
+    private static final int SHOP_BTN_X = 288;
+    private static final int SHOP_BTN_W = 68;
+
     private static final int TOOLBAR_Y = 28;
     private static final int TOOL_H = 18;
     private static final int SEARCH_X = 10;
-    private static final int SEARCH_W = 66;
-    private static final int RADIUS_LABEL_X = 80;
-    private static final int RADIUS_BOX_X = 102;
-    private static final int RADIUS_BOX_W = 36;
-    private static final int SEL_ALL_X = 142;
-    private static final int SEL_NONE_X = 172;
-    private static final int SEL_BTN_W = 28;
-    private static final int MISSING_BTN_X = 203;
-    private static final int MISSING_BTN_W = 44;
-    private static final int MODE_BTN_X = 250;
-    private static final int MODE_BTN_W = 54;
-    private static final int SCAN_BTN_X = 307;
-    private static final int SCAN_BTN_W = 82;
-    private static final int SHOP_BTN_X = 392;
-    private static final int SHOP_BTN_W = 58;
+    private static final int SEARCH_W = 166;
+    private static final int RADIUS_LABEL_X = 184;
+    private static final int RADIUS_BOX_X = 208;
+    private static final int RADIUS_BOX_W = 50;
+    private static final int SEL_ALL_X = 268;
+    private static final int SEL_NONE_X = 322;
+    private static final int SEL_BTN_W = 48;
+    private static final int MISSING_BTN_X = 376;
+    private static final int MISSING_BTN_W = 74;
 
     private static final int STATUS_Y = 50;
     private static final int LIST_X = 10;
@@ -116,6 +121,9 @@ public class MaterialFetchScreen extends GenericScreen {
     }
 
     private record VisibleSlot(int index, DisplayEntry entry, int relY, int height) {}
+
+    private record ShulkerEstimate(
+            int selectedSlots, int selectedBoxes, int allSlots, int allBoxes, int deficit) {}
 
     private static final int FOOTER_Y = 242;
     private static final int EXPORT_BTN_X = 256;
@@ -177,7 +185,7 @@ public class MaterialFetchScreen extends GenericScreen {
         this.x = 0;
         this.y = 0;
         this.panelX = Math.max(0, (this.width - PANEL_W) / 2);
-        this.panelY = Math.max(0, (this.height - PANEL_H) / 2);
+        this.panelY = Math.max(24, (this.height - PANEL_H) / 2);
     }
 
     @Override
@@ -511,9 +519,27 @@ public class MaterialFetchScreen extends GenericScreen {
                 "直取 %d · 可合成 %d · 缺料 %d · 空盒 %d", directCount, craftCount, missingCount, emptyShulkerCount);
         EfCanvas.text(ctx, topSummary, px + PANEL_W - 10 - EfCanvas.textWidth(topSummary), py + 10, pal.ink2());
 
-        // 工具栏输入框与按钮
+        // 面板上方外部快捷按钮条（模仿 QuickButton，减轻面板内部拥挤）
         int relX = mouseX - px;
         int relY = mouseY - py;
+        LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
+        boolean tpMode = mod != null && mod.fetchTravelMode.get() == FetchTravelMode.TELEPORT_THEN_BARITONE;
+        drawQuickBtn(ctx, px + MODE_BTN_X, py + TOP_BAR_Y, MODE_BTN_W, TOP_BAR_H, tpMode ? "传送优先" : "寻路模式", tpMode,
+                inRect(relX, relY, MODE_BTN_X, TOP_BAR_Y, MODE_BTN_W, TOP_BAR_H));
+        String scanLabel = unrecordedInRadius > 0 ? "扫描未记(" + unrecordedInRadius + ")" : "重新扫盒";
+        drawQuickBtn(ctx, px + SCAN_BTN_X, py + TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H, scanLabel, unrecordedInRadius > 0,
+                inRect(relX, relY, SCAN_BTN_X, TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H));
+        ShulkerEstimate boxEst = computeShulkerEstimate();
+        boolean shulkerOn = mod != null && mod.fetchAutoPackEmptyShulker.get();
+        String shulkerTxt = shulkerOn
+                ? "潜影盒:开 空" + emptyShulkerCount + "/需" + boxEst.selectedBoxes()
+                : "潜影盒:关(需" + boxEst.selectedBoxes() + "盒)";
+        drawQuickBtn(ctx, px + SHULKER_BTN_X, py + TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H, shulkerTxt, shulkerOn,
+                inRect(relX, relY, SHULKER_BTN_X, TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H));
+        drawQuickBtn(ctx, px + SHOP_BTN_X, py + TOP_BAR_Y, SHOP_BTN_W, TOP_BAR_H, "商店补全", false,
+                inRect(relX, relY, SHOP_BTN_X, TOP_BAR_Y, SHOP_BTN_W, TOP_BAR_H));
+
+        // 工具栏输入框与筛选/勾选按钮
         EfCanvas.fill(ctx, px + SEARCH_X, py + TOOLBAR_Y, SEARCH_W, TOOL_H, 0xFF151518);
         EfCanvas.text(ctx, "半径", px + RADIUS_LABEL_X, py + TOOLBAR_Y + 5, pal.ink2());
         EfCanvas.fill(ctx, px + RADIUS_BOX_X, py + TOOLBAR_Y, RADIUS_BOX_W, TOOL_H, 0xFF151518);
@@ -525,18 +551,7 @@ public class MaterialFetchScreen extends GenericScreen {
         drawBtn(ctx, px + MISSING_BTN_X, py + TOOLBAR_Y, MISSING_BTN_W, TOOL_H, "仅缺失", onlyMissingMaterials,
                 inRect(relX, relY, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H));
 
-        LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
-        boolean tpMode = mod != null && mod.fetchTravelMode.get() == FetchTravelMode.TELEPORT_THEN_BARITONE;
-        drawBtn(ctx, px + MODE_BTN_X, py + TOOLBAR_Y, MODE_BTN_W, TOOL_H, tpMode ? "传送优先" : "寻路模式", tpMode,
-                inRect(relX, relY, MODE_BTN_X, TOOLBAR_Y, MODE_BTN_W, TOOL_H));
-
-        String scanLabel = unrecordedInRadius > 0 ? "扫描未记(" + unrecordedInRadius + ")" : "重新扫盒";
-        drawBtn(ctx, px + SCAN_BTN_X, py + TOOLBAR_Y, SCAN_BTN_W, TOOL_H, scanLabel, unrecordedInRadius > 0,
-                inRect(relX, relY, SCAN_BTN_X, TOOLBAR_Y, SCAN_BTN_W, TOOL_H));
-        drawBtn(ctx, px + SHOP_BTN_X, py + TOOLBAR_Y, SHOP_BTN_W, TOOL_H, "商店补全", false,
-                inRect(relX, relY, SHOP_BTN_X, TOOLBAR_Y, SHOP_BTN_W, TOOL_H));
-
-        // 状态与锁定圆心提示条
+        // 状态与锁定圆心提示条（完整宽度）
         String statusText = buildStatusLine(mod);
         EfCanvas.text(ctx, trimToWidth(statusText, LIST_W), px + LIST_X, py + STATUS_Y + 2, pal.ink2());
 
@@ -727,6 +742,21 @@ public class MaterialFetchScreen extends GenericScreen {
         EfCanvas.text(ctx, drawn, x + (w - EfCanvas.textWidth(drawn)) / 2, y + (h - 8) / 2, fg);
     }
 
+    private void drawQuickBtn(VDrawContext ctx, int x, int y, int w, int h, String label, boolean active, boolean hovered) {
+        int bg = active
+                ? (hovered ? 0xE04A602C : 0xC02F3D1E)
+                : (hovered ? 0xD034343B : 0xB818181E);
+        int border = active ? pal.signal() : (hovered ? 0xC0FFFFFF : 0x70CCCCCC);
+        int fg = active ? pal.signal() : (hovered ? 0xFFFFFFFF : pal.ink());
+        EfCanvas.fill(ctx, x, y, w, h, bg);
+        EfCanvas.fill(ctx, x, y, w, 1, border);
+        EfCanvas.fill(ctx, x, y + h - 1, w, 1, border);
+        EfCanvas.fill(ctx, x, y, 1, h, border);
+        EfCanvas.fill(ctx, x + w - 1, y, 1, h, border);
+        String drawn = trimToWidth(label, Math.max(8, w - 6));
+        EfCanvas.text(ctx, drawn, x + (w - EfCanvas.textWidth(drawn)) / 2, y + (h - 8) / 2, fg);
+    }
+
     private void paintMissingSummaryRow(VDrawContext ctx, int px, int py, int relX, int relY, VisibleSlot slot) {
         MissingMaterialSummary summary = slot.entry().missingSummary();
         if (summary == null) {
@@ -771,7 +801,65 @@ public class MaterialFetchScreen extends GenericScreen {
         EfCanvas.text(ctx, bottomRight, rx + LIST_W - 14 - EfCanvas.textWidth(bottomRight), ry + 16, 0xFFD46A6A);
     }
 
+    private ShulkerEstimate computeShulkerEstimate() {
+        int selSlots = 0;
+        int allSlots = 0;
+        for (PlanRow row : allRows) {
+            if (row.kind == PlanRowKind.MISSING || row.fetchAmount <= 0) {
+                continue;
+            }
+            if (ShopShulkerPacker.isShulkerBox(row.sample)) {
+                continue;
+            }
+            int maxStack = Math.max(1, row.sample.getMaxStackSize());
+            int count = (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE && row.craftPlan != null)
+                    ? Math.max(row.fetchAmount, row.craftPlan.expectedProduced())
+                    : row.fetchAmount;
+            int slots = (count + maxStack - 1) / maxStack;
+            allSlots += slots;
+            if (row.selected) {
+                selSlots += slots;
+            }
+        }
+        int selBoxes = selSlots <= 0 ? 0 : (selSlots + 26) / 27;
+        int allBoxes = allSlots <= 0 ? 0 : (allSlots + 26) / 27;
+        int deficit = Math.max(0, selBoxes - emptyShulkerCount);
+        return new ShulkerEstimate(selSlots, selBoxes, allSlots, allBoxes, deficit);
+    }
+
     private void paintTooltip(VDrawContext ctx, int mouseX, int mouseY, int relX, int relY) {
+        if (inRect(relX, relY, SHULKER_BTN_X, TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H)) {
+            LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
+            boolean shulkerOn = mod != null && mod.fetchAutoPackEmptyShulker.get();
+            boolean quickOn = mod != null && mod.fetchQuickShulkerEnabled.get();
+            ShulkerEstimate est = computeShulkerEstimate();
+            List<Component> lines = new ArrayList<>();
+            lines.add(Component.literal("§f空潜影盒自动装箱（当前设置: " + (shulkerOn ? "§a开启" : "§7关闭") + "§f）"));
+            lines.add(Component.literal("§7开启后收集/合成途中背包将满时，自动将材料装入§b空潜影盒§7并继续。"));
+            lines.add(Component.literal(
+                    quickOn ? "§7当前优先使用快捷潜影盒开盒（失败自动回退放地开盒）。" : "§7当前使用放地开盒后挖回模式。"));
+            lines.add(Component.literal(
+                    "§e当前勾选估算: §f"
+                            + est.selectedSlots()
+                            + " 格 §7→ 约需 §b"
+                            + est.selectedBoxes()
+                            + " 个§7潜影盒（全清单共约 "
+                            + est.allBoxes()
+                            + " 个）"));
+            if (est.deficit() > 0) {
+                lines.add(Component.literal(
+                        "§a背包空潜影盒: §f"
+                                + emptyShulkerCount
+                                + " 个 §7| §e还差 §f"
+                                + est.deficit()
+                                + " 个§e才能装全"));
+                lines.add(Component.literal("§7请在背包放入足够空盒，或开启自动卸货容器。"));
+            } else {
+                lines.add(Component.literal("§a背包空潜影盒: §f" + emptyShulkerCount + " 个（已足够装下当前勾选项）"));
+            }
+            ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
+            return;
+        }
         if (inRect(relX, relY, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H)) {
             List<Component> lines = new ArrayList<>();
             lines.add(Component.literal(
@@ -850,7 +938,43 @@ public class MaterialFetchScreen extends GenericScreen {
         }
         int rx = (int) Math.floor(mouseX) - panelX;
         int ry = (int) Math.floor(mouseY) - panelY;
-        if (rx < 0 || rx >= PANEL_W || ry < 0 || ry >= PANEL_H) {
+        if (rx < 0 || rx >= PANEL_W || ry < TOP_BAR_Y || ry >= PANEL_H) {
+            return false;
+        }
+        if (inRect(rx, ry, MODE_BTN_X, TOP_BAR_Y, MODE_BTN_W, TOP_BAR_H)) {
+            LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
+            if (mod != null) {
+                FetchTravelMode next = mod.fetchTravelMode.get() == FetchTravelMode.BARITONE
+                        ? FetchTravelMode.TELEPORT_THEN_BARITONE
+                        : FetchTravelMode.BARITONE;
+                mod.fetchTravelMode.set(next);
+            }
+            return true;
+        }
+        if (inRect(rx, ry, SCAN_BTN_X, TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H)) {
+            LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
+            if (mod != null && mod.ensureEnabledWithHint()) {
+                boolean includeAll = unrecordedInRadius == 0;
+                if (mod.getFetchEngine().startScan(radiusValue, includeAll)) {
+                    ClientUtils.setScreen(Minecraft.getInstance(), null);
+                }
+            }
+            return true;
+        }
+        if (inRect(rx, ry, SHULKER_BTN_X, TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H)) {
+            LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
+            if (mod != null) {
+                mod.fetchAutoPackEmptyShulker.set(!mod.fetchAutoPackEmptyShulker.get());
+            }
+            return true;
+        }
+        if (inRect(rx, ry, SHOP_BTN_X, TOP_BAR_Y, SHOP_BTN_W, TOP_BAR_H)) {
+            ClientUtils.setScreen(
+                    Minecraft.getInstance(),
+                    new LitematicaMaterialBuyScreen(this, this.materialList));
+            return true;
+        }
+        if (ry < 0) {
             return false;
         }
         if (inRect(rx, ry, SEL_ALL_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H)) {
@@ -879,32 +1003,6 @@ public class MaterialFetchScreen extends GenericScreen {
             scrollOffset = 0;
             rebuildDisplayEntries();
             syncRowQtyBoxes();
-            return true;
-        }
-        if (inRect(rx, ry, MODE_BTN_X, TOOLBAR_Y, MODE_BTN_W, TOOL_H)) {
-            LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
-            if (mod != null) {
-                FetchTravelMode next = mod.fetchTravelMode.get() == FetchTravelMode.BARITONE
-                        ? FetchTravelMode.TELEPORT_THEN_BARITONE
-                        : FetchTravelMode.BARITONE;
-                mod.fetchTravelMode.set(next);
-            }
-            return true;
-        }
-        if (inRect(rx, ry, SCAN_BTN_X, TOOLBAR_Y, SCAN_BTN_W, TOOL_H)) {
-            LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
-            if (mod != null && mod.ensureEnabledWithHint()) {
-                boolean includeAll = unrecordedInRadius == 0;
-                if (mod.getFetchEngine().startScan(radiusValue, includeAll)) {
-                    ClientUtils.setScreen(Minecraft.getInstance(), null);
-                }
-            }
-            return true;
-        }
-        if (inRect(rx, ry, SHOP_BTN_X, TOOLBAR_Y, SHOP_BTN_W, TOOL_H)) {
-            ClientUtils.setScreen(
-                    Minecraft.getInstance(),
-                    new LitematicaMaterialBuyScreen(this, this.materialList));
             return true;
         }
         if (inRect(rx, ry, START_BTN_X, FOOTER_Y, START_BTN_W, FOOTER_BTN_H)) {

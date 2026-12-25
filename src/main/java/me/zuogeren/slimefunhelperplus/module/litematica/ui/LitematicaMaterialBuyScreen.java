@@ -62,23 +62,26 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     private static final int PANEL_H = 276;
     private static final int VEIL = 0x90000000;
 
+    private static final int TOP_BAR_Y = -22;
+    private static final int TOP_BAR_H = 18;
+    private static final int SHULKER_BTN_X = 0;
+    private static final int SHULKER_BTN_W = 114;
+    private static final int EXCLUDE_BTN_X = 118;
+    private static final int EXCLUDE_BTN_W = 68;
+    private static final int PROBE_BTN_X = 190;
+    private static final int PROBE_BTN_W = 72;
+    private static final int SCAN_BTN_X = 266;
+    private static final int SCAN_BTN_W = 68;
+
     private static final int SEARCH_X = 10;
     private static final int TOOLBAR_Y = 30;
-    private static final int SEARCH_W = 70;
+    private static final int SEARCH_W = 230;
     private static final int TOOL_H = 18;
-    private static final int SEL_ALL_X = 83;
-    private static final int SEL_NONE_X = 112;
-    private static final int SEL_BTN_W = 26;
-    private static final int MISSING_BTN_X = 141;
-    private static final int MISSING_BTN_W = 44;
-    private static final int SHULKER_BTN_X = 188;
-    private static final int SHULKER_BTN_W = 98;
-    private static final int EXCLUDE_BTN_X = 289;
-    private static final int EXCLUDE_BTN_W = 50;
-    private static final int PROBE_BTN_X = 342;
-    private static final int PROBE_BTN_W = 54;
-    private static final int SCAN_BTN_X = 399;
-    private static final int SCAN_BTN_W = 51;
+    private static final int SEL_ALL_X = 248;
+    private static final int SEL_NONE_X = 310;
+    private static final int SEL_BTN_W = 56;
+    private static final int MISSING_BTN_X = 376;
+    private static final int MISSING_BTN_W = 74;
 
     private static final int LIST_X = 10;
     private static final int LIST_Y = 54;
@@ -291,7 +294,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         this.x = 0;
         this.y = 0;
         this.panelX = Math.max(0, (this.width - PANEL_W) / 2);
-        this.panelY = Math.max(0, (this.height - PANEL_H) / 2);
+        this.panelY = Math.max(24, (this.height - PANEL_H) / 2);
     }
 
     @Override
@@ -842,6 +845,27 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
 
         int relX = mouseX - px;
         int relY = mouseY - py;
+        // 面板上方外部快捷按钮条（模仿 QuickButton，减轻面板内部拥挤）
+        boolean shulkerOn = ShopHelperModule.INSTANCE != null && ShopHelperModule.INSTANCE.autoPackShulker.get();
+        String shulkerTxt = shulkerOn
+                ? "潜影盒:开 空" + emptyShulkerCount + "/需" + selectedBoxesNeeded
+                : "潜影盒:关(需" + selectedBoxesNeeded + "盒)";
+        paintQuickButton(
+                ctx, px + SHULKER_BTN_X, py + TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H, shulkerTxt, shulkerOn,
+                inside(relX, relY, SHULKER_BTN_X, TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H));
+        String excludeTxt = scannedChestContainerCount > 0 ? "已排箱物" : "扫箱排除";
+        paintQuickButton(
+                ctx, px + EXCLUDE_BTN_X, py + TOP_BAR_Y, EXCLUDE_BTN_W, TOP_BAR_H, excludeTxt,
+                scannedChestContainerCount > 0,
+                inside(relX, relY, EXCLUDE_BTN_X, TOP_BAR_Y, EXCLUDE_BTN_W, TOP_BAR_H));
+        String probeTxt = unpricedProbeCount > 0 ? "查价(" + unpricedProbeCount + ")" : "一键查价";
+        paintQuickButton(
+                ctx, px + PROBE_BTN_X, py + TOP_BAR_Y, PROBE_BTN_W, TOP_BAR_H, probeTxt, false,
+                inside(relX, relY, PROBE_BTN_X, TOP_BAR_Y, PROBE_BTN_W, TOP_BAR_H));
+        paintQuickButton(
+                ctx, px + SCAN_BTN_X, py + TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H, "扫描商店", false,
+                inside(relX, relY, SCAN_BTN_X, TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H));
+
         EfCanvas.cutFill(
                 ctx,
                 px + SEARCH_X,
@@ -855,31 +879,11 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 ctx, px + SEL_ALL_X, py + TOOLBAR_Y, SEL_BTN_W, TOOL_H, "全选", false,
                 inside(relX, relY, SEL_ALL_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H));
         paintToolbarButton(
-                ctx, px + SEL_NONE_X, py + TOOLBAR_Y, SEL_BTN_W, TOOL_H, "全不", false,
-                inside(relX, relY, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H));
+                ctx, px + SEL_NONE_X, py + TOOLBAR_Y, SEL_BTN_W + 4, TOOL_H, "全不选", false,
+                inside(relX, relY, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W + 4, TOOL_H));
         paintToolbarButton(
                 ctx, px + MISSING_BTN_X, py + TOOLBAR_Y, MISSING_BTN_W, TOOL_H, "仅缺失", onlyMissingMaterials,
                 inside(relX, relY, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H));
-
-        boolean shulkerOn = ShopHelperModule.INSTANCE != null && ShopHelperModule.INSTANCE.autoPackShulker.get();
-        String shulkerTxt = shulkerOn
-                ? "潜影盒:开 空" + emptyShulkerCount + "/需" + selectedBoxesNeeded
-                : "潜影盒:关(需" + selectedBoxesNeeded + "盒)";
-        paintToolbarButton(
-                ctx, px + SHULKER_BTN_X, py + TOOLBAR_Y, SHULKER_BTN_W, TOOL_H, shulkerTxt, shulkerOn,
-                inside(relX, relY, SHULKER_BTN_X, TOOLBAR_Y, SHULKER_BTN_W, TOOL_H));
-        String excludeTxt = scannedChestContainerCount > 0 ? "已排箱物" : "扫箱排除";
-        paintToolbarButton(
-                ctx, px + EXCLUDE_BTN_X, py + TOOLBAR_Y, EXCLUDE_BTN_W, TOOL_H, excludeTxt,
-                scannedChestContainerCount > 0,
-                inside(relX, relY, EXCLUDE_BTN_X, TOOLBAR_Y, EXCLUDE_BTN_W, TOOL_H));
-        String probeTxt = unpricedProbeCount > 0 ? "查价(" + unpricedProbeCount + ")" : "一键查价";
-        paintToolbarButton(
-                ctx, px + PROBE_BTN_X, py + TOOLBAR_Y, PROBE_BTN_W, TOOL_H, probeTxt, false,
-                inside(relX, relY, PROBE_BTN_X, TOOLBAR_Y, PROBE_BTN_W, TOOL_H));
-        paintToolbarButton(
-                ctx, px + SCAN_BTN_X, py + TOOLBAR_Y, SCAN_BTN_W, TOOL_H, "扫描商店", false,
-                inside(relX, relY, SCAN_BTN_X, TOOLBAR_Y, SCAN_BTN_W, TOOL_H));
 
         paintList(ctx, px, py, relX, relY);
         paintFooter(ctx, px, py, relX, relY);
@@ -1400,7 +1404,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
             return;
         }
-        if (inside(relX, relY, SHULKER_BTN_X, TOOLBAR_Y, SHULKER_BTN_W, TOOL_H)) {
+        if (inside(relX, relY, SHULKER_BTN_X, TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H)) {
             boolean shulkerOn = ShopHelperModule.INSTANCE != null && ShopHelperModule.INSTANCE.autoPackShulker.get();
             List<Component> lines = new ArrayList<>();
             lines.add(Component.literal("§f空潜影盒暂存（全局设置: " + (shulkerOn ? "§a开启" : "§7关闭") + "§f）"));
@@ -1448,7 +1452,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
             return;
         }
-        if (inside(relX, relY, EXCLUDE_BTN_X, TOOLBAR_Y, EXCLUDE_BTN_W, TOOL_H)) {
+        if (inside(relX, relY, EXCLUDE_BTN_X, TOP_BAR_Y, EXCLUDE_BTN_W, TOP_BAR_H)) {
             List<Component> lines = new ArrayList<>();
             lines.add(Component.literal("§f扫箱排除（断点续购）"));
             lines.add(Component.literal("§7静默读取周围 6 格内的箱子、大箱子、木桶与地上潜影盒"));
@@ -1478,7 +1482,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
             return;
         }
-        if (inside(relX, relY, PROBE_BTN_X, TOOLBAR_Y, PROBE_BTN_W, TOOL_H)) {
+        if (inside(relX, relY, PROBE_BTN_X, TOP_BAR_Y, PROBE_BTN_W, TOP_BAR_H)) {
             List<Component> lines = new ArrayList<>();
             lines.add(Component.literal("§f一键静默查价"));
             lines.add(Component.literal("§7自动按页依次点开对应商店交易窗口抓取买价，完成后返回本界面。"));
@@ -1693,42 +1697,32 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         EfCanvas.text(ctx, drawn, x + (w - EfCanvas.textWidth(drawn)) / 2, y + (h - 8) / 2, fg);
     }
 
+    private void paintQuickButton(
+            VDrawContext ctx, int x, int y, int w, int h, String label, boolean active, boolean hovered) {
+        int bg = active
+                ? (hovered ? 0xE04A602C : 0xC02F3D1E)
+                : (hovered ? 0xD034343B : 0xB818181E);
+        int border = active ? pal.signal() : (hovered ? 0xC0FFFFFF : 0x70CCCCCC);
+        int fg = active ? pal.signal() : (hovered ? 0xFFFFFFFF : pal.ink());
+        EfCanvas.fill(ctx, x, y, w, h, bg);
+        EfCanvas.fill(ctx, x, y, w, 1, border);
+        EfCanvas.fill(ctx, x, y + h - 1, w, 1, border);
+        EfCanvas.fill(ctx, x, y, 1, h, border);
+        EfCanvas.fill(ctx, x + w - 1, y, 1, h, border);
+        String drawn = trimToWidth(label, Math.max(8, w - 6));
+        EfCanvas.text(ctx, drawn, x + (w - EfCanvas.textWidth(drawn)) / 2, y + (h - 8) / 2, fg);
+    }
+
     private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
         if (button != 0) {
             return false;
         }
         int rx = (int) Math.floor(mouseX) - panelX;
         int ry = (int) Math.floor(mouseY) - panelY;
-        if (rx < 0 || ry < 0 || rx >= PANEL_W || ry >= PANEL_H) {
+        if (rx < 0 || ry < TOP_BAR_Y || rx >= PANEL_W || ry >= PANEL_H) {
             return false;
         }
-        if (inside(rx, ry, SEARCH_X, TOOLBAR_Y, SEARCH_W, TOOL_H)) {
-            return false;
-        }
-        if (inside(rx, ry, SEL_ALL_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H)) {
-            for (MaterialRow row : filteredRows) {
-                if (row.kind != RowKind.UNAVAILABLE && row.buyAmount > 0) {
-                    row.selected = true;
-                }
-            }
-            recomputeAllocations();
-            return true;
-        }
-        if (inside(rx, ry, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H)) {
-            for (MaterialRow row : filteredRows) {
-                row.selected = false;
-            }
-            recomputeAllocations();
-            return true;
-        }
-        if (inside(rx, ry, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H)) {
-            onlyMissingMaterials = !onlyMissingMaterials;
-            scrollOffset = 0;
-            rebuildDisplayEntries();
-            syncRowQtyBoxes();
-            return true;
-        }
-        if (inside(rx, ry, SHULKER_BTN_X, TOOLBAR_Y, SHULKER_BTN_W, TOOL_H)) {
+        if (inside(rx, ry, SHULKER_BTN_X, TOP_BAR_Y, SHULKER_BTN_W, TOP_BAR_H)) {
             if (ShopHelperModule.INSTANCE != null) {
                 ShopHelperModule.INSTANCE.autoPackShulker.set(
                         !ShopHelperModule.INSTANCE.autoPackShulker.get());
@@ -1736,15 +1730,15 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             }
             return true;
         }
-        if (inside(rx, ry, EXCLUDE_BTN_X, TOOLBAR_Y, EXCLUDE_BTN_W, TOOL_H)) {
+        if (inside(rx, ry, EXCLUDE_BTN_X, TOP_BAR_Y, EXCLUDE_BTN_W, TOP_BAR_H)) {
             startScanNearbyChests();
             return true;
         }
-        if (inside(rx, ry, PROBE_BTN_X, TOOLBAR_Y, PROBE_BTN_W, TOOL_H)) {
+        if (inside(rx, ry, PROBE_BTN_X, TOP_BAR_Y, PROBE_BTN_W, TOP_BAR_H)) {
             startOneClickPriceProbe();
             return true;
         }
-        if (inside(rx, ry, SCAN_BTN_X, TOOLBAR_Y, SCAN_BTN_W, TOOL_H)) {
+        if (inside(rx, ry, SCAN_BTN_X, TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H)) {
             ShopHelperModule mod = ShopHelperModule.INSTANCE;
             if (mod == null || !mod.ensureEnabledWithHint()) {
                 return true;
@@ -1760,6 +1754,35 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                                     Minecraft.getInstance(),
                                     new LitematicaMaterialBuyScreen(back, list, prevExcluded, prevScanCount)),
                             2));
+            return true;
+        }
+        if (ry < 0) {
+            return false;
+        }
+        if (inside(rx, ry, SEARCH_X, TOOLBAR_Y, SEARCH_W, TOOL_H)) {
+            return false;
+        }
+        if (inside(rx, ry, SEL_ALL_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H)) {
+            for (MaterialRow row : filteredRows) {
+                if (row.kind != RowKind.UNAVAILABLE && row.buyAmount > 0) {
+                    row.selected = true;
+                }
+            }
+            recomputeAllocations();
+            return true;
+        }
+        if (inside(rx, ry, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W + 4, TOOL_H)) {
+            for (MaterialRow row : filteredRows) {
+                row.selected = false;
+            }
+            recomputeAllocations();
+            return true;
+        }
+        if (inside(rx, ry, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H)) {
+            onlyMissingMaterials = !onlyMissingMaterials;
+            scrollOffset = 0;
+            rebuildDisplayEntries();
+            syncRowQtyBoxes();
             return true;
         }
 
