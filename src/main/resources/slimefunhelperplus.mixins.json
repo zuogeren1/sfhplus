@@ -21,7 +21,9 @@
 		"ChatProgressBarMixin",
 		"CameraLockMixin",
 		"PacketManagerAfkBotGuardMixin",
-		"ListenerAfkBotGuardMixin"
+		"ListenerAfkBotGuardMixin",
+		"ChestHistoryPersistenceFixMixin",
+		"ServerStorageSaveOnLeaveMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
