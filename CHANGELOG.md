@@ -1,3 +1,13 @@
+# 📦 UPDATE 0.7.0
+
+- ✨ 新增 `LitematicaHelper`（投影助手）统一模块（`Tasks` 分组，命令：`/!!litematicahelper` / `/!!lh`），采用折叠分类组织三大区块（`fetch` / `shop` / `restock`），并合并原 `RemoteRestock`（打印远程补货）与投影商店补全入口：
+  - ✨ 复用宿主 `ChestHistory` 与投影木棍选区白名单（按服务器与维度持久化至 `litematica-helper-whitelist.json`，兼容读取旧 `litefetch-whitelist.json`）
+  - ✨ 支持未记录容器一键扫描、锁定起点的收集半径、Baritone 寻路 / 包传送双模式、潜影盒整盒计数与取出、快捷潜影盒双模式（`CLICK_SLOT` / `INVOKE`，失败回退放地挖回）与指定卸货容器存满盒
+  - ✨ 支持 4 层仓库递归合成规划、独立 `MaterialFetchScreen` 可折叠合成树面板（分色标注 `仓取` / `中间合成` / `缺上游原料` / `缺 N`）、随身潜影盒原料提取与工作台 / 2×2 自动合成，以及缺料时自动打开 `LitematicaMaterialBuyScreen`
+  - 🛠️ `restock`（打印远程补货）仅在安装 `Litematica-Printer` 时动态加载，并带独立子开关（配置已迁至 `litematica-helper.restock.*`，需重新开启并重绑热键）
+- ✨ `NewClickGui` 所有具备可执行回调的快捷键配置行右侧新增绿色「运行一次」三角形按钮
+- 🛠️ 适配宿主 `SlimeFunHelper 1.2.3.1`（Xaero 路径点接口包名迁至 `me.matl114.hooks.interfaces.xaerowaypoints.*`），最低宿主依赖更新为 `>=1.2.3.1-`
+
 # 📦 UPDATE 0.6.0
 
 - ✨ 新增 `AfkBot`（后台挂机小号）模块（`Tasks` 分组，命令：`/!!afkbot`）
