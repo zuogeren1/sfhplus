@@ -4,6 +4,7 @@ import me.matl114.gui.GenericScreen;
 import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.managers.input.KeyCode;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
+import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -25,6 +26,9 @@ public abstract class EditBoxRightClickClearMixin {
             cancellable = true)
     private void sfhplus$clearEditBoxOnRightClick(
             MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> cir) {
+        if (!HostPatchesModule.isEditBoxRightClickClearEnabled()) {
+            return;
+        }
         if (!((Object) this instanceof EditBox box)) {
             return;
         }

@@ -18,6 +18,7 @@ import me.zuogeren.slimefunhelperplus.module.hotbar.HotbarModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.locator.LocatorTrackModule;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
+import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
 import me.zuogeren.slimefunhelperplus.module.settings.PluginSettingsModule;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopHelperModule;
 import net.fabricmc.loader.api.FabricLoader;
@@ -82,6 +83,8 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Tasks", NewClickGui::new);
         // 插件统一设置：管理跨模块公共配置（如模块命名语言）
         registerInto(context, "Tasks", PluginSettingsModule::new);
+        // 宿主补丁：集中控制插件侧对宿主与运行环境的各项修补开关
+        registerInto(context, "Tasks", HostPatchesModule::new);
         // 商店助手：多商店插件静默快捷出售 / 购买与按服隔离缓存
         registerInto(context, "Tasks", ShopHelperModule::new);
         // 后台挂机小号：同进程独立轻量协议连接，支持离线/IAS 正版账号、自动重连与进服命令

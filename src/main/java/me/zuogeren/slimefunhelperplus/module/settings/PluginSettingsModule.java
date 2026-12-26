@@ -13,7 +13,7 @@ import net.fabricmc.loader.api.FabricLoader;
  * SlimeFunHelper+ 插件的统一设置模块。
  *
  * <p>集中存放跨模块公共配置（不绑总开关，样式与 {@code NewClickGui}、宿主 {@code ClientExtra} 一致），
- * 提供模块命名语言切换以及宿主行为重写等公共选项。
+ * 提供模块命名语言切换以及第三方模组联动选项。
  */
 public class PluginSettingsModule extends BaseModule {
     public static PluginSettingsModule INSTANCE;
@@ -25,11 +25,6 @@ public class PluginSettingsModule extends BaseModule {
     /** 插件模块名语言：仅切换插件模块显示名称，介绍、tooltip 与配置项保持中文不动。 */
     public final EnumRef<LanguageMode> language = builder(root.add("language"), LanguageMode.class)
             .defaultValue(LanguageMode.ENGLISH)
-            .build();
-
-    /** 是否使用原版创造飞行重写宿主 Flight 的 CREATIVE 模式，并放开其他 mod 调整飞行速度。 */
-    public final FlagRef vanillaCreativeFlight = flagBuilder(root.add("vanilla-creative-flight"))
-            .defaultValue(false)
             .build();
 
     /** 是否在 Litematica-Printer (Hana) 放置方块时跳过本地预测直接发送放置包（仅安装该分支打印机时显示）。 */
@@ -61,14 +56,6 @@ public class PluginSettingsModule extends BaseModule {
     public static boolean isChineseModuleNames() {
         PluginSettingsModule module = INSTANCE;
         return module != null && module.language != null && module.language.get() == LanguageMode.CHINESE;
-    }
-
-    /** 当前是否启用原版创造飞行重写（默认关闭）。 */
-    public static boolean isVanillaCreativeFlightEnabled() {
-        PluginSettingsModule module = INSTANCE;
-        return module != null
-                && module.vanillaCreativeFlight != null
-                && module.vanillaCreativeFlight.get();
     }
 
     /** 当前是否应让 Litematica-Printer (Hana) 使用数据包放置方块。 */

@@ -63,6 +63,7 @@ public final class PluginModuleNames {
             // NewClickGui 没有准确中文译名，中文模式下仍保持英文
             new ModuleNameSpec("NewClickGui", null, null, "NewClickGui", "NewClickGui"),
             new ModuleNameSpec("Settings", null, null, "Settings", "插件设置"),
+            new ModuleNameSpec("HostPatches", null, null, "HostPatches", "宿主补丁"),
             new ModuleNameSpec(
                     "ShopHelper",
                     "module-toggle.shop-helper.enable",

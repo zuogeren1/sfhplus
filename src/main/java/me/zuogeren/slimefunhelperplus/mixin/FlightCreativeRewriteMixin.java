@@ -5,7 +5,7 @@ import me.matl114.hacks.modules.move.Flight;
 import me.matl114.hacks.utils.entity.LegalMovementManager;
 import me.matl114.managers.config.EnumRef;
 import me.matl114.managers.config.FlagRef;
-import me.zuogeren.slimefunhelperplus.module.settings.PluginSettingsModule;
+import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.protocol.game.ClientboundPlayerAbilitiesPacket;
@@ -20,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * 在插件 {@code Settings} 开启「重写宿主创造飞行」时，把宿主 {@link Flight} 的 {@code CREATIVE} 模式
+ * 在插件 {@code HostPatches} 开启「重写宿主创造飞行」时，把宿主 {@link Flight} 的 {@code CREATIVE} 模式
  * 还原为原版创造飞行物理，并在未启用宿主「覆写飞行速度」时不再覆写 {@link Abilities#flyingSpeed}，
  * 以便 Tweakeroo 等其他 mod 正常调节飞行速度。
  */
@@ -70,7 +70,7 @@ public abstract class FlightCreativeRewriteMixin {
             require = 0)
     private void sfhplus$onAbility(
             Event<ClientboundPlayerAbilitiesPacket> event, CallbackInfo ci) {
-        if (!PluginSettingsModule.isVanillaCreativeFlightEnabled()) {
+        if (!HostPatchesModule.isVanillaCreativeFlightEnabled()) {
             return;
         }
         ClientboundPlayerAbilitiesPacket packet = event.context();
@@ -105,7 +105,7 @@ public abstract class FlightCreativeRewriteMixin {
             require = 0)
     private void sfhplus$rewriteCreativeFlight(
             Event<LegalMovementManager> movementManagerEvent, CallbackInfo ci) {
-        if (!PluginSettingsModule.isVanillaCreativeFlightEnabled()) {
+        if (!HostPatchesModule.isVanillaCreativeFlightEnabled()) {
             return;
         }
         if (flightMode.get() != Flight.Mode.CREATIVE) {
@@ -150,7 +150,7 @@ public abstract class FlightCreativeRewriteMixin {
             Event<LegalMovementManager> movementManagerEvent,
             boolean enabledThisTick,
             CallbackInfoReturnable<Boolean> cir) {
-        if (!PluginSettingsModule.isVanillaCreativeFlightEnabled() || overrideFlyingSpeed == null) {
+        if (!HostPatchesModule.isVanillaCreativeFlightEnabled() || overrideFlyingSpeed == null) {
             return;
         }
         Abilities abilities = movementManagerEvent.context.playerStatus.entity.getAbilities();

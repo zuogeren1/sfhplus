@@ -2,6 +2,7 @@ package me.zuogeren.slimefunhelperplus.mixin;
 
 import me.matl114.hacks.modules.task.ServerStorage;
 import me.matl114.utils.Debug;
+import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.RegistryAccess;
@@ -26,6 +27,9 @@ public abstract class ServerStorageSaveOnLeaveMixin {
 
     @Inject(method = "onGameLeave()V", at = @At("HEAD"), cancellable = true)
     private void sfhplus$syncSaveOnGameLeave(CallbackInfo ci) {
+        if (!HostPatchesModule.isServerStorageSaveOnLeaveEnabled()) {
+            return;
+        }
         ServerStorage.processAsyncUpdateMapSnapshot(null);
         Minecraft client = Minecraft.getInstance();
         ClientPacketListener conn = client != null ? client.getConnection() : null;

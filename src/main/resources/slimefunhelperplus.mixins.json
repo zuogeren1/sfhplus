@@ -23,7 +23,9 @@
 		"PacketManagerAfkBotGuardMixin",
 		"ListenerAfkBotGuardMixin",
 		"ChestHistoryPersistenceFixMixin",
-		"ServerStorageSaveOnLeaveMixin"
+		"ServerStorageSaveOnLeaveMixin",
+		"MultiPlayerGameModeMiningFixMixin",
+		"PacketMineFixMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

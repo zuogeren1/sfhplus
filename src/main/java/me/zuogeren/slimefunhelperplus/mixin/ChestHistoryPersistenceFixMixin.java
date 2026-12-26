@@ -15,6 +15,7 @@ import me.matl114.utils.Debug;
 import me.matl114.utils.collections.MutableEntry;
 import me.matl114.utils.world.BlockLocation;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.BlockPos;
@@ -52,6 +53,9 @@ public abstract class ChestHistoryPersistenceFixMixin {
 
     @Inject(method = "onLoad(Lme/matl114/events/Event;)V", at = @At("HEAD"), cancellable = true)
     private void sfhplus$loadWithRegistryLookup(Event<ServerStorage.Meta> metaLoad, CallbackInfo ci) {
+        if (!HostPatchesModule.isChestHistoryPersistenceFixEnabled()) {
+            return;
+        }
         List<BlockStorage> blockStorageList = metaLoad.context.toBlockList();
         HolderLookup.Provider lookup = sfhplus$resolveLookup(metaLoad);
         CompletableFuture.runAsync(() -> {
@@ -105,6 +109,10 @@ public abstract class ChestHistoryPersistenceFixMixin {
             Codec<Object> codec,
             HolderLookup.Provider lookup,
             Operation<Void> original) {
+        if (!HostPatchesModule.isChestHistoryPersistenceFixEnabled()) {
+            original.call(instance, key, val, codec, lookup);
+            return;
+        }
         try {
             original.call(instance, key, val, codec, lookup);
         } catch (Throwable t) {
@@ -124,6 +132,9 @@ public abstract class ChestHistoryPersistenceFixMixin {
             BlockLocation location,
             double distance,
             Operation<Boolean> original) {
+        if (!HostPatchesModule.isChestHistoryPersistenceFixEnabled()) {
+            return original.call(instance, location, distance);
+        }
         if (!original.call(instance, location, distance)) {
             return false;
         }
