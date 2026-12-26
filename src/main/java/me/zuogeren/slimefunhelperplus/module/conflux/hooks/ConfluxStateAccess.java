@@ -140,15 +140,15 @@ public final class ConfluxStateAccess {
     }
 
     public static double centerX(Object screen) {
-        return readDouble(binding(screen), Binding::centerXField, screen);
+        return readDouble(binding(screen), Binding::centerXField, Binding::centerXMethod, screen);
     }
 
     public static double centerZ(Object screen) {
-        return readDouble(binding(screen), Binding::centerZField, screen);
+        return readDouble(binding(screen), Binding::centerZField, Binding::centerZMethod, screen);
     }
 
     public static double scale(Object screen) {
-        return readDouble(binding(screen), Binding::scaleField, screen);
+        return readDouble(binding(screen), Binding::scaleField, Binding::scaleMethod, screen);
     }
 
     /**
@@ -368,19 +368,32 @@ public final class ConfluxStateAccess {
         }
     }
 
-    private static double readDouble(Binding binding, java.util.function.Function<Binding, Field> picker, Object screen) {
+    private static double readDouble(
+            Binding binding,
+            java.util.function.Function<Binding, Field> fieldPicker,
+            java.util.function.Function<Binding, Method> methodPicker,
+            Object screen) {
         if (binding == null || screen == null) {
             return Double.NaN;
         }
-        Field field = picker.apply(binding);
-        if (field == null) {
-            return Double.NaN;
+        Field field = fieldPicker.apply(binding);
+        if (field != null) {
+            try {
+                return field.getDouble(screen);
+            } catch (Throwable e) {
+                return Double.NaN;
+            }
         }
-        try {
-            return field.getDouble(screen);
-        } catch (Throwable e) {
-            return Double.NaN;
+        Method method = methodPicker.apply(binding);
+        if (method != null) {
+            try {
+                Object val = method.invoke(screen);
+                return val instanceof Number num ? num.doubleValue() : Double.NaN;
+            } catch (Throwable e) {
+                return Double.NaN;
+            }
         }
+        return Double.NaN;
     }
 
     private static Binding binding(Object screen) {
@@ -401,6 +414,9 @@ public final class ConfluxStateAccess {
                 declaredField(screenClass, "centerX"),
                 declaredField(screenClass, "centerZ"),
                 declaredField(screenClass, "scale"),
+                declaredMethod(screenClass, "centerX"),
+                declaredMethod(screenClass, "centerZ"),
+                declaredMethod(screenClass, "scale"),
                 declaredMethod(screenClass, "showingRelief"),
                 declaredMethod(screenClass, "reliefCamera"),
                 declaredField(screenClass, "rotation"));
@@ -438,6 +454,9 @@ public final class ConfluxStateAccess {
         final Field centerX;
         final Field centerZ;
         final Field scale;
+        final Method centerXMethod;
+        final Method centerZMethod;
+        final Method scaleMethod;
         final Method showingRelief;
         final Method reliefCamera;
         final Field rotationField;
@@ -453,6 +472,9 @@ public final class ConfluxStateAccess {
                 Field centerX,
                 Field centerZ,
                 Field scale,
+                Method centerXMethod,
+                Method centerZMethod,
+                Method scaleMethod,
                 Method showingRelief,
                 Method reliefCamera,
                 Field rotationField) {
@@ -466,6 +488,9 @@ public final class ConfluxStateAccess {
             this.centerX = centerX;
             this.centerZ = centerZ;
             this.scale = scale;
+            this.centerXMethod = centerXMethod;
+            this.centerZMethod = centerZMethod;
+            this.scaleMethod = scaleMethod;
             this.showingRelief = showingRelief;
             this.reliefCamera = reliefCamera;
             this.rotationField = rotationField;
@@ -493,6 +518,18 @@ public final class ConfluxStateAccess {
 
         Field scaleField() {
             return scale;
+        }
+
+        Method centerXMethod() {
+            return centerXMethod;
+        }
+
+        Method centerZMethod() {
+            return centerZMethod;
+        }
+
+        Method scaleMethod() {
+            return scaleMethod;
         }
     }
 }

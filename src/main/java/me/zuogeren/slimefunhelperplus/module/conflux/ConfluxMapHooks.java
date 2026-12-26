@@ -100,9 +100,9 @@ public class ConfluxMapHooks implements IHooks {
             Class<?> screen = Class.forName(SCREEN_CLASS);
             List<String> problems = new ArrayList<>();
             requireField(screen, problems, "locationMenu", CONTROLLER_CLASS);
-            requireField(screen, problems, "centerX", "double");
-            requireField(screen, problems, "centerZ", "double");
-            requireField(screen, problems, "scale", "double");
+            requireDoubleAccessor(screen, problems, "centerX");
+            requireDoubleAccessor(screen, problems, "centerZ");
+            requireDoubleAccessor(screen, problems, "scale");
             requireMethod(screen, problems, "renderContents", "void", GUI_DRAW_CLASS, "int", "int", "float");
             requireMethod(screen, problems, "renderAfterWidgets", "void", GUI_DRAW_CLASS, "int", "int", "float");
             requireMethod(
@@ -164,6 +164,28 @@ public class ConfluxMapHooks implements IHooks {
         } catch (Throwable e) {
             problems.add("field " + name + ": expected " + expectedType + ", actual <missing>");
         }
+    }
+
+    /**
+     * 0.1.x 的 {@code centerX/centerZ/scale} 是实例字段，0.2.0 起迁入 {@code MapCameraState}
+     * 并在屏幕上保留同名无参 {@code double} getter 方法；两种形态均视为兼容。
+     */
+    private static void requireDoubleAccessor(Class<?> owner, List<String> problems, String name) {
+        try {
+            Field field = owner.getDeclaredField(name);
+            if (!Modifier.isStatic(field.getModifiers()) && field.getType() == double.class) {
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method method = owner.getDeclaredMethod(name);
+            if (!Modifier.isStatic(method.getModifiers()) && method.getReturnType() == double.class) {
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        problems.add("double accessor " + name + ": expected instance double field or 0-arg method, actual <missing>");
     }
 
     private static void requireMethod(

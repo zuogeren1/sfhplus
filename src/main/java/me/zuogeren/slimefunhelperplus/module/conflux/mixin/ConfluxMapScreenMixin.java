@@ -326,7 +326,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
      * 所以补背景必须放在第一段（放在后面会盖住已经画好的按钮），数字提示反而必须放到第三段
      * （放在第一段会被按钮的背景覆盖）。
      */
-    @Inject(method = "renderContents", at = @At("HEAD"), require = 0)
+    @Inject(method = "renderContents(Lcn/net/rms/confluxmap/mc/ui/GuiDraw;IIF)V", at = @At("HEAD"), require = 0)
     private void slimefunhelper$onRenderContentsHead(
             GuiDraw draw, int mouseX, int mouseY, float tickDelta, CallbackInfo ci) {
         try {
@@ -346,7 +346,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    @Inject(method = "renderContents", at = @At("RETURN"), require = 1)
+    @Inject(method = "renderContents(Lcn/net/rms/confluxmap/mc/ui/GuiDraw;IIF)V", at = @At("RETURN"), require = 1)
     private void slimefunhelper$onRenderContentsReturn(
             GuiDraw draw, int mouseX, int mouseY, float tickDelta, CallbackInfo ci) {
         ConfluxCompletedStructures.endScreenContext();
