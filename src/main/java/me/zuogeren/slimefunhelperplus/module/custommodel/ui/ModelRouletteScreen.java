@@ -13,7 +13,6 @@ import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
 import me.zuogeren.slimefunhelperplus.module.custommodel.ModelCatalog;
 import me.zuogeren.slimefunhelperplus.module.custommodel.model.ModelRuntime;
-import me.zuogeren.slimefunhelperplus.module.custommodel.ui.Ef;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
 import net.minecraft.client.Minecraft;

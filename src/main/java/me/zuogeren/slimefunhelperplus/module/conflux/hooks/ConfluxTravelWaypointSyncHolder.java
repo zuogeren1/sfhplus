@@ -256,15 +256,12 @@ public final class ConfluxTravelWaypointSyncHolder {
         }
     }
 
+    private ConfluxTravelWaypointSyncHolder() {}
+
     /**
-     * 唯一的作用是「碰一下这个类、触发它的 {@code <clinit>} 探测」，本身不持有任何状态。
-     *
-     * <p>没有把它做成「一个工具类 + 全静态调用」是因为：那样模块里就没有任何一个<b>类的引用</b>，
-     * 类要等到第一次 {@code onPostGameTick} 才初始化，进世界之前 {@link #shouldHideOwnMarker()}
-     * 读到的永远是默认值。写成字段（模块构造期 new 一下）能让首次探测落在启动期，
-     * 与 {@code ConfluxMapHooks} 的自检同一节奏。
+     * 触发本类的 {@code <clinit>} 探测，让首次探测落在模块构造期（与 {@code ConfluxMapHooks} 的自检同节奏）。
      */
-    public ConfluxTravelWaypointSyncHolder() {}
+    public static void init() {}
 
     /** {@code null} 表示探测通过；否则是给日志看的原因 */
     private static String probeMembers() {

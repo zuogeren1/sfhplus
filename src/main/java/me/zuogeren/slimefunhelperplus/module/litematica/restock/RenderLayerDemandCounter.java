@@ -192,6 +192,9 @@ public final class RenderLayerDemandCounter {
     private static List<IntBoundingBox> collectClampedPlacementBoxes(
             Minecraft mc, SchematicPlacementManager manager, LayerRange renderRange) {
         List<IntBoundingBox> result = new ArrayList<>();
+        if (mc.level == null) {
+            return result;
+        }
         int worldMinY = mc.level.getMinY();
         int worldMaxY = mc.level.getMaxY();
         for (SchematicPlacement placement : manager.getAllSchematicsPlacements()) {

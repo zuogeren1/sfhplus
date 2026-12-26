@@ -700,7 +700,7 @@ public final class MolangVariables {
         if (duration <= 0) {
             return 0.0F;
         }
-        return Math.min(1.0F, p.getTicksUsingItem() / duration);
+        return Math.min(1.0F, (float) p.getTicksUsingItem() / duration);
     }
 
     private static boolean maceFalling(LocalPlayer p) {

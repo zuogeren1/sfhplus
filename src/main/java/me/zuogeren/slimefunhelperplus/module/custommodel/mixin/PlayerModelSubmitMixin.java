@@ -40,6 +40,7 @@ import net.minecraft.world.item.Items;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -71,19 +72,26 @@ public abstract class PlayerModelSubmitMixin {
     @Shadow
     protected abstract float getFlipDegrees();
 
+    @Unique
     private static final float HALF_WIDTH = 0.3F;
+    @Unique
     private static final float HEIGHT = 1.8F;
 
     /** 隐形到看不见身体时原版给的整体 ARGB（{@code LivingEntityRenderer#submit} 里的 654311423）。 */
+    @Unique
     private static final int INVISIBLE_TINT = 654311423;
     /** 不透明：{@code ARGB.multiply} 的乘法单位元，原版 {@code getModelTint} 缺省也是它。 */
+    @Unique
     private static final int OPAQUE_TINT = -1;
     /** 轮廓趟用的满亮度（原版 {@code submitModel} 给 outline 的那一档）。 */
+    @Unique
     private static final int FULL_BRIGHT = 15728880;
 
     /** 原版翅膀贴图（{@code WingsLayer} 在皮肤没有自带鞘翅/披风时用它）。 */
+    @Unique
     private static final Identifier ELYTRA_TEXTURE = Identifier.withDefaultNamespace("textures/entity/equipment/wings/elytra.png");
 
+    @Unique
     private static final AtomicBoolean LOGGED = new AtomicBoolean();
 
 
@@ -193,6 +201,7 @@ public abstract class PlayerModelSubmitMixin {
      * 实体姿态（睡觉、游泳、潜行）属于世界里的玩家，套到卡片上只会让十个模型摆出同一个姿势。
      * 朝向由卡片在 PoseStack 上自己转。
      */
+    @Unique
     private void submitCardModel(ModelRuntime runtime, AvatarRenderState avatar, PoseStack poseStack,
             SubmitNodeCollector collector, int light) {
         // 卡片走 EntityRenderDispatcher.submit → 原版 LivingEntityRenderer.submit，那里有
@@ -230,6 +239,7 @@ public abstract class PlayerModelSubmitMixin {
      * （{@code GeoReplacedEntityRenderer:159} 的 {@code isTranslucentTexture}），
      * 这里同样按整张贴图判（{@link ModelRuntime#hasTranslucentPixels}），因为 RenderType 是整趟的。
      */
+    @Unique
     private static RenderType mainRenderType(ModelRuntime runtime, boolean bodyVisible, boolean translucent,
             boolean glowing) {
         if (translucent) {
@@ -244,6 +254,7 @@ public abstract class PlayerModelSubmitMixin {
     }
 
     /** 把颜色与 overlay 两个通道钉成给定值的转发器，见 {@link TintedVertexConsumer}。 */
+    @Unique
     private static VertexConsumer tinted(VertexConsumer buffer, int color, int overlay) {
         return new TintedVertexConsumer(buffer, color, overlay);
     }
@@ -256,6 +267,7 @@ public abstract class PlayerModelSubmitMixin {
      * 后面的 {@code scale(-1,-1,1)} 与 {@code translate(0,-1.501,0)} 不复刻 ——
      * 反序列化阶段已经把 YSM 的坐标烘成「Y 向上、脚在原点」，再翻一次会把模型倒过来。
      */
+    @Unique
     private void applyEntityTransform(AvatarRenderState state, PoseStack poseStack, ModelRuntime runtime) {
         if (state.hasPose(Pose.SLEEPING)) {
             Direction bedOrientation = state.bedOrientation;
@@ -287,6 +299,7 @@ public abstract class PlayerModelSubmitMixin {
      * 摘掉之后这两个状态会落到睡觉、倒立分支上，与 YSM 清零后走到的位置一致。
      * 睡觉、倒立、{@code isShaking} 抖动、平飞俯仰与朝向、游泳前倾都照原样保留。
      */
+    @Unique
     private void applyPose(AvatarRenderState state, PoseStack poseStack) {
         float bodyRot = state.bodyRot;
         if (this.isShaking(state)) {
@@ -317,6 +330,7 @@ public abstract class PlayerModelSubmitMixin {
      * 原版 {@code LivingEntityRenderer#sleepDirectionToRotation} 是 private static，shadow 不到；
      * 沿用同名会被 Mixin 判成与目标类的成员重名，所以另起一个名字。
      */
+    @Unique
     private static float bedDirectionYaw(Direction direction) {
         return switch (direction) {
             case SOUTH -> 90.0F;
@@ -332,6 +346,7 @@ public abstract class PlayerModelSubmitMixin {
      * 但 {@code Pose#rotate(Quaternionfc)} 三者都有、也正是 {@code mulPose} 的内部实现，
      * 走这一层就不必为版本差异拆 {@code //#if}。
      */
+    @Unique
     private static void rotateDegrees(PoseStack poseStack, Axis axis, float degrees) {
         poseStack.last().rotate(axis.rotationDegrees(degrees));
     }
@@ -353,6 +368,7 @@ public abstract class PlayerModelSubmitMixin {
      * 通常自带发型/帽子，再叠一个南瓜或头颅会穿模；玩家戴南瓜的意图是「看不见脸」，
      * 而自定义模型本来就不显示原版脸，所以这里直接不画。
      */
+    @Unique
     private static void renderLayers(ModelRuntime runtime, AvatarRenderState avatar, LocalPlayer player,
             PoseStack poseStack, SubmitNodeCollector collector, int light) {
         EntityModelSet models = Minecraft.getInstance().getEntityModels();
@@ -378,6 +394,7 @@ public abstract class PlayerModelSubmitMixin {
      * 那时 pose 上还没有 {@code widthScale}；我们这里排在 {@link #applyEntityTransform} 之后，
      * 已经乘过 0.7 之类的整体缩放，不除回去翅膀会比 YSM 大一圈。
      */
+    @Unique
     private static void renderElytra(ModelRuntime runtime, AvatarRenderState avatar, LocalPlayer player,
             PoseStack poseStack, SubmitNodeCollector collector, int light, EntityModelSet models) {
         ItemStack chest = avatar.chestEquipment;
@@ -413,6 +430,7 @@ public abstract class PlayerModelSubmitMixin {
     }
 
     /** 鞘翅贴图：皮肤自带优先，其次披风（且披风可见），最后原版翅膀贴图。 */
+    @Unique
     private static Identifier elytraTexture(AvatarRenderState avatar) {
         PlayerSkin skin = avatar.skin;
         if (skin != null) {
@@ -432,6 +450,7 @@ public abstract class PlayerModelSubmitMixin {
      * <p>原版按 {@code translate(±0.4, -1.5, 0)} 挂在身体上；YSM 挂在 {@code *ShoulderLocator} 上，
      * 只额外 {@code translate(0, 1.5, 0) · rotZ(180°)}。有定位组时用后者。
      */
+    @Unique
     private static void renderParrots(ModelRuntime runtime, AvatarRenderState avatar, PoseStack poseStack,
             SubmitNodeCollector collector, int light, EntityModelSet models) {
         if (avatar.parrotOnLeftShoulder == null && avatar.parrotOnRightShoulder == null) {
@@ -442,6 +461,7 @@ public abstract class PlayerModelSubmitMixin {
         renderParrot(runtime, avatar, poseStack, collector, light, model, avatar.parrotOnRightShoulder, false);
     }
 
+    @Unique
     private static void renderParrot(ModelRuntime runtime, AvatarRenderState avatar, PoseStack poseStack,
             SubmitNodeCollector collector, int light, ParrotModel model, Parrot.Variant variant,
             boolean leftShoulder) {
@@ -478,6 +498,7 @@ public abstract class PlayerModelSubmitMixin {
     }
 
     /** 肩头鹦鹉的渲染状态：原版 {@code ParrotOnShoulderLayer} 只填这几个字段。 */
+    @Unique
     private static ParrotRenderState parrotState(AvatarRenderState avatar, Parrot.Variant variant) {
         ParrotRenderState state = new ParrotRenderState();
         state.pose = ParrotModel.Pose.ON_SHOULDER;
@@ -496,6 +517,7 @@ public abstract class PlayerModelSubmitMixin {
      * <p>两个版本都收 {@code (Model, S, PoseStack, Identifier, int light, int overlay, int tint)} 这一段，
      * 只有尾部不同，所以只在这一处拆版本。
      */
+    @Unique
     private static <S> void submitModel(SubmitNodeCollector collector, net.minecraft.client.model.Model<? super S> model,
             S state, PoseStack poseStack, Identifier texture, int light) {
 //#if MC >= 260300
@@ -505,6 +527,7 @@ public abstract class PlayerModelSubmitMixin {
 //#endif
     }
 
+    @Unique
     private static void renderHeldItems(ModelRuntime runtime, LocalPlayer player, PoseStack poseStack,
             SubmitNodeCollector collector, int light) {
         ItemModelResolver resolver = Minecraft.getInstance().getItemModelResolver();
@@ -517,6 +540,7 @@ public abstract class PlayerModelSubmitMixin {
         renderHeldItem(runtime, resolver, player, player.getOffhandItem(), offArm, poseStack, collector, light);
     }
 
+    @Unique
     private static void renderHeldItem(ModelRuntime runtime, ItemModelResolver resolver, LocalPlayer player,
             ItemStack stack, HumanoidArm arm, PoseStack poseStack, SubmitNodeCollector collector, int light) {
         if (stack == null || stack.isEmpty()) {
@@ -543,6 +567,7 @@ public abstract class PlayerModelSubmitMixin {
         poseStack.popPose();
     }
 
+    @Unique
     private static void emitBox(PoseStack.Pose pose, VertexConsumer buffer, int light) {
         float x0 = -HALF_WIDTH;
         float x1 = HALF_WIDTH;
@@ -571,6 +596,7 @@ public abstract class PlayerModelSubmitMixin {
                 x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
     }
 
+    @Unique
     private static void emitQuad(
             VertexConsumer buffer,
             PoseStack.Pose pose,
@@ -586,6 +612,7 @@ public abstract class PlayerModelSubmitMixin {
         emitVertex(buffer, pose, light, dx, dy, dz, 0.0F, 0.0F, nx, ny, nz);
     }
 
+    @Unique
     private static void emitVertex(
             VertexConsumer buffer,
             PoseStack.Pose pose,

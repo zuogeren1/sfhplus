@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 远程取物期间覆盖 {@link Camera#alignWithEntity(float)} 算出的相机坐标，使画面停留在原位不动。
+ * 远程取物期间覆盖 {@code Camera#alignWithEntity(float)} 算出的相机坐标，使画面停留在原位不动。
  * 注入点位于 {@code setPosition(DDD)V} 之后、第三人称拉远逻辑之前，因此第一/第三人称与自由转头均保持正常。
  */
 @Mixin(Camera.class)

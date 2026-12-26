@@ -16,7 +16,6 @@ import me.matl114.events.Event;
 import me.matl114.events.Listener;
 import me.matl114.events.impl.SlotClickAction;
 import me.matl114.hacks.InvTasks;
-import me.matl114.hacks.modules.inv.InventoryManager;
 import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.hacks.utils.move.goal.GoalBlockPos;
 import me.matl114.hacks.utils.move.goal.GoalNear;
@@ -45,7 +44,6 @@ import me.zuogeren.slimefunhelperplus.util.craft.CraftingRecipeIndex;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -55,7 +53,6 @@ import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
-import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
@@ -2550,7 +2547,7 @@ public final class SilentShopEngine {
 
         for (int move = 0; move < maxMoves; move++) {
             DepositPick pick = findNextDepositSlot(menu);
-            if (pick.slotIndex < 0) {
+            if (pick.slotIndex < 0 || pick.target == null) {
                 if (pick.boxFull) {
                     sawBoxFull = true;
                 }
@@ -4633,7 +4630,7 @@ public final class SilentShopEngine {
                 bar.append('(').append(name).append(')');
             }
         }
-        String rowText = "[Inspect] bottomSlots[" + startRow + ".." + (topSize - 1) + "]: " + (bar.isEmpty() ? "<empty>" : bar);
+        String rowText = "[Inspect] bottomSlots[" + startRow + ".." + (topSize - 1) + "]: " + (bar.isEmpty() ? "<empty>" : bar.toString());
         Debug.info("[ShopHelper]" + rowText);
         if (echoToChat) {
             Debug.chat("§7[ShopHelper] " + rowText);

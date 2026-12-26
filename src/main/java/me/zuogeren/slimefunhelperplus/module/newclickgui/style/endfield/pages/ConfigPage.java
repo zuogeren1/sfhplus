@@ -12,13 +12,9 @@ import me.matl114.gui.GenericScreen;
 import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.managers.config.Config;
 import me.matl114.managers.config.ConfigEnum;
-import me.matl114.managers.config.DoubleRef;
 import me.matl114.managers.config.EnumRef;
 import me.matl114.managers.config.FlagRef;
-import me.matl114.managers.config.FloatRef;
-import me.matl114.managers.config.IntRef;
 import me.matl114.managers.config.KeyBindRef;
-import me.matl114.managers.config.LongRef;
 import me.matl114.managers.config.MapRef;
 import me.matl114.managers.config.Ref;
 import me.matl114.managers.config.StringRef;
@@ -50,7 +46,6 @@ import me.matl114.managers.config.ListRef;
 import me.matl114.hacks.utils.config.Regex;
 import me.matl114.hacks.utils.config.StringFormat;
 import me.matl114.hacks.utils.config.WrapColor;
-import me.matl114.hacks.utils.config.WrapEnum;
 import me.matl114.hacks.utils.config.WrapRGBA;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.hostgui.HostEditors;
@@ -70,7 +65,6 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
@@ -360,7 +354,7 @@ public class ConfigPage extends GenericScreen {
     }
 
     /**
-     * 搜索后的清单：路径按原样匹配，中文名交给宿主的 {@link FilterService#nameMatch}，
+     * 搜索后的清单：路径按原样匹配，中文名交给宿主的 {@code FilterService#nameMatch}，
      * 所以能用全拼与首字母搜（「pengyou」也能命中「朋友的酒」）。
      *
      * <p>结果按「配置文件 + 搜索词」缓存：拼音转换不便宜，全配置页有近千条，
@@ -1692,7 +1686,6 @@ public class ConfigPage extends GenericScreen {
         }
         if (!format.formattingArgument().isEmpty()) {
             argX = cursor - BTN;
-            cursor = argX - 2;
         }
         int tailCount = (editX >= 0 ? 1 : 0) + (argX >= 0 ? 1 : 0);
         Rect slot = trailingBtnSlot(right, y, tailCount);
@@ -2271,7 +2264,6 @@ public class ConfigPage extends GenericScreen {
     }
 
     /** 带标签向量的一击：每格一个数值槽，点开就地编辑。 */
-    @SuppressWarnings({"rawtypes", "unchecked"})
     private boolean applyLabelVec(
             Ref<?> ref, int rowY, int mx, int my, int button, int count, double x, double y2, double z) {
         if (button != 0) {
@@ -2327,7 +2319,7 @@ public class ConfigPage extends GenericScreen {
     }
 
     /** 打开 GUI 设置的详细页：本界面自己的屏，不是宿主那一套。 */
-    @SuppressWarnings({"rawtypes", "unchecked"})
+    @SuppressWarnings("unchecked")
     private void openGuiSetting(Ref<?> ref) {
         try {
             WrapperConfigRef<GuiSetting> target =
@@ -2336,6 +2328,11 @@ public class ConfigPage extends GenericScreen {
         } catch (Throwable e) {
             me.matl114.utils.Debug.info("[SFH+] GUI 设置页打开失败: " + e);
         }
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void setRefUnchecked(Ref<?> ref, Object value) {
+        ((Ref) ref).setValue(value);
     }
 
     /** 记录里某一格的数值编辑：几何与绘制共用同一份。 */
@@ -2480,7 +2477,7 @@ public class ConfigPage extends GenericScreen {
             }
             boolean[] bools = booleanParts(ref.getValue());
             int index = Math.max(0, Math.min(bools.length - 1, (my - rowY) / ROW_H));
-            ((Ref) ref).setValue(withPart(ref.getValue(), index, !bools[index]));
+            setRefUnchecked(ref, withPart(ref.getValue(), index, !bools[index]));
             return true;
         }
         if (ref.getValue() instanceof WidgetPos pos) {
@@ -2529,7 +2526,7 @@ public class ConfigPage extends GenericScreen {
             if (mx >= btnX && mx < btnX + BTN && my >= rowY + 2 && my < rowY + 2 + BTN) {
                 HostEditors.openItemStackEditor(template.itemStack(), edited -> {
                     template.setItemStack(edited);
-                    ((Ref) ref).setValue(template);
+                    setRefUnchecked(ref, template);
                 });
                 return true;
             }

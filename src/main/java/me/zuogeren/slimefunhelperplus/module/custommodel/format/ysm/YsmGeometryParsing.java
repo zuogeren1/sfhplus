@@ -264,6 +264,9 @@ public final class YsmGeometryParsing {
             case "down" -> new Vector3f[]{p1, p5, p6, p2};
             default -> null;
         };
+        if (positions == null) {
+            return;
+        }
 
         Vector4f tempPos = new Vector4f();
         for (int i = 0; i < 4; i++) {

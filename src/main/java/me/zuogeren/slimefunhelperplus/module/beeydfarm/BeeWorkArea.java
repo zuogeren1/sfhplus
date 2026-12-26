@@ -150,7 +150,7 @@ final class BeeWorkArea {
                     return new BeeWorkArea(
                             BeeAreaMode.ENCLOSED_ROOM, Status.OPEN_SPACE, List.of(), Set.of(), Set.of(), null);
                 }
-                if (!level.hasChunkAt(next)) {
+                if (!level.hasChunk(nx >> 4, nz >> 4)) {
                     return new BeeWorkArea(
                             BeeAreaMode.ENCLOSED_ROOM, Status.OPEN_SPACE, List.of(), Set.of(), Set.of(), null);
                 }

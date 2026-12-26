@@ -1,6 +1,5 @@
 package me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield;
 
-import java.util.List;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 

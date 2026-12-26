@@ -210,8 +210,8 @@ public final class AfkBotSession {
     private volatile long lastDialogActionMillis;
     private volatile @Nullable Screen lastDialogPreviousScreen;
     private volatile long onlineSinceMillis;
-    private volatile int joinCommandCooldownTicks;
-    private volatile int reconnectTicksLeft;
+    private final AtomicInteger joinCommandCooldownTicks = new AtomicInteger();
+    private final AtomicInteger reconnectTicksLeft = new AtomicInteger();
     private volatile boolean positionInitialized;
     private volatile double posX;
     private volatile double posY;
@@ -251,7 +251,7 @@ public final class AfkBotSession {
     }
 
     public int reconnectSecondsLeft() {
-        return Math.max(0, (reconnectTicksLeft + 19) / 20);
+        return Math.max(0, (reconnectTicksLeft.get() + 19) / 20);
     }
 
     public String positionText() {
@@ -295,7 +295,7 @@ public final class AfkBotSession {
             gen = ++generation;
             activeAddress = address.trim();
             lastError = null;
-            reconnectTicksLeft = 0;
+            reconnectTicksLeft.set(0);
             pendingJoinCommands.clear();
             positionInitialized = false;
             state = State.CONNECTING;
@@ -307,7 +307,7 @@ public final class AfkBotSession {
         synchronized (lock) {
             wantRunning = false;
             generation++;
-            reconnectTicksLeft = 0;
+            reconnectTicksLeft.set(0);
             pendingJoinCommands.clear();
             disconnectLocked(Component.literal("AfkBot stopped"));
             state = State.IDLE;
@@ -362,7 +362,7 @@ public final class AfkBotSession {
         if (state == State.ONLINE) {
             tickJoinCommands();
         } else if (state == State.RECONNECTING && wantRunning) {
-            int left = --reconnectTicksLeft;
+            int left = reconnectTicksLeft.decrementAndGet();
             if (left <= 0) {
                 String addr = activeAddress;
                 if (addr != null && !addr.isBlank()) {
@@ -382,8 +382,8 @@ public final class AfkBotSession {
     }
 
     private void tickJoinCommands() {
-        if (joinCommandCooldownTicks > 0) {
-            joinCommandCooldownTicks--;
+        if (joinCommandCooldownTicks.get() > 0) {
+            joinCommandCooldownTicks.decrementAndGet();
             return;
         }
         String next;
@@ -392,7 +392,7 @@ public final class AfkBotSession {
         }
         if (next != null && !next.isBlank()) {
             sendChat(next);
-            joinCommandCooldownTicks = 15;
+            joinCommandCooldownTicks.set(15);
         }
     }
 
@@ -521,7 +521,7 @@ public final class AfkBotSession {
             positionInitialized = false;
             if (wantRunning && module.autoReconnect.get()) {
                 int delaySec = Math.max(3, module.reconnectDelaySeconds.get());
-                reconnectTicksLeft = delaySec * 20;
+                reconnectTicksLeft.set(delaySec * 20);
                 state = State.RECONNECTING;
                 notifyMainChat("§e[AfkBot] 已断开"
                         + (reason != null && !reason.isBlank() ? "（" + reason + "）" : "")
@@ -604,7 +604,7 @@ public final class AfkBotSession {
                     public void sendCustomAction(Identifier id, Optional<Tag> payload) {
                         if (id != null) {
                             markDialogActionSubmitted();
-                            send(new ServerboundCustomClickActionPacket(id, payload == null ? Optional.empty() : payload));
+                            send(new ServerboundCustomClickActionPacket(id, payload));
                         }
                     }
 
@@ -763,7 +763,7 @@ public final class AfkBotSession {
                 }
             }
         }
-        joinCommandCooldownTicks = Math.max(0, module.joinCommandDelayTicks.get());
+        joinCommandCooldownTicks.set(Math.max(0, module.joinCommandDelayTicks.get()));
     }
 
     void onPlayerPosition(ClientboundPlayerPositionPacket packet) {

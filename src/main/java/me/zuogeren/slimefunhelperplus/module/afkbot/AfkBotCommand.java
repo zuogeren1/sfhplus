@@ -101,8 +101,9 @@ public final class AfkBotCommand extends AbstractMainCommand {
         } else if (s.state() == AfkBotSession.State.RECONNECTING) {
             sendMsg("§7  重连倒计时: §e" + s.reconnectSecondsLeft() + "s");
         }
-        if (s.lastError() != null && !s.lastError().isBlank()) {
-            sendMsg("§7  最近信息: §e" + s.lastError());
+        String lastError = s.lastError();
+        if (lastError != null && !lastError.isBlank()) {
+            sendMsg("§7  最近信息: §e" + lastError);
         }
     }
 

@@ -33,7 +33,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
  * 合并前后的<b>世界覆盖逐区间完全一致</b>：只是把同一时刻相邻的区间接成了一条。
  *
  * <p>本类自成一体：不依赖 XaeroHelper、不依赖 conflux-map，只吃 {@link ChunkAccess} 的迭代器
- * （{@link CommonUtils#chunks(boolean)} 的返回类型），吐出一组线段。
+ * （{@code CommonUtils#chunks(boolean)} 的返回类型），吐出一组线段。
  * 更新只在区块集合真的变化时重建（内部用打包后的 {@code long} 集合比较，不产生 {@link ChunkPos} 垃圾）。
  */
 public final class LoadedChunkEdgeCache {

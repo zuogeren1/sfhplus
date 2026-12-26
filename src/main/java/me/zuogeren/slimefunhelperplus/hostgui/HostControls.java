@@ -103,9 +103,11 @@ public final class HostControls {
      * <p>先摘 responder、文本确实变化时再写回、最后无论如何都挂回 responder：
      * 这样不会打断光标位置，也能避免「切到另一格时旧值误写新目标」。
      */
+    public static final Consumer<String> NOOP_RESPONDER = ignored -> {};
+
     public static void setValueQuietly(EditBox box, String text, Consumer<String> responder) {
         String next = text == null ? "" : text;
-        box.setResponder(null);
+        box.setResponder(NOOP_RESPONDER);
         try {
             if (!next.equals(box.getValue())) {
                 box.setValue(next);

@@ -14,7 +14,6 @@ import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
 import me.matl114.hacks.modules.chat.InGuiChatBox;
 import me.matl114.hacks.utils.config.*;
-import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHooks;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxCompletedStructures;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuContext;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuTarget;
@@ -30,7 +29,6 @@ import me.matl114.managers.config.NBTRef;
 import me.matl114.plugins.api.PluginHosts;
 import me.matl114.utils.ChatUtils;
 import me.matl114.utils.Debug;
-import me.zuogeren.slimefunhelperplus.module.conflux.LoadedChunkEdgeCache;
 import me.matl114.utils.ScreenUtils;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
 import net.minecraft.ChatFormatting;
@@ -43,12 +41,12 @@ import net.minecraft.world.phys.Vec3;
 /**
  * 与 conflux-map 联动的两块功能：
  * <ul>
- *   <li><b>右键位置菜单</b>：提供与 {@link XaeroHelper} 右键菜单等价的“自定义指令 / 自定义补全 / 复制坐标”，
+ *   <li><b>右键位置菜单</b>：提供与 {@code XaeroHelper} 右键菜单等价的“自定义指令 / 自定义补全 / 复制坐标”，
  *       外加一条固定的 {@code /!!travel to <坐标>}（{@code enable-travel-command}）；</li>
  *   <li><b>全屏地图覆盖层</b>：客户端已加载区块的边界线（{@code loaded-chunk-render} +
  *       {@code loaded-chunk-render-color}）；</li>
  *   <li><b>同步旅行目标</b>（{@code travel-goal-sync}）：<b>小地图与全屏地图共用同一条数据</b>，
- *       形态对齐 {@link XaeroHelper} —— 在 conflux 的路径点存储里建一个真路径点
+ *       形态对齐 {@code XaeroHelper} —— 在 conflux 的路径点存储里建一个真路径点
  *       （{@code [SFH] Travel} / 绿色 / 标记 {@code T}），跟着目标 update，到达 / 取消 / 切维度 /
  *       关模块 / 断线时 remove（见
  *       {@code me.matl114.hooks.impl.confluxmap.ConfluxTravelWaypointSync}）。
@@ -66,6 +64,8 @@ public class ConfluxMapHelper extends BaseModule {
     public ConfluxMapHelper() {
         super("ConfluxMapHelper");
         INSTANCE = this;
+        // 构造期主动触发一次 Holder 探测，使自检节奏与 ConfluxMapHooks 对齐
+        ConfluxTravelWaypointSyncHolder.init();
     }
 
     /** 插件自有配置（与定位栏共用一份，见 {@link PluginConfig}）：{@code config/slimefunhelper-plus/config.yml}。 */
@@ -75,17 +75,6 @@ public class ConfluxMapHelper extends BaseModule {
 
     public final FlagRef enableRightClickCommand =
             flagBuilder(root.add("enable-right-click-command")).build();
-
-    /**
-     * 「同步旅行目标」的入口对象：它内部只在 conflux 的路径点 API 可用时才有实现
-     * （构造期探测一次，见 {@link ConfluxTravelWaypointSyncHolder}），拿不到就整条退回覆盖层标记。
-     *
-     * <p>写成字段而不是每次现取，是因为它同时承担「现在是不是该画覆盖层标记」的判断
-     * （{@link #shouldDrawTravelMarker()}）：路径点建好之后覆盖层就不再画，避免同一个目标两份；
-     * 而它的构造就是那次探测（顺带把探测失败的 WARN 提前到模块构造期，和
-     * {@link ConfluxMapHooks} 的自检同节奏）。
-     */
-    private final ConfluxTravelWaypointSyncHolder travelWaypointSync = new ConfluxTravelWaypointSyncHolder();
 
     private static final List<String> LIST_FORMATS = List.of("world", "pos", "pos_str", "x", "y", "z");
 
@@ -121,7 +110,7 @@ public class ConfluxMapHelper extends BaseModule {
 
     /**
      * 同步旅行目标：在 conflux 的<b>路径点列表</b>里建一个真路径点（{@code [SFH] Travel} /
-     * 绿色 / 标记 {@code T} / 可见），跟着目标走，任务结束时删掉 —— 与 {@link XaeroHelper}
+     * 绿色 / 标记 {@code T} / 可见），跟着目标走，任务结束时删掉 —— 与 {@code XaeroHelper}
      * 的同名开关行为一致。
      *
      * <p>拿不到 conflux 的路径点 API 时（老版本 conflux / 结构变了），自动退回本文档开头说的
@@ -241,7 +230,7 @@ public class ConfluxMapHelper extends BaseModule {
     @Override
     public void onDisableModule() {
         super.onDisableModule();
-        travelWaypointSync.removeNow();
+        ConfluxTravelWaypointSyncHolder.removeNow();
         detachWaypointWriter();
         detachMarkers();
         waypointProbe.uninstall();
@@ -251,7 +240,7 @@ public class ConfluxMapHelper extends BaseModule {
     public void unregisterAll() {
         super.unregisterAll();
         loadedChunkEdges.clear();
-        travelWaypointSync.removeNow();
+        ConfluxTravelWaypointSyncHolder.removeNow();
         detachWaypointWriter();
         detachMarkers();
         waypointProbe.uninstall();
@@ -266,7 +255,7 @@ public class ConfluxMapHelper extends BaseModule {
      * 真正的兜底是下次会话开头的启动清扫（{@code syncWaypointWriter} 里那一次 clearGroup）。
      */
     public void onServerLeave(Event<Void> event) {
-        travelWaypointSync.removeNow();
+        ConfluxTravelWaypointSyncHolder.removeNow();
         if (waypointManager != null && waypointTemp.get()) {
             waypointManager.clearGroup();
         }
@@ -304,10 +293,10 @@ public class ConfluxMapHelper extends BaseModule {
     }
 
     /**
-     * 每个客户端 tick 之后刷新一次边界边缓存（与 {@link XaeroHelper#onTickMapRender} 同一个节奏、同一个数据源）。
+     * 每个客户端 tick 之后刷新一次边界边缓存（与 {@code XaeroHelper#onTickMapRender} 同一个节奏、同一个数据源）。
      *
      * <p>刷新本身很便宜：{@link LoadedChunkEdgeCache#update} 只在区块集合真的变了的时候才重建线段。
-     * {@code mc.level == null}（主菜单 / 断线）必须提前挡掉 —— {@link CommonUtils#chunks(boolean)} 返回的
+     * {@code mc.level == null}（主菜单 / 断线）必须提前挡掉 —— {@code CommonUtils#chunks(boolean)} 返回的
      * 迭代器一构造就解引用 {@code mc.level}，不挡会直接 NPE。
      */
     public void onPostGameTick(Event<LocalPlayer> event) {
@@ -446,7 +435,7 @@ public class ConfluxMapHelper extends BaseModule {
      * 每个客户端 tick 把「当前旅行目标」同步进 conflux 的路径点存储。
      *
      * <p>{@code travelTask == null} 时也要跑（传 null 进去），因为那一刻正是「到达 / 取消」
-     * —— 得把点删掉。真正与 {@link XaeroHelper#onXaeroTempWaypointSync} 同构的只有三点：
+     * —— 得把点删掉。真正与 {@code XaeroHelper#onXaeroTempWaypointSync} 同构的只有三点：
      * 同源的数据（{@code TravellingControl.travelTask}）、同样的建/跟/删时机、同一套默认外观。
      *
      * <p>{@code mc.level == null}（主菜单 / 断线）直接跳过：那一刻既没有目标，
@@ -457,7 +446,7 @@ public class ConfluxMapHelper extends BaseModule {
         if (mc == null || mc.level == null) {
             return;
         }
-        travelWaypointSync.tick(travelGoalSync.get(), currentTravelTarget(), currentDimensionId());
+        ConfluxTravelWaypointSyncHolder.tick(travelGoalSync.get(), currentTravelTarget(), currentDimensionId());
     }
 
     /**
@@ -490,13 +479,13 @@ public class ConfluxMapHelper extends BaseModule {
      * 不会出现「地图上什么都没有」。
      */
     public boolean shouldDrawTravelMarker() {
-        return !travelWaypointSync.shouldHideOwnMarker();
+        return !ConfluxTravelWaypointSyncHolder.shouldHideOwnMarker();
     }
 
     /**
      * 当前旅行目标的位置；没有任务 / 取不到就返回 null。
      *
-     * <p>只读 {@link TravellingControl#travelTask}（静态字段），不碰它的任何状态。
+     * <p>只读 {@code TravellingControl#travelTask}（静态字段），不碰它的任何状态。
      */
     public Vec3 currentTravelTarget() {
         try {
@@ -506,7 +495,7 @@ public class ConfluxMapHelper extends BaseModule {
         }
     }
 
-    /** 与 {@link XaeroHelper} 的右键菜单完全一致的占位符说明 */
+    /** 与 {@code XaeroHelper} 的右键菜单完全一致的占位符说明 */
     private static final Map<String, Object> formatMap = ImmutableMap.<String, Object>builder()
             .put("pos", Component.translatable("message.module.conflux-map-helper.right-click-command.pos"))
             .put("pos_str", Component.translatable("message.module.conflux-map-helper.right-click-command.pos_str"))

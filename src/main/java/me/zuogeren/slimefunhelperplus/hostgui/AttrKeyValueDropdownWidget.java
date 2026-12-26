@@ -77,7 +77,7 @@ public final class AttrKeyValueDropdownWidget {
                 (RenderHandler) (element, context, mouseX, mouseY, delta, alpha, highlight) -> {
                     // 每帧重算可见行数：窗口大小会变，算一次固定住的话切全屏后还是旧行数
                     int rows = visibleRows(choices.size(), dy);
-                    paintChoices(context, element, choices, scroll.getValue(), rows, mainDx, dy, mouseX, mouseY, hovered);
+                    paintChoices(context, element, choices, scroll.intValue(), rows, mainDx, dy, mouseX, mouseY, hovered);
                 },
                 null,
                 ButtonAction.run(() -> {}),
@@ -94,7 +94,7 @@ public final class AttrKeyValueDropdownWidget {
                     // 坐标已经由 SubScreenWidget 平移过，这里直接按行高换算
                     int rows = visibleRows(choices.size(), dy);
                     int row = (int) (mouseY / dy);
-                    int index = scroll.getValue() + row;
+                    int index = scroll.intValue() + row;
                     if (row < 0 || row >= rows || index < 0 || index >= choices.size()) {
                         return false;
                     }
@@ -107,8 +107,8 @@ public final class AttrKeyValueDropdownWidget {
                 public boolean scroll(ExecutableWidget widget, double amount) {
                     int rows = visibleRows(choices.size(), dy);
                     int max = Math.max(0, choices.size() - rows);
-                    int next = Math.max(0, Math.min(max, scroll.getValue() - (int) Math.signum(amount)));
-                    if (next == scroll.getValue()) {
+                    int next = Math.max(0, Math.min(max, scroll.intValue() - (int) Math.signum(amount)));
+                    if (next == scroll.intValue()) {
                         return false;
                     }
                     scroll.setValue(next);
@@ -161,7 +161,7 @@ public final class AttrKeyValueDropdownWidget {
         // 说明框走原版渲染。宿主的 {@code drawTooltip} 把绘制登记成延迟回调，回调执行时层级栈已清空，
         // 说明框会落进 depth 0 的新层、被 priority 1 的浮层盖住；这里同步调用原版 tooltip，
         // 抬层与绘制在同一段代码里，层级才真的生效。
-        int index = hovered.getValue();
+        int index = hovered.intValue();
         if (index >= 0 && index < choices.size()) {
             List<ClientTooltipComponent> lines = List.of(
                     ClientTooltipComponent.create(Component.literal(choices.get(index)).getVisualOrderText()));

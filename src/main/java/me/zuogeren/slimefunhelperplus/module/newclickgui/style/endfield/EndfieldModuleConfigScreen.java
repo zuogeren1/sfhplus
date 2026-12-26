@@ -1,11 +1,8 @@
 package me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -25,14 +22,12 @@ import me.matl114.hacks.utils.config.LabelVec2;
 import me.matl114.hacks.utils.config.LabelVec3;
 import me.matl114.hacks.utils.config.ItemStackTemplate;
 import me.matl114.hacks.utils.config.GuiSetting;
-import net.minecraft.core.registries.BuiltInRegistries;
 import me.matl114.hacks.utils.config.Regex;
 import me.matl114.hacks.utils.config.PrimitivePairList;
 import me.matl114.hacks.utils.config.RegistryRegex;
 import me.matl114.hacks.utils.config.StringEnum;
 import me.matl114.hacks.utils.config.StringFormat;
 import me.matl114.hacks.utils.config.OptionalPrimitive;
-import me.matl114.hacks.utils.config.Primitive;
 import me.matl114.hacks.utils.config.PrimitiveList;
 import me.matl114.hacks.utils.config.PrimitiveMap;
 import me.matl114.hacks.utils.config.RegexList;
@@ -45,7 +40,6 @@ import me.matl114.hacks.utils.config.WidgetPos;
 import me.matl114.hacks.utils.config.WrapColor;
 import me.matl114.hacks.utils.config.WrapEnum;
 import me.matl114.hacks.utils.config.WrapRGBA;
-import me.matl114.managers.config.ConfigEnum;
 import me.matl114.managers.config.DoubleRef;
 import me.matl114.managers.config.EnumRef;
 import me.matl114.managers.config.FlagRef;
@@ -83,7 +77,6 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.pages.GuiSettingPage;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.Registry;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.item.Item;
@@ -613,13 +606,13 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
                 listPanel = null;
             }
             if (listSearchBox != null) {
-                listSearchBox.setResponder(null);
+                listSearchBox.setResponder(HostControls.NOOP_RESPONDER);
                 this.removeWidget(listSearchBox);
                 listSearchBox = null;
             }
         } else if (listSearchBox == null || !this.children().contains(listSearchBox)) {
             if (listSearchBox != null) {
-                listSearchBox.setResponder(null);
+                listSearchBox.setResponder(HostControls.NOOP_RESPONDER);
                 listSearchBox = null;
             }
             startListSearch(panelBox);
@@ -1064,26 +1057,27 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             Ef.fill(ctx, contentLeft - 4, y, 3, rowH, p.trace());
         }
         // 文本行的值区占住行右半段，行名按它让出的宽度截断，长路径压不到行名上
-        Object rawValue = ref.ref().getValue();
-        Box textValue = ref.ref() instanceof StringRef
-                        || rawValue instanceof Regex
-                        || rawValue instanceof Holder<?>
-                        || rawValue instanceof WeakHolder<?>
-                        || rawValue instanceof RegistryRegex<?>
-                        || rawValue instanceof WeakRegistryRegex<?>
+        Ref<?> value = ref.ref();
+        Object raw = value.getValue();
+        Box textValue = value instanceof StringRef
+                        || raw instanceof Regex
+                        || raw instanceof Holder<?>
+                        || raw instanceof WeakHolder<?>
+                        || raw instanceof RegistryRegex<?>
+                        || raw instanceof WeakRegistryRegex<?>
                 ? textValueBox(y)
-                : (rawValue instanceof OptionalPrimitive<?> opt && opt.isPresent()
+                : (raw instanceof OptionalPrimitive<?> opt && opt.isPresent()
                         && opt.getValue() instanceof CharSequence
                         ? optionalTextBox(y, right - 28)
                         : null);
         int labelW = textValue != null
                 ? Math.max(40, textValue.x() - contentLeft - 10)
-                : (slotRow(rawValue) ? Math.max(24, labelWidth() - 28) : labelWidth());
+                : (slotRow(raw) ? Math.max(24, labelWidth() - 28) : labelWidth());
         Ef.text(ctx, Ef.ellipsis(label(ref), labelW), contentLeft, y + 5, p.ink());
         Ef.rule(ctx, contentLeft - 4, y + rowH - 1, contentWidth + 8, Ef.alpha(p.rule(), 0.55F));
 
         // 行尾的重置：宿主自带图标，只有带默认值的项才画
-        if (ref.ref().hasDefaultValue()) {
+        if (value.hasDefaultValue()) {
             int iconX = contentLeft + contentWidth - 13;
             boolean hot = mouseX >= iconX - 2 && mouseX <= iconX + 12 && mouseY >= y && mouseY < y + 12;
             if (hot) {
@@ -1092,8 +1086,6 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             Ef.icon(ctx, HostControls.resetIcon(), iconX + 1, y + 4, 9, hot ? p.ink() : p.ink2());
         }
 
-        Ref<?> value = ref.ref();
-        Object raw = value.getValue();
         Object[] parts = recordParts(raw);
         boolean[] bools = booleanParts(raw);
 
@@ -1768,7 +1760,6 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
      * 宿主的注册表选择屏只认一个扁平集合，套上去会把三段结构压平。
      * 所以借它自己的编辑屏，写回时整份替换。
      */
-    @SuppressWarnings({"rawtypes", "unchecked"})
     private void openEntityTypeSet(WrapperConfigRef<?> wrapper, EntityTypeEntrySet set) {
         HostEditors.openEntityTypeSet(
                 set, next -> setValue(wrapper.ref(), next), NewClickGui.popupFactory(settings));
@@ -2015,7 +2006,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     }
 
     /**
-     * 这一屏要列哪些候选：id 与显示名各筛一遍；显示名交给宿主的 {@link FilterService#nameMatch}，
+     * 这一屏要列哪些候选：id 与显示名各筛一遍；显示名交给宿主的 {@code FilterService#nameMatch}，
      * 于是中文名可以用全拼与首字母搜（「lieyanren」/「lyr」都能命中「烈焰人」），和宿主自己的列表一致。
      *
      * <p>结果按「注册表 + 搜索词」缓存：拼音转换不便宜，每帧对几百个候选重算会拖慢界面，
@@ -2544,7 +2535,10 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
                     && mx <= stateBox.x + stateBox.w
                     && my >= stateBox.y
                     && my <= stateBox.y + stateBox.h) {
-                module.getBindFlag().toggle();
+                FlagRef bindFlag = module == null ? null : module.getBindFlag();
+                if (bindFlag != null) {
+                    bindFlag.toggle();
+                }
                 return true;
             }
             return false;
@@ -2583,7 +2577,6 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             if (row.ref().ref().hasDefaultValue()
                     && mx >= resetX
                     && mx <= resetX + 14
-                    && my >= row.y
                     && my < row.y + 12
                     && !inCountChip(row.ref().ref(), mx, my, row.y)) {
                 setValue(row.ref().ref(), row.ref().ref().getDefaultValue());

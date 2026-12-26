@@ -18,7 +18,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.screens.Screen;
 
 /**
- * conflux-map 的接入点，形态照抄 {@link XaeroHooks}：
+ * conflux-map 的接入点，形态照抄 {@code XaeroHooks}：
  * 未安装 / 结构不符时一律降级为“不启用”，绝不抛异常。
  *
  * <h2>自检盯的是什么</h2>

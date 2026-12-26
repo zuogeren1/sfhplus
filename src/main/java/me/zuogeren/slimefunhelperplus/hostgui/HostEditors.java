@@ -291,7 +291,7 @@ public final class HostEditors {
      * <p>{@code PrimitiveList}/{@code RegexList} 与宿主 {@code openListModifyScreen} 要求的 {@code List} 类型不一致，
      * {@code ListRef} 的默认 keyValue 只写快照副本；这里统一用 {@link WrapperAttrKeyValue} 做双向转换与实时写回。
      */
-    @SuppressWarnings({"rawtypes", "unchecked"})
+    @SuppressWarnings("unchecked")
     public static void openListEditor(Ref<?> ref, String keyName, ElementFactory factory) {
         if (ref == null) {
             return;

@@ -12,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import xyz.inorganic.quickmenu.data.command_actions.ActionData;
 
@@ -76,7 +77,7 @@ public class QuickMenuSfhScreenPicker extends GenericScreen {
                     .build();
             this.addRenderableWidget(btn);
         }
-        Button cancelBtn = Button.builder(Component.translatable("menu.editor.button.cancel"), b -> onClose())
+        Button cancelBtn = Button.builder(CommonComponents.GUI_CANCEL, b -> onClose())
                 .pos(this.boxX + (BOX_W - 88) / 2, this.boxY + this.boxH - 28)
                 .size(88, 20)
                 .build();

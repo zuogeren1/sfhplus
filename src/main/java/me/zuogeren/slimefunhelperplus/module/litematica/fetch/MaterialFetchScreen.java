@@ -400,8 +400,9 @@ public class MaterialFetchScreen extends GenericScreen {
         } else {
             for (PlanRow row : filteredRows) {
                 displayEntries.add(new DisplayEntry(row, null, null, 0, true, new boolean[0]));
-                if (hasTree(row) && !collapsedKeys.contains(row.cacheKey)) {
-                    appendTreeNodes(row, row.craftPlan.treeChildren(), 1, new boolean[0]);
+                WarehouseCraftPlanner.WarehouseCraftPlan plan = row.craftPlan;
+                if (plan != null && !plan.treeChildren().isEmpty() && !collapsedKeys.contains(row.cacheKey)) {
+                    appendTreeNodes(row, plan.treeChildren(), 1, new boolean[0]);
                 }
             }
         }
@@ -1179,10 +1180,10 @@ public class MaterialFetchScreen extends GenericScreen {
             VDrawContext ctx, int px, int py, VisibleSlot slot, int relX, int relY) {
         DisplayEntry entry = slot.entry();
         WarehouseCraftPlanner.TreeNode node = entry.treeNode();
-        if (node == null) {
+        PlanRow owner = entry.row();
+        if (node == null || owner == null) {
             return;
         }
-        PlanRow owner = entry.row();
         int rx = px + LIST_X;
         int ry = py + slot.relY();
         boolean hover = inRect(relX, relY, LIST_X + 18, slot.relY(), LIST_W - 26, TREE_ROW_H - 1);

@@ -336,7 +336,7 @@ public class CityHash {
 
     private long hashLen0to16(byte[] byteArray, int base, int len) {
         if (len >= 8) {
-            long mul = k2 + len * 2;
+            long mul = k2 + len * 2L;
             long a = fetch64(byteArray, base) + k2;
             long b = fetch64(byteArray, base + len - 8);
             long c = rotate(b, 37) * mul + a;
@@ -344,7 +344,7 @@ public class CityHash {
             return hashLen16(c, d, mul);
         }
         if (len >= 4) {
-            long mul = k2 + len * 2;
+            long mul = k2 + len * 2L;
             long a = fetch32(byteArray, base) & 0xffffffffL;
             return hashLen16(len + (a << 3), fetch32(byteArray, base + len - 4) & 0xffffffffL, mul);
         }
@@ -360,7 +360,7 @@ public class CityHash {
     }
 
     private long hashLen17to32(byte[] byteArray, int base, int len) {
-        long mul = k2 + len * 2;
+        long mul = k2 + len * 2L;
         long a = fetch64(byteArray, base) * k1;
         long b = fetch64(byteArray, base + 8);
         long c = fetch64(byteArray, base + len - 8) * mul;
@@ -370,7 +370,7 @@ public class CityHash {
     }
 
     private long hashLen33to64(byte[] byteArray, int base, int len) {
-        long mul = k2 + len * 2;
+        long mul = k2 + len * 2L;
         long a = fetch64(byteArray, base) * k2;
         long b = fetch64(byteArray, base + 8);
         long c = fetch64(byteArray, base + len - 24);

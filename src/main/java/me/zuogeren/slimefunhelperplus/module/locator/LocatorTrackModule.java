@@ -228,6 +228,9 @@ public class LocatorTrackModule extends BaseModule {
     }
 
     private boolean isPlayerLoaded(UUID uuid) {
+        if (mc.level == null) {
+            return false;
+        }
         for (Player player : mc.level.players()) {
             if (player.getUUID().equals(uuid)) {
                 return true;

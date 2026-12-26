@@ -158,7 +158,6 @@ public class BaritonePage extends GenericScreen {
         }
     }
 
-    @SuppressWarnings({"unchecked"})
     private static PrimitiveMap<Holder<Block>, PrimitiveList<Holder<Block>>> wrapBlockMapDefault(Map<?, ?> rawMap) {
         Map<Holder<Block>, PrimitiveList<Holder<Block>>> converted = rawMap.entrySet().stream()
                 .filter(e -> e.getKey() instanceof Block && e.getValue() instanceof List<?>)

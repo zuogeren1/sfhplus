@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.SourceDataLine;
@@ -13,7 +14,6 @@ import me.matl114.utils.Debug;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.sounds.JOrbisAudioStream;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.sounds.SoundSource;
 
 /**
@@ -36,7 +36,7 @@ public final class FriendWineMusicPlayer {
     private Thread worker;
     private volatile boolean running;
     private volatile long startNanos;
-    private volatile long bytesWritten;
+    private final AtomicLong bytesWritten = new AtomicLong();
 
     /** 是否正在放（线程还活着且已经打开了输出）。 */
     public boolean isPlaying() {
@@ -49,13 +49,13 @@ public final class FriendWineMusicPlayer {
     }
 
     public long bytesWritten() {
-        return bytesWritten;
+        return bytesWritten.get();
     }
 
     public synchronized void play(String rawPath) {
         stop();
         this.running = true;
-        this.bytesWritten = 0L;
+        this.bytesWritten.set(0L);
         Thread thread = new Thread(() -> runLoop(rawPath), "sfh-friend-wine-music");
         thread.setDaemon(true);
         this.worker = thread;
@@ -94,7 +94,7 @@ public final class FriendWineMusicPlayer {
                     buffer.get(pcm);
                     applyMasterVolume(pcm);
                     line.write(pcm, 0, pcm.length);
-                    this.bytesWritten += pcm.length;
+                    this.bytesWritten.addAndGet(pcm.length);
                 }
                 line.flush();
             } catch (Throwable error) {

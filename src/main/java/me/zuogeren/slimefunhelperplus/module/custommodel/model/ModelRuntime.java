@@ -2548,7 +2548,7 @@ public final class ModelRuntime {
      * 作者是否写了自定义 {@code preview_animation}（且模型里真有这条片段）。
      *
      * <p>只用来判 {@link #disablePreviewRotation()} 该不该让位 —— 卡片摆位本身不需要它：
-     * {@link #posedCenterY()} 取的是**本帧姿态**的包围盒，作者写在 preview 里的位移已经算进去了，
+     * {@code posedCenterY()} 取的是**本帧姿态**的包围盒，作者写在 preview 里的位移已经算进去了，
      * 居中不会把它抵消掉。
      */
     public boolean hasAuthoredPreview() {

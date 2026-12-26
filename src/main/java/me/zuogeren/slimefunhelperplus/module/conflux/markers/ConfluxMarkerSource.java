@@ -31,7 +31,7 @@ import net.minecraft.world.level.Level;
  *       {@code minecraft:the_nether} 这种完整写法 —— 写成 {@code the_nether} 会被静默丢掉；</li>
  *   <li>方框里只画 {@code label} 的<b>第一个非空白码点</b>，换行不会被处理（会画成怪字形），
  *       所以这里把多行压平、控制字符与 {@code §} 去掉并截断；全屏在缩小到 2.0 以下时把整条
- *       label 单行画在方块右侧、不截断，所以上限取 {@value #MAX_LABEL_LENGTH} 字；</li>
+ *       label 单行画在方块右侧、不截断，所以上限取 {@code MAX_LABEL_LENGTH} 字；</li>
  *   <li>{@code iconItemId} 传 {@code null}：conflux 会兜底成空串并直接返回空图标，既不解析
  *       Identifier 也不查注册表 —— 这是唯一不给每个点每帧制造一次 {@code new ItemStack} 的写法；</li>
  *   <li>{@code colorArgb} 只取 RGB（alpha 被强制成不透明），所以直接用 ARGB 值即可；</li>

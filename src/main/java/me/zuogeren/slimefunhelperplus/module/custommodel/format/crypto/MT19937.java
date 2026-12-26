@@ -47,12 +47,12 @@ package me.zuogeren.slimefunhelperplus.module.custommodel.format.crypto;/* Luis 
 public class MT19937 {
 
     private static final int w = 64, n = 312, m = 156, r = 31;
-    private static final long a = 0xB5026F5AA96619E9l;
+    private static final long a = 0xB5026F5AA96619E9L;
     private static final int u = 29, s = 17, t = 37;
-    private static final long d = 0x5555555555555555l, b = 0x71d67fffeda60000l, c = 0xfff7eee000000000l;
+    private static final long d = 0x5555555555555555L, b = 0x71d67fffeda60000L, c = 0xfff7eee000000000L;
     private static final int l = 43;
-    private static final long f = 6364136223846793005l;
-    private static final long lower_mask = 0x7FFFFFFFl, upper_mask = 0xFFFFFFFF80000000l;
+    private static final long f = 6364136223846793005L;
+    private static final long lower_mask = 0x7FFFFFFFL, upper_mask = 0xFFFFFFFF80000000L;
     public static final int default_seed = 5489;
 
     private final long[] MT;

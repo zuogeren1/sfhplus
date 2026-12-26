@@ -79,6 +79,9 @@ public final class JeiClientRecipeTransfer {
             boolean maxTransfer,
             boolean requireCompleteSets) {
         Player player = mc.player;
+        if (player == null) {
+            return;
+        }
         AbstractContainerMenu menu = player.containerMenu;
         if (menu == null) {
             return;

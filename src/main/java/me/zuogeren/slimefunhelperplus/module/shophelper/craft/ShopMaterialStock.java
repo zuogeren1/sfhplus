@@ -171,7 +171,6 @@ public final class ShopMaterialStock {
             if (b != null && b.count > 0) {
                 shulkerTaken = Math.min(remaining, b.count);
                 b.count -= shulkerTaken;
-                remaining -= shulkerTaken;
                 if (b.count <= 0) {
                     shulkerPool.remove(b.key);
                 }

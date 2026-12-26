@@ -96,7 +96,7 @@ public final class FieldEditor {
         }
         // 拆控件要等 tick；这一小段里先把字和按键都掐掉，免得旧框继续接键。
         // 绑定一并作废：同一格紧接着再打开时也走"重建"，不会留着一只没接 responder 的旧框。
-        box.setResponder(null);
+        box.setResponder(HostControls.NOOP_RESPONDER);
         box.setVisible(false);
         boundKey = null;
     }
@@ -172,7 +172,7 @@ public final class FieldEditor {
         EditBox old = box;
         box = null;
         boundKey = null;
-        old.setResponder(null);
+        old.setResponder(HostControls.NOOP_RESPONDER);
         if (screen != null) {
             if (screen.getFocused() == old) {
                 screen.setFocused(null);

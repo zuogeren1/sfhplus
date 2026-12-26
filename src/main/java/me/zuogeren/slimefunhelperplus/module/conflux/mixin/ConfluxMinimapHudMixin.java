@@ -8,6 +8,7 @@ import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHooks;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMinimapZoom;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Unique;
@@ -51,9 +52,6 @@ public abstract class ConfluxMinimapHudMixin {
     @Unique
     private static Field slimefunhelper$zoomIndexField;
 
-    @Unique
-    private static Field slimefunhelper$blocksPerPixelField;
-
     /** 异常只记一次日志，避免每帧刷屏 */
     @Unique
     private static final java.util.concurrent.atomic.AtomicBoolean slimefunhelper$minimapWarned =
@@ -86,9 +84,6 @@ public abstract class ConfluxMinimapHudMixin {
             config.setAccessible(true);
             slimefunhelper$configField = config;
             slimefunhelper$zoomIndexField = config.getType().getField("minimapZoomIndex");
-            Field table = MinimapHudRenderer.class.getDeclaredField("BLOCKS_PER_PIXEL");
-            table.setAccessible(true);
-            slimefunhelper$blocksPerPixelField = table;
         } catch (Throwable e) {
             slimefunhelper$warnOnce("probe the conflux minimap renderer", e);
         }
@@ -117,7 +112,8 @@ public abstract class ConfluxMinimapHudMixin {
             method = "render(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V",
             at = @At(
                     value = "FIELD",
-                    target = "Lcn/net/rms/confluxmap/mc/ui/hud/MinimapHudRenderer;BLOCKS_PER_PIXEL:[F"),
+                    target = "Lcn/net/rms/confluxmap/mc/ui/hud/MinimapHudRenderer;BLOCKS_PER_PIXEL:[F",
+                    opcode = Opcodes.GETSTATIC),
             require = 0,
             remap = false)
     private float[] slimefunhelper$overrideBlocksPerPixel(float[] original) {

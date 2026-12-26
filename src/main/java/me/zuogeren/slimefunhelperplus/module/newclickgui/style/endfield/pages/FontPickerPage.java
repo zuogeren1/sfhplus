@@ -15,7 +15,6 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Endfield
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
@@ -109,7 +108,7 @@ public class FontPickerPage extends GenericScreen {
     }
 
     /**
-     * 搜到的字体：文件路径按原样匹配，字体名交给宿主的 {@link FilterService#nameMatch}，
+     * 搜到的字体：文件路径按原样匹配，字体名交给宿主的 {@code FilterService#nameMatch}，
      * 中文家族名因此可以打拼音（「siyuanheiti」也能命中「思源黑体」）。
      */
     private List<LocalFontTextDrawer.FontFile> shown() {

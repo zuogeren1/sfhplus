@@ -257,9 +257,13 @@ public final class FetchInventoryIndex {
         }
         Map<String, ItemStock> result = new LinkedHashMap<>();
         for (Map.Entry<String, int[]> e : countsMap.entrySet()) {
-            List<ContainerSource> sources = sourceMap.getOrDefault(e.getKey(), List.of());
-            sources.sort(Comparator.comparingInt((ContainerSource s) -> s.kind().ordinal())
-                    .thenComparingDouble(ContainerSource::distSqr));
+            List<ContainerSource> sources = sourceMap.get(e.getKey());
+            if (sources != null) {
+                sources.sort(Comparator.comparingInt((ContainerSource s) -> s.kind().ordinal())
+                        .thenComparingDouble(ContainerSource::distSqr));
+            } else {
+                sources = List.of();
+            }
             result.put(e.getKey(), new ItemStock(e.getValue()[0], e.getValue()[1], sources));
         }
         return result;

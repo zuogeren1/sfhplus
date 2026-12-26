@@ -129,6 +129,6 @@ public class PlusPlugin implements SlimefunHelperPlugin {
 
     @Override
     public void postInitialize() {
-        Debug.info("[SFH+] postInitialize, host plugin API v" + PluginHosts.context().API_VERSION);
+        Debug.info("[SFH+] postInitialize, host plugin API v" + PluginContext.API_VERSION);
     }
 }

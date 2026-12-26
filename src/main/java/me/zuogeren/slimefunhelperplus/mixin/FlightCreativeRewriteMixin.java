@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * 在插件 {@code HostPatches} 开启「重写宿主创造飞行」时，把宿主 {@link Flight} 的 {@code CREATIVE} 模式
- * 还原为原版创造飞行物理，并在未启用宿主「覆写飞行速度」时不再覆写 {@link Abilities#flyingSpeed}，
+ * 还原为原版创造飞行物理，并在未启用宿主「覆写飞行速度」时不再覆写 {@code Abilities#flyingSpeed}，
  * 以便 Tweakeroo 等其他 mod 正常调节飞行速度。
  */
 @Mixin(value = Flight.class, remap = false)

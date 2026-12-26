@@ -12,7 +12,6 @@ import java.util.Set;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerProfile;
 import me.zuogeren.slimefunhelperplus.module.shophelper.SilentShopEngine;
-import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftRecipeDef;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftStep;
 import me.zuogeren.slimefunhelperplus.util.craft.OnSpotShulkerPlanner;

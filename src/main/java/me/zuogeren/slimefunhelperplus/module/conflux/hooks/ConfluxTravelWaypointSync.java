@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import me.matl114.utils.Debug;
 import net.minecraft.world.phys.Vec3;
 
@@ -102,7 +103,7 @@ public final class ConfluxTravelWaypointSync {
     /** 距离上次发送过了多少 tick（只由主线程读写） */
     private int positionTicks;
     /** 版本号：任何「点作废」的动作都 +1，回调靠它判断自己是不是过期了 */
-    private volatile int generation;
+    private final AtomicInteger generation = new AtomicInteger();
     /** {@code add} 在飞（防止同一个任务里重复建点） */
     private volatile boolean adding;
     /** 已经「顺手清过垃圾」的维度集合（每个维度每个游戏进程一次；主线程独占，不需要同步） */
@@ -210,7 +211,7 @@ public final class ConfluxTravelWaypointSync {
 
     private void createPoint(Vec3 target, String dimensionId) {
         WaypointEdit edit = buildEdit(target, dimensionId);
-        int request = generation;
+        int request = generation.get();
         adding = true;
         try {
             waypoints.add(edit).whenComplete((mutation, error) -> onAddDone(request, mutation, error));
@@ -229,7 +230,7 @@ public final class ConfluxTravelWaypointSync {
         WaypointEdit edit = buildEdit(target, dimensionId);
         lastSent = target;
         positionTicks = 0;
-        int request = generation;
+        int request = generation.get();
         try {
             waypoints.update(id, edit).whenComplete((mutation, error) -> onUpdateDone(request, mutation, error));
         } catch (Throwable e) {
@@ -257,7 +258,7 @@ public final class ConfluxTravelWaypointSync {
         lastSent = null;
         positionTicks = 0;
         readdCooldown = READD_COOLDOWN_TICKS;
-        ++generation;
+        generation.incrementAndGet();
         if (id == null) {
             return;
         }
@@ -310,7 +311,7 @@ public final class ConfluxTravelWaypointSync {
     // ------------------------------------------------------------------ 回调
 
     private void onAddDone(int request, WaypointMutation mutation, Throwable error) {
-        if (generation == request) {
+        if (generation.get() == request) {
             adding = false;
         }
         if (error != null) {
@@ -321,7 +322,7 @@ public final class ConfluxTravelWaypointSync {
             warnOnce(WARNED_ADD, "create", new IllegalStateException("conflux returned no waypoint: " + mutation));
             return;
         }
-        if (generation != request) {
+        if (generation.get() != request) {
             // 过期回调：这中间任务结束 / 切了维度 / 关了模块，刚建出来的点必须当场清掉
             discardLatePoint(mutation.waypoint().id());
             return;
@@ -348,7 +349,7 @@ public final class ConfluxTravelWaypointSync {
     }
 
     private void onUpdateDone(int request, WaypointMutation mutation, Throwable error) {
-        if (generation != request) {
+        if (generation.get() != request) {
             return;
         }
         if (error != null) {
@@ -371,7 +372,7 @@ public final class ConfluxTravelWaypointSync {
             liveGroup = null;
             lastSent = null;
             positionTicks = 0;
-            ++generation;
+            generation.incrementAndGet();
             return;
         }
         if (!isApplied(mutation)) {

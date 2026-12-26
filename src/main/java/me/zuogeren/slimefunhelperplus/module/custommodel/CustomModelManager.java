@@ -148,7 +148,7 @@ public final class CustomModelManager {
      * 为预览页建一个独立实例。
      *
      * <p>几何与贴图都取自当前模型，所以预览看到的外观与世界一致；服装预设照搬，动作留空由预览页自己点。
-     * 必须在渲染线程调用（{@link ModelRuntime#build} 会注册贴图）。
+     * 必须在渲染线程调用（{@code ModelRuntime#build} 会注册贴图）。
      */
     public static void beginPreview() {
         if (previewRuntime != null) {
@@ -286,7 +286,9 @@ public final class CustomModelManager {
                 .resolve("slimefunhelper-plus")
                 .resolve("models");
         byte[] clear = YsmCrypt.decryptYsmFile(Files.readAllBytes(dir.resolve(file)));
-        return new YSMBinaryDeserializer(clear).deserialize();
+        try (YSMBinaryDeserializer deserializer = new YSMBinaryDeserializer(clear)) {
+            return deserializer.deserialize();
+        }
     }
 
     /**
@@ -522,7 +524,10 @@ public final class CustomModelManager {
                     .resolve("models");
             Path file = dir.resolve(fileName);
             byte[] clear = YsmCrypt.decryptYsmFile(Files.readAllBytes(file));
-            RawYsmModel model = new YSMBinaryDeserializer(clear).deserialize();
+            RawYsmModel model;
+            try (YSMBinaryDeserializer deserializer = new YSMBinaryDeserializer(clear)) {
+                model = deserializer.deserialize();
+            }
             // 显示名只有解析之后才知道：扫描阶段只有文件名，这里回填给界面用
             ModelCatalog.putDisplayName(fileName, model.metadata == null ? null : model.metadata.name);
             Minecraft minecraft = Minecraft.getInstance();

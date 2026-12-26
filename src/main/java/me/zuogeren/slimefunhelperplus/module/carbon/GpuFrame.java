@@ -82,13 +82,14 @@ final class GpuFrame implements AutoCloseable {
         if (shared) {
             var projection = RenderSystem.getProjectionMatrixBuffer();
             var fog = RenderSystem.getShaderFog();
-            var sources = java.util.List.of(projection, fog);
             for (int i = 0; i < 2; i++) {
                 sharedBuffers[i] = glGetIntegeri(GL_UNIFORM_BUFFER_BINDING, i + 4);
                 sharedStarts[i] = glGetInteger64i(GL_UNIFORM_BUFFER_START, i + 4);
                 sharedSizes[i] = glGetInteger64i(GL_UNIFORM_BUFFER_SIZE, i + 4);
-                var source = sources.get(i);
-                glBindBufferRange(GL_UNIFORM_BUFFER, i + 4, ((CarbonBufferAccess) source.buffer()).carbon$handle(), source.offset(), source.length());
+                var source = i == 0 ? projection : fog;
+                if (source != null) {
+                    glBindBufferRange(GL_UNIFORM_BUFFER, i + 4, ((CarbonBufferAccess) source.buffer()).carbon$handle(), source.offset(), source.length());
+                }
             }
         }
         glGetIntegerv(GL_VIEWPORT, viewport);
@@ -138,6 +139,11 @@ final class GpuFrame implements AutoCloseable {
             }
             return;
         }
+        if (color == null) {
+            depthReady = false;
+            status = 0;
+            return;
+        }
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
         //#if MC >= 260400
         //$$ glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, glTextureId(color), 0);
@@ -171,7 +177,7 @@ final class GpuFrame implements AutoCloseable {
             }
             //#endif
         } catch (Throwable ignored) {
-            withDepth = false;
+            // 挂深度异常时保持 withDepth = false，退回只挂颜色
         }
         depthReady = withDepth;
         status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);

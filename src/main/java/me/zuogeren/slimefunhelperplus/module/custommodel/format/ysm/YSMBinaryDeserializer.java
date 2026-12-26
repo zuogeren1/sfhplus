@@ -128,7 +128,6 @@ public class YSMBinaryDeserializer implements AutoCloseable{
             tempAnims.put(animationId, rawAnimationFile);
         }
 
-        List<RawYsmModel.RawTexture> tempTextures = new ArrayList<>();
         int customTextureCount = reader.readVarInt();
         for (int i = 0; i < customTextureCount; ++i) {
             RawYsmModel.RawTexture tex = new RawYsmModel.RawTexture();
@@ -147,8 +146,6 @@ public class YSMBinaryDeserializer implements AutoCloseable{
                 model.projectiles.get("minecraft:arrow").textures.put(tex.name, tex);
             else
                 model.mainEntity.textures.put(tex.name, tex);
-
-            tempTextures.add(tex);
         }
 
         // Tables回填Hash

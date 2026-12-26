@@ -10,10 +10,8 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
-import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHooks;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxCompletedStructures;
-import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMapOverlay;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuButtonSpec;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuContext;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuOverlay;
@@ -366,6 +364,10 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
             slimefunhelper$syncLocationMenuOptions(options);
 
             FullscreenMapLocationMenu.Bounds bounds = slimefunhelper$bounds();
+            if (bounds == null) {
+                slimefunhelper$clearLocationMenuState();
+                return;
+            }
             int boundsX = bounds.x();
             int boundsY = bounds.y();
             int width = bounds.width();

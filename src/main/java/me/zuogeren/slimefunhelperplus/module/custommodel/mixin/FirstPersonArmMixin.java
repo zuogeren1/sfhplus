@@ -11,6 +11,7 @@ import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -66,6 +67,7 @@ public abstract class FirstPersonArmMixin {
         callbackInfo.cancel();
     }
 
+    @Unique
     private static void renderArm(PoseStack poseStack, SubmitNodeCollector collector, int light,
             float offsetX, boolean rightArm) {
         ModelRuntime arm = CustomModelManager.armRuntime();
@@ -84,6 +86,7 @@ public abstract class FirstPersonArmMixin {
         poseStack.popPose();
     }
 
+    @Unique
     private static boolean isActive() {
         CustomModelModule module = CustomModelModule.INSTANCE;
         return module != null && module.isActive() && module.hideFirstPersonArm.get();

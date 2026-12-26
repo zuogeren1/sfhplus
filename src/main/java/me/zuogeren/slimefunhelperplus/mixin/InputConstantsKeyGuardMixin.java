@@ -12,7 +12,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import org.spongepowered.asm.mixin.Mixin;
 
 /**
- * 兜底拦截 26.3（SDL）下传入 {@link InputConstants#isKeyDown(int)} 的越界键码（如 {@code -1}）。
+ * 兜底拦截 26.3（SDL）下传入 {@code InputConstants#isKeyDown(int)} 的越界键码（如 {@code -1}）。
  *
  * <p>26.3 将未绑定键 {@code InputConstants.UNKNOWN} 从 GLFW 时代的 {@code -1} 改成了 {@code 0}，
  * {@code KeyMapping#shouldSetOnIngameFocus()} 只跳过 {@code 0}；若有模组仍用 {@code -1}（或旧键码）

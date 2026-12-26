@@ -17,9 +17,7 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.network.chat.Component;
 
 /**
  * 「快捷键」页：把所有模块配置里的键位项汇总成一页。
@@ -104,7 +102,7 @@ public class HotkeysPage extends EndfieldModuleConfigScreen {
     }
 
     /**
-     * 搜索同时匹配配置键名与行名：键名按原样匹配，行名交给宿主的 {@link FilterService#nameMatch}，
+     * 搜索同时匹配配置键名与行名：键名按原样匹配，行名交给宿主的 {@code FilterService#nameMatch}，
      * 于是中文行名也能用全拼与首字母搜。
      */
     @Override

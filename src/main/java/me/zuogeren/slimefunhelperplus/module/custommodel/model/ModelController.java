@@ -315,7 +315,7 @@ public final class ModelController {
      * 最近一次跳转的来源状态；首帧进入（或还没 tick 过）为 {@code null}。
      *
      * <p>{@link #tick} 内部完成跳转，调用方拿不到 from/to，所以这里把「刚发生的那次跳转」记下来：
-     * 每帧 tick 之后用 {@link #lastFrom()} / {@link #lastTo()} 取 {@link #blendInto} 即可。
+     * 每帧 tick 之后用本方法与 {@link #lastTo()} 取 {@link #blendInto} 即可。
      */
     public String lastFrom() {
         return lastFrom;
@@ -338,12 +338,16 @@ public final class ModelController {
      */
     public List<String> tick(float ageSeconds, Lengths lengths) {
         State state = stateOf(current);
+        boolean missing = state == null;
         boolean entered = false;
-        if (state == null) {
+        if (missing) {
+            if (states.isEmpty()) {
+                return List.of();
+            }
             state = states.get(0);
         }
         // 第一帧（或状态名在模型里不存在）也要走一次「进入」：状态时间从这里起算
-        if (state == null || !Float.isFinite(stateStart)) {
+        if (missing || !Float.isFinite(stateStart)) {
             enter(state, ageSeconds);
             entered = true;
         }
