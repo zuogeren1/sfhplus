@@ -10,10 +10,10 @@
 
 | 项目 | 要求 / 说明 |
 | --- | --- |
-| Minecraft | `26.1.2` / `26.2` / `26.3`（按游戏版本选择对应 jar） |
+| Minecraft | `26.1.2` / `26.2` / `26.3` / `26.4(.1)`（按游戏版本选择对应 jar，`26.4.1` 包同时兼容 `26.4` 与 `26.4.1`） |
 | 运行环境 | Fabric Client（`Fabric Loader >= 0.19.5`，`Java >= 25`，需安装 `Fabric API`） |
-| 必装前置 | `SlimefunHelper` 宿主（`0.6.0` 需搭配宿主 `1.2.2.6` 及以上；如需配套官方 `SlimefunHelper-Backport`，请查看本仓库 [`official-backport`](https://github.com/zuogeren1/sfhplus/tree/official-backport) 分支） |
-| 可选联动 | `conflux-map`（兼容 `0.1.16` ~ `0.1.21-beta.1`）、`Litematica` + `MaLiLib`、`Litematica-Printer`（Hana/Yur1Ca 分支，兼容 RC10 / RC14）、`QuickShulker`、`JEI`、`Baritone`、`Quick Menu (Renewed)`（均未安装时对应联动自动跳过） |
+| 必装前置 | `SlimefunHelper` 宿主（需搭配宿主 `1.2.3.1` 及以上；`26.4 / 26.4.1` 需搭配 `1.2.3.1-fix2` 及以上；如需配套官方 `SlimefunHelper-Backport`，请查看本仓库 [`official-backport`](https://github.com/zuogeren1/sfhplus/tree/official-backport) 分支） |
+| 可选联动 | `conflux-map`（`0.2.0`）、`Litematica` + `MaLiLib`、`Litematica-Printer`（Hana/Yur1Ca 分支，兼容 RC10 / RC14）、`QuickShulker`、`JEI`、`Baritone`、`Quick Menu (Renewed)`（均未安装时对应联动自动跳过） |
 
 ---
 
@@ -23,6 +23,7 @@
    - `SlimeFunHelper+-26.1.2-<版本>.jar`
    - `SlimeFunHelper+-26.2-<版本>.jar`
    - `SlimeFunHelper+-26.3-<版本>.jar`
+   - `SlimeFunHelper+-26.4.1-<版本>.jar`（同时兼容 `26.4` 与 `26.4.1`）
 2. 与同 MC 版本的 `SlimeFunHelper` 宿主 jar、`Fabric API` 一起放进客户端 `mods/` 目录。
 3. **升级插件版本时请删除旧版 `SlimeFunHelper+*.jar`**，避免 Fabric Loader 因重复 `mod_id` 报错。
 4. 进入游戏后，插件模块会自动并入宿主模块列表（同时聚合展示在 `SlimeFunHelper+` 分组下）：
@@ -42,7 +43,8 @@
 | `AfkBot` | `Tasks` | 关闭 | 后台挂机小号：在同进程建立轻量独立协议连接，支持离线 / IAS 正版账号、自动重连、进服命令、服务器自定义登录屏转发（`DialogScreen`）与格式化聊天日志过滤 |
 | `Hotbar` | `Inv` | 默认关闭 | 扩展快捷栏：同时展示多条背包快捷栏（支持纵向与横向超长排版）、滚轮防抖切栏换手，并提供视觉固定整行交换、单格借位、单格交换与仅预选模式 |
 | `NewClickGui` | `Tasks` | 触发打开 | 全新自绘界面，含模块化开关列表、`ALL` 全局分组与「收藏」分组（全分组收藏模块置顶，原版 ClickGui 同步支持收藏分组与配置页右上角收藏星）、搜索（含 Baritone 分类搜索框）、快捷键行右侧「运行一次」按钮、模块/全局配置页面与多种自绘控件；支持调节背景不透明度、界面动效、字体排版优化，也可开启「接管多人游戏界面的 ClickGui」用多人游戏右上角按钮打开 |
-| `Settings` | `Tasks` | 全局配置 | 集中管理插件统一设置，提供「模块语言」（`ENGLISH` / `CHINESE`）、「重写宿主创造飞行」（还原原版创造飞行手感并兼容其他 mod 调速）及「打印机放置使用数据包」（仅安装 Hana/Yur1Ca 分支 `Litematica-Printer` 时显示） |
+| `Settings` | `Tasks` | 全局配置 | 集中管理插件统一设置，提供「模块语言」（`ENGLISH` / `CHINESE`）、「JEI 纯客户端配方填充」（仅安装 JEI 时显示）以及 Hana/Yur1Ca 分支 `Litematica-Printer` 的数据包放置与宿主双挖联动开关 |
+| `HostPatches` | `Tasks` | 按项独立开关 | 宿主补丁：集中控制插件侧对宿主与运行环境的全部修补开关，包含单次挖掘防误挖修复、双挖顺延下一刻起挖、容器缓存持久化修复、退出同步保存容器缓存、重写宿主创造飞行（自动迁移旧设置）、输入框右键快速清空与 26.3+ 越界键码崩溃兜底 |
 | `CustomModel` | `Render` | 默认关闭 | 加载本地 `.ysm` 自定义玩家模型替换自身外观（**仅本地自己可见，不向服务端或他人同步**）；内置模型选择页、动作预览与动画轮盘（当前仍在持续打磨中） |
 | `CarbonRender` | `Render` | 默认关闭 | 物品模型 GPU 实例化渲染（移植自 Carbon，以世界掉落物为主）：重复物品几何只上传一次并合并绘制；仅在 OpenGL 3.3 及以上启用，不支持或出错时自动退回原版，关闭后完全交还原版 |
 | `ConfluxMapHelper` | `Survival` | 按需启用 | 与 `conflux-map` 联动的地图增强模块：支持全屏地图右键菜单（自定义指令、自动补全、复制坐标、`/!!travel to`、种子预测结构标点「已完成」红叉标记）、已加载区块边界绘制、旅行目标点同步、小地图连续缩放（`0.1` ~ `8`）、全屏地图内聊天输入框，以及将宿主标点显示或同步写入 Conflux 的 `SFH` 路径点分组 |
@@ -75,7 +77,7 @@
 
 ```text
 SlimefunHelper-26.x/
-├── build/release/  ← 宿主三版本 jar（插件编译期依赖）
+├── build/release/  ← 宿主四版本 jar（插件编译期依赖）
 ├── src/            ← 宿主源码
 └── plugin/         ← 本仓库
 ```
@@ -83,11 +85,11 @@ SlimefunHelper-26.x/
 在宿主仓库根目录执行（需配置 JDK 25）：
 
 ```bash
-# 三版本编译检查
-./gradlew -p plugin :26.2:compileJava :26.1.2:compileJava :26.3:compileJava --console=plain
+# 四版本编译检查
+./gradlew -p plugin :26.2:compileJava :26.1.2:compileJava :26.3:compileJava :26.4.1:compileJava --console=plain
 
-# 三版本打包并汇总到 plugin/build/libs/
-./gradlew -p plugin :26.2:build :26.1.2:build :26.3:build --console=plain
+# 四版本打包并汇总到 plugin/build/libs/
+./gradlew -p plugin :26.2:build :26.1.2:build :26.3:build :26.4.1:build --console=plain
 
 # 启动宿主客户端联动调试（会自动构建并同步最新插件 jar 到宿主 run/26.2/mods）
 ./gradlew :26.2:runClient --console=plain
