@@ -168,11 +168,16 @@ public final class OnSpotShulkerPlanner {
                 }
                 int nonEmpty = 0;
                 boolean matchesLog = false;
-                for (List<ItemStack> opts : def.slotOptions()) {
+                for (int i = 0; i < def.slotOptions().size(); i++) {
+                    List<ItemStack> opts = def.slotOptions().get(i);
                     if (opts == null || opts.isEmpty()) {
                         continue;
                     }
                     nonEmpty++;
+                    if (ItemMatchUtils.matchesTag(logSample, def.slotTag(i))) {
+                        matchesLog = true;
+                        continue;
+                    }
                     for (ItemStack o : opts) {
                         if (logKey.equals(ItemMatchUtils.toCacheKey(o))) {
                             matchesLog = true;

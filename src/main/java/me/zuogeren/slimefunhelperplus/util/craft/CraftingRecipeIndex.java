@@ -15,7 +15,9 @@ import mezz.jei.api.constants.RecipeTypes;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.tags.TagKey;
 import net.minecraft.util.context.ContextMap;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingRecipe;
@@ -26,6 +28,7 @@ import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay;
 import net.minecraft.world.item.crafting.display.SlotDisplay;
 import net.minecraft.world.item.crafting.display.SlotDisplayContext;
 import net.minecraft.world.level.Level;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 合成配方索引：优先从 JEI 运行时读取完整工作台/背包合成配方，并在未安装 JEI 时回退到宿主配方书缓存。
@@ -95,6 +98,27 @@ public final class CraftingRecipeIndex {
         out.add(new CraftRecipeDef(new ItemStack(Items.SHULKER_BOX), shulkerKey, false, slots));
     }
 
+    @Nullable
+    private static TagKey<Item> extractSlotTag(@Nullable SlotDisplay display) {
+        if (display == null) {
+            return null;
+        }
+        if (display instanceof SlotDisplay.WithRemainder withRemainder) {
+            return extractSlotTag(withRemainder.input());
+        }
+        if (display instanceof SlotDisplay.Composite composite && composite.contents().size() == 1) {
+            return extractSlotTag(composite.contents().getFirst());
+        }
+        if (display instanceof SlotDisplay.TagSlotDisplay tagDisplay) {
+            //#if MC >= 260300
+            //$$ return tagDisplay.tag().unwrapKey().orElse(null);
+            //#else
+            return tagDisplay.tag();
+            //#endif
+        }
+        return null;
+    }
+
     private static List<ItemStack> resolveDisplayCached(
             SlotDisplay display, ContextMap context, Map<SlotDisplay, List<ItemStack>> displayCache) {
         List<ItemStack> cached = displayCache.get(display);
@@ -102,6 +126,12 @@ public final class CraftingRecipeIndex {
             return cached;
         }
         List<ItemStack> resolved = normalizeOptions(display.resolveForStacks(context));
+        if (resolved.isEmpty()) {
+            TagKey<Item> tag = extractSlotTag(display);
+            if (tag != null) {
+                resolved = normalizeOptions(ItemMatchUtils.resolveTagItems(Minecraft.getInstance(), tag));
+            }
+        }
         displayCache.put(display, resolved);
         return resolved;
     }
@@ -130,16 +160,21 @@ public final class CraftingRecipeIndex {
             int gridW = fits2x2 ? 2 : 3;
             int gridSize = gridW * gridW;
             List<List<ItemStack>> slots = new ArrayList<>(gridSize);
+            List<@Nullable TagKey<Item>> slotTags = new ArrayList<>(gridSize);
             for (int i = 0; i < gridSize; i++) {
                 slots.add(List.of());
+                slotTags.add(null);
             }
             boolean hasAny = false;
             for (int r = 0; r < h; r++) {
                 for (int c = 0; c < w; c++) {
-                    List<ItemStack> cleaned = resolveDisplayCached(raw.get(r * w + c), context, displayCache);
+                    SlotDisplay slotDisplay = raw.get(r * w + c);
+                    List<ItemStack> cleaned = resolveDisplayCached(slotDisplay, context, displayCache);
                     if (!cleaned.isEmpty()) {
                         hasAny = true;
-                        slots.set(r * gridW + c, cleaned);
+                        int idx = r * gridW + c;
+                        slots.set(idx, cleaned);
+                        slotTags.set(idx, extractSlotTag(slotDisplay));
                     }
                 }
             }
@@ -147,7 +182,7 @@ public final class CraftingRecipeIndex {
                 return;
             }
             out.add(new CraftRecipeDef(
-                    outStack.copy(), ItemMatchUtils.toCacheKey(outStack), fits2x2, slots));
+                    outStack.copy(), ItemMatchUtils.toCacheKey(outStack), fits2x2, slots, slotTags));
         } else if (display instanceof ShapelessCraftingRecipeDisplay shapeless) {
             List<ItemStack> outputs = shapeless.result().resolveForStacks(context);
             if (outputs.isEmpty()) {
@@ -162,21 +197,25 @@ public final class CraftingRecipeIndex {
                 return;
             }
             List<List<ItemStack>> nonEmpty = new ArrayList<>();
+            List<@Nullable TagKey<Item>> nonEmptyTags = new ArrayList<>();
             for (SlotDisplay slot : raw) {
                 List<ItemStack> cleaned = resolveDisplayCached(slot, context, displayCache);
                 if (cleaned.isEmpty()) {
                     return;
                 }
                 nonEmpty.add(cleaned);
+                nonEmptyTags.add(extractSlotTag(slot));
             }
             boolean fits2x2 = nonEmpty.size() <= 4;
             int gridSize = fits2x2 ? 4 : 9;
             List<List<ItemStack>> slots = new ArrayList<>(gridSize);
+            List<@Nullable TagKey<Item>> slotTags = new ArrayList<>(gridSize);
             for (int i = 0; i < gridSize; i++) {
                 slots.add(i < nonEmpty.size() ? nonEmpty.get(i) : List.of());
+                slotTags.add(i < nonEmptyTags.size() ? nonEmptyTags.get(i) : null);
             }
             out.add(new CraftRecipeDef(
-                    outStack.copy(), ItemMatchUtils.toCacheKey(outStack), fits2x2, slots));
+                    outStack.copy(), ItemMatchUtils.toCacheKey(outStack), fits2x2, slots, slotTags));
         }
     }
 

@@ -302,7 +302,7 @@ public class MaterialFetchScreen extends GenericScreen {
                             k -> new Acc(
                                     k,
                                     miss.sample().copyWithCount(1),
-                                    ItemMatchUtils.displayLabel(miss.sample()),
+                                    miss.resolvedLabel(),
                                     new LinkedHashMap<>()));
                     acc.byProduct().merge(row.displayName, miss.count(), Integer::sum);
                 }
@@ -377,7 +377,10 @@ public class MaterialFetchScreen extends GenericScreen {
 
     private static boolean matchesMissingSummarySearch(MissingMaterialSummary summary, String lowerQuery) {
         if (summary.displayName().toLowerCase(Locale.ROOT).contains(lowerQuery)
-                || summary.cacheKey().toLowerCase(Locale.ROOT).contains(lowerQuery)) {
+                || summary.cacheKey().toLowerCase(Locale.ROOT).contains(lowerQuery)
+                || ItemMatchUtils.formatCacheKeyForDisplay(summary.cacheKey())
+                        .toLowerCase(Locale.ROOT)
+                        .contains(lowerQuery)) {
             return true;
         }
         for (MissingSource src : summary.sources()) {
@@ -644,21 +647,29 @@ public class MaterialFetchScreen extends GenericScreen {
                         EfCanvas.text(ctx, trimToWidth(sub, 250), rx + 44, ry + 16, pal.ink2());
                         EfCanvas.fill(ctx, rx + QTY_BOX_REL_X, ry + 6, QTY_BOX_W, 16, 0xFF151518);
                     } else if (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE && row.craftPlan != null) {
-                        String sub = "缺 " + row.shortage + " · 原料: " + row.craftPlan.summaryText();
+                        String prefix = row.directTakenBefore > 0
+                                ? "补合 " + row.shortage + " (另直取" + row.directTakenBefore + ")"
+                                : "缺 " + row.shortage;
+                        String sub = prefix + " · 原料: " + row.craftPlan.summaryText();
                         EfCanvas.text(ctx, trimToWidth(sub, 275), rx + 44, ry + 16, 0xFFD9C07E);
                         String arrow = collapsedKeys.contains(row.cacheKey) ? " ▸" : " ▾";
                         String badge = "可合成 ×" + row.craftPlan.expectedProduced() + arrow;
                         EfCanvas.text(ctx, badge, rx + LIST_W - 14 - EfCanvas.textWidth(badge), ry + 10, 0xFFE5B567);
                     } else {
-                        String sub = String.format("缺 %d · 已有 %d", row.shortage, row.availableInInv);
+                        String sub = row.directTakenBefore > 0
+                                ? String.format("仍缺 %d (直取%d后)", row.shortage, row.directTakenBefore)
+                                : String.format("缺 %d · 已有 %d", row.shortage, row.availableInInv);
                         if (row.craftPlan != null && !row.craftPlan.missingNeeds().isEmpty()) {
                             WarehouseCraftPlanner.RawNeed first = row.craftPlan.missingNeeds().getFirst();
-                            sub += " · 缺料如 " + first.count() + "×" + ItemMatchUtils.displayLabel(first.sample());
+                            sub += " · 缺料如 " + first.count() + "×" + first.resolvedLabel();
                         }
                         EfCanvas.text(ctx, trimToWidth(sub, 275), rx + 44, ry + 16, 0xFF7A7A84);
                         boolean treeable = hasTree(row);
                         String arrow = treeable ? (collapsedKeys.contains(row.cacheKey) ? " ▸" : " ▾") : "";
-                        String badge = (row.hasCraftRecipe ? "原料不足" : "仓库中不存在") + arrow;
+                        String badge = (row.hasCraftRecipe
+                                ? "原料不足"
+                                : (row.directTakenBefore > 0 ? "仓库余量不足" : "仓库中不存在"))
+                                + arrow;
                         int badgeColor = row.hasCraftRecipe ? 0xFFE5B567 : 0xFFE88A66;
                         EfCanvas.text(ctx, badge, rx + LIST_W - 14 - EfCanvas.textWidth(badge), ry + 10, badgeColor);
                     }
@@ -961,7 +972,8 @@ public class MaterialFetchScreen extends GenericScreen {
                 }
                 List<Component> lines = new ArrayList<>();
                 lines.add(Component.literal("§f" + summary.displayName()));
-                lines.add(Component.literal("§7ID: " + summary.cacheKey()));
+                String idPrefix = ItemMatchUtils.isTagCacheKey(summary.cacheKey()) ? "§7标签: " : "§7ID: ";
+                lines.add(Component.literal(idPrefix + ItemMatchUtils.formatCacheKeyForDisplay(summary.cacheKey())));
                 int maxStack = Math.max(1, summary.sample().getMaxStackSize());
                 lines.add(Component.literal(
                         "§c仓库缺失上游材料 · 总计需: §f"
@@ -1237,7 +1249,7 @@ public class MaterialFetchScreen extends GenericScreen {
         int rightW = EfCanvas.textWidth(rightTag);
         int textX = iconX + 20;
         int maxLabelW = Math.max(40, (rx + LIST_W - 22 - rightW) - textX);
-        String namePart = ItemMatchUtils.displayLabel(node.sample()) + " ×" + node.requiredCount();
+        String namePart = node.resolvedLabel() + " ×" + node.requiredCount();
         if (!node.children().isEmpty() && node.producedCount() > node.requiredCount()) {
             namePart += " (产" + node.producedCount() + ")";
         }
@@ -1397,7 +1409,8 @@ public class MaterialFetchScreen extends GenericScreen {
         for (int i = 0; i < allMissingSummaries.size(); i++) {
             MissingMaterialSummary s = allMissingSummaries.get(i);
             String name = escapeMarkdownCell(s.displayName());
-            String id = s.cacheKey() == null || s.cacheKey().isBlank() ? "-" : "`" + escapeMarkdownCell(s.cacheKey()) + "`";
+            String displayId = ItemMatchUtils.formatCacheKeyForDisplay(s.cacheKey());
+            String id = "-".equals(displayId) ? "-" : "`" + escapeMarkdownCell(displayId) + "`";
             String stacksStr = formatStackSummary(s.totalCount(), Math.max(1, s.sample().getMaxStackSize()));
             StringBuilder srcBuf = new StringBuilder();
             for (int j = 0; j < s.sources().size(); j++) {

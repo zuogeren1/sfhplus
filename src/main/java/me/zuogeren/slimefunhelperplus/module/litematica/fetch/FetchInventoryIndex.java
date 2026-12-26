@@ -64,6 +64,7 @@ public final class FetchInventoryIndex {
         public final String displayName;
         public final int shortage;
         public final int availableInInv;
+        public final int directTakenBefore;
         public final int warehouseLoose;
         public final int warehouseShulker;
         public final int warehouseContainers;
@@ -85,12 +86,41 @@ public final class FetchInventoryIndex {
                 int warehouseContainers,
                 boolean hasCraftRecipe,
                 @Nullable WarehouseCraftPlanner.WarehouseCraftPlan craftPlan) {
+            this(
+                    kind,
+                    sample,
+                    cacheKey,
+                    displayName,
+                    shortage,
+                    availableInInv,
+                    0,
+                    warehouseLoose,
+                    warehouseShulker,
+                    warehouseContainers,
+                    hasCraftRecipe,
+                    craftPlan);
+        }
+
+        PlanRow(
+                PlanRowKind kind,
+                ItemStack sample,
+                String cacheKey,
+                String displayName,
+                int shortage,
+                int availableInInv,
+                int directTakenBefore,
+                int warehouseLoose,
+                int warehouseShulker,
+                int warehouseContainers,
+                boolean hasCraftRecipe,
+                @Nullable WarehouseCraftPlanner.WarehouseCraftPlan craftPlan) {
             this.kind = kind;
             this.sample = sample.copyWithCount(1);
             this.cacheKey = cacheKey;
             this.displayName = displayName;
             this.shortage = shortage;
             this.availableInInv = availableInInv;
+            this.directTakenBefore = Math.max(0, directTakenBefore);
             this.warehouseLoose = warehouseLoose;
             this.warehouseShulker = warehouseShulker;
             this.warehouseContainers = warehouseContainers;
@@ -427,6 +457,23 @@ public final class FetchInventoryIndex {
                         containers,
                         hasRecipe,
                         null));
+                int remainder = shortage - reserved;
+                if (remainder > 0) {
+                    // 仓库现货不足以一次直取齐时，把直取后的余下缺口同步送入自动合成/缺料分析，避免拆成两轮收集
+                    pendingCraftRows.add(new PlanRow(
+                            PlanRowKind.MISSING,
+                            sample,
+                            cacheKey,
+                            label,
+                            remainder,
+                            combinedAvail + reserved,
+                            reserved,
+                            0,
+                            0,
+                            0,
+                            hasRecipe,
+                            null));
+                }
             } else {
                 pendingCraftRows.add(new PlanRow(
                         PlanRowKind.MISSING,
@@ -443,6 +490,8 @@ public final class FetchInventoryIndex {
             }
         }
 
+        // 两阶段规划：先让所有可完整合成的行扣减共享库存池，再基于最终剩余库存为缺料行生成一致的分析树
+        List<PlanRow> unresolvedRows = new ArrayList<>();
         for (PlanRow pending : pendingCraftRows) {
             WarehouseCraftPlanner.WarehouseCraftPlan plan =
                     (craftPlanner != null && pending.hasCraftRecipe)
@@ -456,25 +505,35 @@ public final class FetchInventoryIndex {
                         pending.displayName,
                         pending.shortage,
                         pending.availableInInv,
+                        pending.directTakenBefore,
                         0,
                         0,
                         0,
                         true,
                         plan));
             } else {
-                missingRows.add(new PlanRow(
-                        PlanRowKind.MISSING,
-                        pending.sample,
-                        pending.cacheKey,
-                        pending.displayName,
-                        pending.shortage,
-                        pending.availableInInv,
-                        0,
-                        0,
-                        0,
-                        pending.hasCraftRecipe,
-                        plan));
+                unresolvedRows.add(pending);
             }
+        }
+
+        for (PlanRow pending : unresolvedRows) {
+            WarehouseCraftPlanner.WarehouseCraftPlan partialPlan =
+                    (craftPlanner != null && pending.hasCraftRecipe)
+                            ? craftPlanner.plan(pending.sample, pending.cacheKey, pending.shortage, craftPool)
+                            : null;
+            missingRows.add(new PlanRow(
+                    PlanRowKind.MISSING,
+                    pending.sample,
+                    pending.cacheKey,
+                    pending.displayName,
+                    pending.shortage,
+                    pending.availableInInv,
+                    pending.directTakenBefore,
+                    0,
+                    0,
+                    0,
+                    pending.hasCraftRecipe,
+                    partialPlan));
         }
 
         directRows.sort(Comparator.comparingInt((PlanRow r) -> r.shortage).reversed());
@@ -907,7 +966,7 @@ public final class FetchInventoryIndex {
                 continue;
             }
             for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(st)) {
-                if (inside == null || inside.isEmpty() || ItemMatchUtils.getSlimefunId(inside) != null) {
+                if (!ItemMatchUtils.isPlainVanillaItem(inside)) {
                     continue;
                 }
                 if (inside.is(Items.SHULKER_SHELL)
@@ -929,7 +988,7 @@ public final class FetchInventoryIndex {
         Map<String, Integer> invCounts = new HashMap<>();
         for (int i = 0; i < 36; i++) {
             ItemStack st = mc.player.getInventory().getItem(i);
-            if (st.isEmpty() || ItemMatchUtils.getSlimefunId(st) != null) {
+            if (!ItemMatchUtils.isPlainVanillaItem(st)) {
                 continue;
             }
             if (st.is(Items.SHULKER_SHELL)
