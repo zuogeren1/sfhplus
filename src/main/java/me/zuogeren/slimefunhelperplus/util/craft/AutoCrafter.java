@@ -172,6 +172,98 @@ public final class AutoCrafter {
         return capacity;
     }
 
+    /**
+     * 统计把 {@code batch} 轮配方原料从主背包移入合成格后，主背包可容纳的产物上限。
+     * 满包时若某格原料（如 1 个箱子或 2 个潜影壳）会被整格移入合成格清空，该空出的槽位可直接接收合成产物。
+     */
+    public static int countOutputCapacityForStep(
+            AbstractContainerMenu menu, CraftStep step, int batch) {
+        if (menu == null || step == null || batch <= 0) {
+            return 0;
+        }
+        ItemStack outSample = step.recipe().output();
+        if (outSample == null || outSample.isEmpty()) {
+            return 0;
+        }
+        int baseCap = countOutputCapacity(menu, outSample);
+        int maxStackOut = Math.max(1, outSample.getMaxStackSize());
+        int emptiedSlots = countSlotsEmptiedByConsume(menu, step, batch);
+        long total = (long) baseCap + (long) emptiedSlots * maxStackOut;
+        return (int) Math.min(Integer.MAX_VALUE, total);
+    }
+
+    /** 在不超过 {@code maxCraftable} 的前提下，计算背包空间（含原料消耗腾出的空位）允许的最大合成轮数。 */
+    public static int maxBatchesFittingOutputSpace(
+            AbstractContainerMenu menu, CraftStep step, int maxCraftable) {
+        if (menu == null || step == null || maxCraftable <= 0) {
+            return 0;
+        }
+        int outPerCraft = Math.max(1, step.recipe().output().getCount());
+        int baseCap = countOutputCapacity(menu, step.recipe().output());
+        if (baseCap / outPerCraft >= maxCraftable) {
+            return maxCraftable;
+        }
+        for (int b = maxCraftable; b >= 1; b--) {
+            if (countOutputCapacityForStep(menu, step, b) >= b * outPerCraft) {
+                return b;
+            }
+        }
+        return 0;
+    }
+
+    private static int countSlotsEmptiedByConsume(
+            AbstractContainerMenu menu, CraftStep step, int batch) {
+        List<ItemStack> pattern = step.gridPattern();
+        int slotCount = menu.slots.size();
+        int[] remainingCounts = new int[slotCount];
+        boolean[] mainSlot = new boolean[slotCount];
+        for (int i = 0; i < slotCount; i++) {
+            Slot slot = menu.getSlot(i);
+            if (isMainInventorySlot(slot) && !slot.getItem().isEmpty()) {
+                mainSlot[i] = true;
+                remainingCounts[i] = slot.getItem().getCount();
+            }
+        }
+        for (int i = 0; i < pattern.size(); i++) {
+            ItemStack req = pattern.get(i);
+            if (req == null || req.isEmpty()) {
+                continue;
+            }
+            int occ = 0;
+            for (int j = 0; j < pattern.size(); j++) {
+                if (j < i && ItemMatchUtils.sameItem(pattern.get(j), req)) {
+                    occ = -1;
+                    break;
+                }
+                if (ItemMatchUtils.sameItem(pattern.get(j), req)) {
+                    occ++;
+                }
+            }
+            if (occ <= 0) {
+                continue;
+            }
+            int toConsume = occ * batch;
+            for (int s = 0; s < slotCount && toConsume > 0; s++) {
+                if (!mainSlot[s] || remainingCounts[s] <= 0) {
+                    continue;
+                }
+                if (!ItemMatchUtils.sameItem(menu.getSlot(s).getItem(), req)) {
+                    continue;
+                }
+                int take = Math.min(remainingCounts[s], toConsume);
+                remainingCounts[s] -= take;
+                toConsume -= take;
+            }
+        }
+        int emptied = 0;
+        for (int i = 0; i < slotCount; i++) {
+            if (mainSlot[i] && remainingCounts[i] == 0) {
+                emptied++;
+            }
+        }
+        return emptied;
+    }
+
     public static int countMatchingInPlayerSlots(AbstractContainerMenu menu, ItemStack sample) {
         if (menu == null || sample == null || sample.isEmpty()) {
             return 0;

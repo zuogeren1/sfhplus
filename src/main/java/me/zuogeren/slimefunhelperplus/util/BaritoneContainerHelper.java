@@ -6,6 +6,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import me.matl114.accessors.hacks.PlayerInteractionAccess;
+import me.matl114.hacks.utils.move.goal.GoalBlockPos;
+import me.matl114.hacks.utils.move.goal.GoalList;
+import me.matl114.hacks.utils.move.goal.GoalNear;
+import me.matl114.hacks.utils.move.goal.IPathGoal;
 import me.matl114.hooks.BaritoneHooks;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -29,6 +33,7 @@ import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -372,6 +377,80 @@ public final class BaritoneContainerHelper {
             }
         }
         return fallbackNonEmpty >= 0 ? fallbackNonEmpty : fallbackAnyShulker;
+    }
+
+    /**
+     * 为箱子墙/高处容器构造 Baritone 地面站位目标集合：
+     * 避免把 {@code GoalNear(chestPos, 2.0)} 直接挂在高处方块上导致曼哈顿距离无地面解而寻路失败，
+     * 改为枚举周围 4.2 格交互半径内所有可站立的地面格位作为 {@link GoalList}（{@code GoalComposite}）。
+     */
+    public static IPathGoal buildContainerApproachGoal(
+            @Nullable Level level, BlockPos primary, @Nullable BlockPos secondary) {
+        if (level == null) {
+            return new GoalNear(primary, 3.0D);
+        }
+        record StandCandidate(BlockPos pos, double eyeDistSqr) {}
+        List<BlockPos> targets = secondary != null && !secondary.equals(primary)
+                ? List.of(primary, secondary)
+                : List.of(primary);
+        Set<BlockPos> seen = new HashSet<>();
+        List<StandCandidate> candidates = new ArrayList<>();
+        for (BlockPos chestPos : targets) {
+            for (int dy = -5; dy <= 2; dy++) {
+                for (int dx = -4; dx <= 4; dx++) {
+                    for (int dz = -4; dz <= 4; dz++) {
+                        BlockPos feet = chestPos.offset(dx, dy, dz);
+                        if (!seen.add(feet) || !level.isInWorldBounds(feet)) {
+                            continue;
+                        }
+                        if (!isWalkableStandPos(level, feet)) {
+                            continue;
+                        }
+                        Vec3 eye = new Vec3(feet.getX() + 0.5D, feet.getY() + 1.62D, feet.getZ() + 0.5D);
+                        double bestEyeDistSqr = Double.MAX_VALUE;
+                        for (BlockPos t : targets) {
+                            double d = eye.distanceToSqr(Vec3.atCenterOf(t));
+                            if (d < bestEyeDistSqr) {
+                                bestEyeDistSqr = d;
+                            }
+                        }
+                        if (bestEyeDistSqr <= 18.0D) {
+                            candidates.add(new StandCandidate(feet, bestEyeDistSqr));
+                        }
+                    }
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            return new GoalNear(primary, 3.5D);
+        }
+        candidates.sort(Comparator.comparingDouble(StandCandidate::eyeDistSqr));
+        int limit = Math.min(24, candidates.size());
+        List<IPathGoal> goals = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            goals.add(new GoalBlockPos(candidates.get(i).pos()));
+        }
+        return new GoalList(goals);
+    }
+
+    private static boolean isWalkableStandPos(Level level, BlockPos feet) {
+        BlockPos below = feet.below();
+        BlockPos head = feet.above();
+        if (!level.isInWorldBounds(below) || !level.isInWorldBounds(head)) {
+            return false;
+        }
+        if (!level.getFluidState(feet).isEmpty() || !level.getFluidState(head).isEmpty()) {
+            return false;
+        }
+        VoxelShape belowShape = level.getBlockState(below).getCollisionShape(level, below);
+        if (belowShape.isEmpty()) {
+            return false;
+        }
+        VoxelShape feetShape = level.getBlockState(feet).getCollisionShape(level, feet);
+        if (!feetShape.isEmpty() && feetShape.max(Direction.Axis.Y) > 0.5D) {
+            return false;
+        }
+        return level.getBlockState(head).getCollisionShape(level, head).isEmpty();
     }
 
     public static boolean isAtReturnPosition(@Nullable LocalPlayer player, @Nullable BlockPos returnPos) {

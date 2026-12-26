@@ -506,6 +506,42 @@ public final class ShulkerBoxUtils {
                 bestSlot = i;
             }
         }
+        if (bestSlot >= 0) {
+            return bestSlot;
+        }
+        // 兜底：若背包除潜影盒与工具外全被合盒材料占满，允许暂丢 1 格「拿走后仍够合盒」的富余堆叠（如多组木板/箱子/潜影壳）
+        int totalShells = countShulkerShells(mc);
+        int totalChests = countChests(mc);
+        int totalPlankEquiv = countPlanks(mc) + countLogs(mc) * 4;
+        int planksNeed = (totalChests >= 1 ? 0 : 8) + (alsoNeedCraftingTable ? 4 : 0);
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = mc.player.getInventory().getItem(i);
+            if (s.isEmpty()
+                    || isShulkerBox(s)
+                    || s.isDamageableItem()
+                    || s.has(DataComponents.TOOL)
+                    || ItemMatchUtils.getSlimefunId(s) != null) {
+                continue;
+            }
+            boolean surplus = false;
+            if (s.is(Items.SHULKER_SHELL) && totalShells - s.getCount() >= 2) {
+                surplus = true;
+            } else if (s.is(Items.CHEST) && totalChests - s.getCount() >= 1) {
+                surplus = true;
+            } else if (s.is(ItemTags.PLANKS) && totalPlankEquiv - s.getCount() >= planksNeed) {
+                surplus = true;
+            } else if (s.is(ItemTags.LOGS) && totalPlankEquiv - s.getCount() * 4 >= planksNeed) {
+                surplus = true;
+            }
+            if (!surplus) {
+                continue;
+            }
+            int score = s.getCount() + (i >= 9 ? 1000 : 0);
+            if (score > bestScore) {
+                bestScore = score;
+                bestSlot = i;
+            }
+        }
         return bestSlot;
     }
 
