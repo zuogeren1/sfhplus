@@ -21,6 +21,7 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
 import me.zuogeren.slimefunhelperplus.module.settings.PluginSettingsModule;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopHelperModule;
+import me.zuogeren.slimefunhelperplus.module.stonecutter.FastStonecutterModule;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 
@@ -80,6 +81,8 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Render", FriendWine::new);
         // 扩展快捷栏：多栏展示 + 滚轮切栏换手，挂 Inv 组
         registerInto(context, "Inv", HotbarModule::new);
+        // 快捷切石：参照宿主 FastCraft 在切石机界面提供历史记忆、补料选配方与批量切石，挂 Inv 组
+        registerInto(context, "Inv", FastStonecutterModule::new);
         registerInto(context, "Tasks", NewClickGui::new);
         // 插件统一设置：管理跨模块公共配置（如模块命名语言）
         registerInto(context, "Tasks", PluginSettingsModule::new);

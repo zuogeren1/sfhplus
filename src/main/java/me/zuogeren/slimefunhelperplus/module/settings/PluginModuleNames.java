@@ -54,6 +54,12 @@ public final class PluginModuleNames {
                     "Hotbar",
                     "扩展快捷栏"),
             new ModuleNameSpec(
+                    "FastStonecutter",
+                    "module-toggle.fast-stonecutter.enable",
+                    "fast-stonecutter.enable",
+                    "FastStonecutter",
+                    "快捷切石"),
+            new ModuleNameSpec(
                     "LocatorTrack",
                     "module-toggle.locator-bar.enable",
                     "locator-bar.enable",
