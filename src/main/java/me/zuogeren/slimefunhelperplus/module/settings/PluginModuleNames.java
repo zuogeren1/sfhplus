@@ -7,7 +7,7 @@ import java.util.Objects;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.plugins.internal.PluginManager;
 import me.matl114.utils.ChatUtils;
-import me.zuogeren.slimefunhelperplus.PlusPlugin;
+import me.zuogeren.slimefunhelperplus.config.PluginConfig;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -116,7 +116,7 @@ public final class PluginModuleNames {
     /** 若传入的是本插件注册的模块，返回按当前语言设置解析后的名称；否则返回 {@code null}。 */
     @Nullable
     public static String displayNameIfPlugin(@Nullable BaseModule module) {
-        if (module == null || !PlusPlugin.PLUGIN_ID.equals(PluginManager.getInstance().ownerOf(module))) {
+        if (module == null || !PluginConfig.PLUGIN_ID.equals(PluginManager.getInstance().ownerOf(module))) {
             return null;
         }
         ModuleNameSpec spec = BY_MODULE_ID.get(module.getName());

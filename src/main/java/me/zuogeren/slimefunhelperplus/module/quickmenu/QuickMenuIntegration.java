@@ -1,15 +1,8 @@
 package me.zuogeren.slimefunhelperplus.module.quickmenu;
 
 import java.util.List;
-import me.matl114.hacks.utils.ClientUtils;
-import me.matl114.utils.Debug;
-import me.zuogeren.slimefunhelperplus.module.afkbot.AfkBotManagerScreen;
-import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
-import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
-import me.zuogeren.slimefunhelperplus.module.custommodel.ui.ModelPickerScreen;
-import me.zuogeren.slimefunhelperplus.module.custommodel.ui.ModelRouletteScreen;
-import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
-import me.zuogeren.slimefunhelperplus.module.shophelper.ui.ShopCatalogScreen;
+import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry;
+import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry.ScreenEntry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import xyz.inorganic.quickmenu.data.command_actions.ActionData;
@@ -21,50 +14,17 @@ import xyz.inorganic.quickmenu.data.command_actions.CommandActionData;
  * <p>Quick Menu 的 {@link ActionData} 是 JVM sealed class（仅允许自带 4 个子类），
  * 因此这里复用 {@link CommandActionData} 并附着 {@link QuickMenuSfhActionAccess} 标记，
  * 在序列化、动作列表编辑、动作选择器与执行层提供独立的 {@code sfhplus} 动作分类。
+ * 具体界面入口由各模块自行向 {@link PluginScreenRegistry} 登记，本类不直接耦合具体业务模块。
  */
 public final class QuickMenuIntegration {
     public static final String ACTION_TYPE = "sfhplus";
     public static final String ACTION_TYPE_DISPLAY = "SFH+";
-
-    public static final String SCREEN_SHOP_PANEL = "open_shop_panel";
-    public static final String SCREEN_NEW_CLICK_GUI = "open_new_click_gui";
-    public static final String SCREEN_MODEL_PICKER = "open_model_picker";
-    public static final String SCREEN_MODEL_ROULETTE = "open_model_roulette";
-    public static final String SCREEN_AFKBOT_MANAGER = "open_afkbot_manager";
-
-    public record ScreenEntry(String id, String moduleTag, String translationKey, String fallbackName) {}
-
-    private static final List<ScreenEntry> ENTRIES = List.of(
-            new ScreenEntry(
-                    SCREEN_SHOP_PANEL,
-                    "ShopHelper",
-                    "sfhplus.quickmenu.screen.open_shop_panel",
-                    "ShopHelper: 打开商店面板"),
-            new ScreenEntry(
-                    SCREEN_NEW_CLICK_GUI,
-                    "NewClickGui",
-                    "sfhplus.quickmenu.screen.open_new_click_gui",
-                    "打开 NewClickGui"),
-            new ScreenEntry(
-                    SCREEN_MODEL_PICKER,
-                    "CustomModel",
-                    "sfhplus.quickmenu.screen.open_model_picker",
-                    "CustomModel: 打开模型选择界面"),
-            new ScreenEntry(
-                    SCREEN_MODEL_ROULETTE,
-                    "CustomModel",
-                    "sfhplus.quickmenu.screen.open_model_roulette",
-                    "CustomModel: 打开动作轮盘界面"),
-            new ScreenEntry(
-                    SCREEN_AFKBOT_MANAGER,
-                    "AfkBot",
-                    "sfhplus.quickmenu.screen.open_afkbot_manager",
-                    "AfkBot: 打开多小号管理界面"));
+    public static final String DEFAULT_SCREEN_ID = "open_shop_panel";
 
     private QuickMenuIntegration() {}
 
     public static List<ScreenEntry> entries() {
-        return ENTRIES;
+        return PluginScreenRegistry.entries();
     }
 
     public static ActionData createAction(String screenId) {
@@ -75,25 +35,26 @@ public final class QuickMenuIntegration {
     }
 
     public static String normalizeScreenId(String screenId) {
-        if (screenId != null) {
-            for (ScreenEntry entry : ENTRIES) {
-                if (entry.id().equals(screenId)) {
-                    return entry.id();
-                }
-            }
+        ScreenEntry found = PluginScreenRegistry.find(screenId);
+        if (found != null) {
+            return found.id();
         }
-        return SCREEN_SHOP_PANEL;
+        ScreenEntry fallback = PluginScreenRegistry.find(DEFAULT_SCREEN_ID);
+        if (fallback != null) {
+            return fallback.id();
+        }
+        ScreenEntry first = PluginScreenRegistry.firstOrNull();
+        return first != null ? first.id() : DEFAULT_SCREEN_ID;
     }
 
     public static String displayName(String screenId) {
-        for (ScreenEntry entry : ENTRIES) {
-            if (entry.id().equals(screenId)) {
-                String translated = Component.translatable(entry.translationKey()).getString();
-                if (!entry.translationKey().equals(translated)) {
-                    return translated;
-                }
-                return entry.fallbackName();
+        ScreenEntry entry = PluginScreenRegistry.find(screenId);
+        if (entry != null) {
+            String translated = Component.translatable(entry.translationKey()).getString();
+            if (!entry.translationKey().equals(translated)) {
+                return translated;
             }
+            return entry.fallbackName();
         }
         return screenId == null ? "" : screenId;
     }
@@ -112,50 +73,9 @@ public final class QuickMenuIntegration {
     }
 
     private static void openNow(String screenId) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null) {
-            return;
-        }
-        switch (screenId) {
-            case SCREEN_SHOP_PANEL -> {
-                if (mc.player == null) {
-                    return;
-                }
-                ShopCatalogScreen.open();
-            }
-            case SCREEN_NEW_CLICK_GUI -> {
-                if (ClientUtils.getScreen() != null
-                        && ClientUtils.getScreen().getClass().getPackageName()
-                                .startsWith("me.zuogeren.slimefunhelperplus.module.newclickgui")) {
-                    return;
-                }
-                NewClickGui.openScreen();
-            }
-            case SCREEN_MODEL_PICKER -> {
-                CustomModelModule module = CustomModelModule.INSTANCE;
-                if (module == null || !module.isActive()) {
-                    Debug.chat("§e[CustomModel] 模块尚未启用，请先在 Render 分组开启 CustomModel 或执行 /sfh toggle CustomModel");
-                    return;
-                }
-                ModelPickerScreen.open();
-            }
-            case SCREEN_MODEL_ROULETTE -> {
-                if (mc.player == null) {
-                    return;
-                }
-                CustomModelModule module = CustomModelModule.INSTANCE;
-                if (module == null || !module.isActive()) {
-                    Debug.chat("§e[CustomModel] 模块尚未启用，请先在 Render 分组开启 CustomModel 或执行 /sfh toggle CustomModel");
-                    return;
-                }
-                if (CustomModelManager.runtime() == null) {
-                    Debug.chat("§e[CustomModel] 当前未加载自定义模型，请先在模型选择界面挑选模型");
-                    return;
-                }
-                ModelRouletteScreen.open();
-            }
-            case SCREEN_AFKBOT_MANAGER -> AfkBotManagerScreen.open();
-            default -> {}
+        ScreenEntry entry = PluginScreenRegistry.find(screenId);
+        if (entry != null && entry.opener() != null) {
+            entry.opener().run();
         }
     }
 }

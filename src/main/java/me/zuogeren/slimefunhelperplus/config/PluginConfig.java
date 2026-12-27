@@ -13,6 +13,7 @@ import net.fabricmc.loader.api.FabricLoader;
  * 配置名 {@code sfhelperplus} 必须是 ASCII（中文会让 {@code Identifier} 抛异常）。
  */
 public final class PluginConfig {
+    public static final String PLUGIN_ID = "slimefunhelper-plus";
 
     private static Config config;
 

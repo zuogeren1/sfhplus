@@ -6,7 +6,7 @@ import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.hacks.MainTasks;
 import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.hacks.modules.task.TextFont;
-import me.zuogeren.slimefunhelperplus.module.newclickgui.core.PageActions.Action;
+import me.zuogeren.slimefunhelperplus.hostgui.ModuleActionRegistry.Action;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;

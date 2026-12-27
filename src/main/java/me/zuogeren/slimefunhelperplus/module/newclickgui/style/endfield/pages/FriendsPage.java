@@ -5,7 +5,7 @@ import me.matl114.hacks.api.WrapperConfigRef;
 import me.matl114.hacks.modules.combat.TargetSelector;
 import me.zuogeren.slimefunhelperplus.hostgui.HostEditors;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
-import me.zuogeren.slimefunhelperplus.module.newclickgui.core.PageActions.Action;
+import me.zuogeren.slimefunhelperplus.hostgui.ModuleActionRegistry.Action;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 

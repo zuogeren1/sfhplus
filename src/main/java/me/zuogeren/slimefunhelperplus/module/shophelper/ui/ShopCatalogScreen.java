@@ -774,7 +774,7 @@ public class ShopCatalogScreen extends GenericScreen {
     // ---------- 交互 ----------
 
     private static boolean inside(int mx, int my, int x, int y, int w, int h) {
-        return mx >= x && my >= y && mx < x + w && my < y + h;
+        return EfCanvas.inside(mx, my, x, y, w, h);
     }
 
     private void updateHover(int mouseX, int mouseY) {

@@ -1,8 +1,13 @@
 package me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield;
 
+import java.util.ArrayList;
+import java.util.List;
+import me.matl114.hacks.utils.config.StringFormat;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.ValueCodec;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
+import net.minecraft.network.chat.Component;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 终末地主题各个配置页共用的标准行控件与窗框画法。
@@ -198,5 +203,51 @@ public final class EndfieldWidgets {
         if (hint != null && !hint.isEmpty()) {
             Ef.text(ctx, hint, winX + winW - 8 - Ef.textWidth(hint), y + 3, p.ink2());
         }
+    }
+
+    /**
+     * 模块配置页与全配置页共用的标准控件悬停提示分发（快捷键运行、格式化参数、物品模板、正则预览、彩色文本预览）。
+     *
+     * @return {@code true} 表示已绘制某类控件提示，调用方直接返回即可
+     */
+    public static boolean paintCommonControlTooltip(
+            VDrawContext ctx,
+            EfCanvas.Palette p,
+            boolean hotkeyRunHover,
+            @Nullable StringFormat formatArgumentHover,
+            boolean itemTemplateHover,
+            @Nullable String regexPreviewHover,
+            @Nullable StringFormat editorHover,
+            int mouseX,
+            int mouseY,
+            int screenW,
+            int screenH) {
+        if (hotkeyRunHover) {
+            Ef.tooltip(ctx, p, List.of("点击在游戏中运行一次快捷键"), mouseX, mouseY, screenW, screenH);
+            return true;
+        }
+        if (formatArgumentHover != null) {
+            List<String> lines = new ArrayList<>();
+            for (Component tip : StringFormat.generateTooltipsForArgument(formatArgumentHover.formattingArgument())) {
+                lines.addAll(Ef.wrap(tip.getString(), 240));
+            }
+            Ef.tooltip(ctx, p, lines, mouseX, mouseY, screenW, screenH);
+            return true;
+        }
+        if (itemTemplateHover) {
+            Ef.tooltip(ctx, p, List.of("打开物品编辑屏：附魔、名字、数量等组件在那里改"), mouseX, mouseY, screenW, screenH);
+            return true;
+        }
+        if (regexPreviewHover != null) {
+            Ef.tooltip(ctx, p, List.of(regexPreviewHover), mouseX, mouseY, screenW, screenH);
+            return true;
+        }
+        if (editorHover != null) {
+            // 与宿主同一份文案：说明 + 当前内容的实时预览；预览带颜色代码，必须按 Component 绘制
+            List<Component> lines = editorHover.generateColorStringPreview();
+            Ef.tooltipStyled(ctx, p, lines, mouseX, mouseY, screenW, screenH);
+            return true;
+        }
+        return false;
     }
 }

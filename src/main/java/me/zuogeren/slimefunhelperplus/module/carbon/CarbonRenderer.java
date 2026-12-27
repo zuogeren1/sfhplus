@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import me.matl114.utils.Debug;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -246,7 +247,7 @@ public final class CarbonRenderer {
     private static void disable(String reason) {
         if (!drawFailed) {
             drawFailed = true;
-            me.matl114.utils.Debug.info("[CarbonRender] " + reason);
+            Debug.info("[CarbonRender] " + reason);
         }
         capturingOff = true;
     }
@@ -263,7 +264,7 @@ public final class CarbonRenderer {
                 framebufferBroken = true;
                 if (!framebufferReported) {
                     framebufferReported = true;
-                    me.matl114.utils.Debug.info("[CarbonRender] framebuffer incomplete: " + gpu.status());
+                    Debug.info("[CarbonRender] framebuffer incomplete: " + gpu.status());
                 }
                 return;
             }
@@ -363,7 +364,7 @@ public final class CarbonRenderer {
             return true;
         } catch (Throwable exception) {
             programFailed = true;
-            me.matl114.utils.Debug.info("[CarbonRender] shader program failed: " + exception);
+            Debug.info("[CarbonRender] shader program failed: " + exception);
             return false;
         } finally {
             if (created != 0) {

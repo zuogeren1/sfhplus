@@ -20,7 +20,6 @@ import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryInde
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi.MarkdownMissingRow;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi.MissingItemNeed;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi.MissingMaterialSummary;
-import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopHelperModule;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerProfile;
@@ -211,7 +210,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     private final MaterialListBase materialList;
     private final Map<String, Integer> nearbyChestExcluded;
     private final int scannedChestContainerCount;
-    private final EfCanvas.Palette pal = EfCanvas.palette(NewClickGui.settings().light());
+    private final EfCanvas.Palette pal = EfCanvas.currentPalette();
 
     private final List<MaterialRow> allRows = new ArrayList<>();
     private final List<MaterialRow> filteredRows = new ArrayList<>();
@@ -2029,7 +2028,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     }
 
     private static boolean inside(int x, int y, int rx, int ry, int rw, int rh) {
-        return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+        return EfCanvas.inside(x, y, rx, ry, rw, rh);
     }
 
     private static int parsePositiveInt(String text, int fallback) {

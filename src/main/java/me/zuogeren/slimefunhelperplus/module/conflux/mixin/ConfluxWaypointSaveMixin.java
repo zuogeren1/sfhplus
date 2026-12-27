@@ -4,6 +4,8 @@ import cn.net.rms.confluxmap.core.waypoint.WaypointStore;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.module.conflux.waypoints.SfhWaypointPersistence;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -50,14 +52,13 @@ public abstract class ConfluxWaypointSaveMixin {
     private static final Map<String, Long> slimefunhelper$lastSaved = new ConcurrentHashMap<>();
 
     @Unique
-    private static final java.util.concurrent.atomic.AtomicBoolean slimefunhelper$probeLogged =
-            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final AtomicBoolean slimefunhelper$probeLogged = new AtomicBoolean();
 
     @ModifyVariable(method = slimefunhelper$SAVE, at = @At("HEAD"), argsOnly = true, index = 1, require = 0)
     private static WaypointStore.State slimefunhelper$dropSfhGroup(WaypointStore.State state) {
         try {
             if (slimefunhelper$probeLogged.compareAndSet(false, true)) {
-                me.matl114.utils.Debug.getLogger().info("[ConfluxMapHelper] waypoint save hook is active");
+                Debug.getLogger().info("[ConfluxMapHelper] waypoint save hook is active");
             }
             return SfhWaypointPersistence.filter(state);
         } catch (Throwable ignored) {

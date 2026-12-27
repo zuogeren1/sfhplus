@@ -2,6 +2,7 @@ package me.zuogeren.slimefunhelperplus.module.conflux.hooks;
 
 import cn.net.rms.confluxmap.api.WaypointApi;
 import cn.net.rms.confluxmap.api.WaypointApi.ApiWaypoint;
+import java.util.concurrent.atomic.AtomicBoolean;
 import cn.net.rms.confluxmap.api.WaypointApi.WaypointEdit;
 import cn.net.rms.confluxmap.api.WaypointApi.WaypointMutation;
 import cn.net.rms.confluxmap.api.WaypointApi.WaypointType;
@@ -84,10 +85,8 @@ public final class ConfluxTravelWaypointSync {
      */
     private static final int READD_COOLDOWN_TICKS = 4;
     /** 「只 warn 一次」的闸（不同阶段各自一把，免得先失败的那个把后面所有日志吃掉） */
-    private static final java.util.concurrent.atomic.AtomicBoolean WARNED_ADD =
-            new java.util.concurrent.atomic.AtomicBoolean();
-    private static final java.util.concurrent.atomic.AtomicBoolean WARNED_UPDATE =
-            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final AtomicBoolean WARNED_ADD = new AtomicBoolean();
+    private static final AtomicBoolean WARNED_UPDATE = new AtomicBoolean();
 
     private final WaypointApi waypoints;
     private final WaypointType normalType;
@@ -415,7 +414,7 @@ public final class ConfluxTravelWaypointSync {
                 || mutation.result() == WaypointMutation.Result.NO_CHANGE;
     }
 
-    private static void warnOnce(java.util.concurrent.atomic.AtomicBoolean gate, String stage, Throwable e) {
+    private static void warnOnce(AtomicBoolean gate, String stage, Throwable e) {
         if (gate.compareAndSet(false, true)) {
             Debug.getLogger()
                     .warn("ConfluxMapHelper failed to " + stage

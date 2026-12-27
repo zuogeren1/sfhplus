@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import me.matl114.gui.GenericScreen;
 import me.matl114.hacks.api.WrapperConfigRef;
+import me.matl114.utils.Debug;
 import me.matl114.managers.config.Config;
 import me.matl114.managers.config.ConfigEnum;
 import me.matl114.managers.config.EnumRef;
@@ -1903,36 +1904,18 @@ public class ConfigPage extends GenericScreen {
 
     /** 悬停说明：按钮说明优先，其次显示完整路径与恢复默认提示。 */
     private void paintTip(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
-        if (hotkeyRunHover) {
-            hotkeyRunHover = false;
-            Ef.tooltip(ctx, p, List.of("点击在游戏中运行一次快捷键"), mouseX, mouseY, this.width, this.height);
-            return;
-        }
-        if (formatArgumentHover != null) {
-            List<String> lines = new ArrayList<>();
-            for (Component tip : StringFormat.generateTooltipsForArgument(formatArgumentHover.formattingArgument())) {
-                lines.addAll(Ef.wrap(tip.getString(), 240));
-            }
-            formatArgumentHover = null;
-            Ef.tooltip(ctx, p, lines, mouseX, mouseY, this.width, this.height);
-            return;
-        }
-        if (itemTemplateHover) {
-            itemTemplateHover = false;
-            Ef.tooltip(ctx, p, List.of("打开物品编辑屏：附魔、名字、数量等组件在那里改"), mouseX, mouseY,
-                    this.width, this.height);
-            return;
-        }
-        if (regexPreviewHover != null) {
-            String tip = regexPreviewHover;
-            regexPreviewHover = null;
-            Ef.tooltip(ctx, p, List.of(tip), mouseX, mouseY, this.width, this.height);
-            return;
-        }
-        if (editorHover != null) {
-            List<Component> lines = editorHover.generateColorStringPreview();
-            editorHover = null;
-            Ef.tooltipStyled(ctx, p, lines, mouseX, mouseY, this.width, this.height);
+        boolean hkHover = hotkeyRunHover;
+        StringFormat fmtHover = formatArgumentHover;
+        boolean itemHover = itemTemplateHover;
+        String rxHover = regexPreviewHover;
+        StringFormat edHover = editorHover;
+        hotkeyRunHover = false;
+        formatArgumentHover = null;
+        itemTemplateHover = false;
+        regexPreviewHover = null;
+        editorHover = null;
+        if (EndfieldWidgets.paintCommonControlTooltip(
+                ctx, p, hkHover, fmtHover, itemHover, rxHover, edHover, mouseX, mouseY, this.width, this.height)) {
             return;
         }
         if (hovered == null) {
@@ -2397,7 +2380,7 @@ public class ConfigPage extends GenericScreen {
                     new WrapperConfigRef<>((Ref<GuiSetting>) ref, null, new String[] {"gui-setting"});
             HostScreens.open(new GuiSettingPage(target, settings));
         } catch (Throwable e) {
-            me.matl114.utils.Debug.info("[SFH+] GUI 设置页打开失败: " + e);
+            Debug.info("[SFH+] GUI 设置页打开失败: " + e);
         }
     }
 

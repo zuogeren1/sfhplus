@@ -10,7 +10,7 @@ import me.matl114.hacks.utils.enums.MultiTaskMode;
 import me.matl114.managers.config.EnumRef;
 import me.matl114.managers.config.FlagRef;
 import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
-import me.zuogeren.slimefunhelperplus.util.MultiPlayerGameModeMiningFixAccess;
+import me.zuogeren.slimefunhelperplus.module.patches.MultiPlayerGameModeMiningFixAccess;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.BlockHitResult;

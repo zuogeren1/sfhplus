@@ -13,11 +13,6 @@ import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-//#if MC >= 260400
-//$$ import net.minecraft.client.gui.screens.social.EntityPortraitWidget;
-//#else
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
-//#endif
 import net.minecraft.network.chat.Component;
 
 /**
@@ -91,7 +86,7 @@ public class ActionPreviewScreen extends GenericScreen {
     };
     private static final int HOVER_ROW = 10;
 
-    private final EfCanvas.Palette pal = Ef.DARK;
+    private final EfCanvas.Palette pal = EfCanvas.DARK;
 
     private int panelX;
     private int panelY;
@@ -200,13 +195,13 @@ public class ActionPreviewScreen extends GenericScreen {
         if (!CustomModelManager.previewActive()) {
             CustomModelManager.beginPreview();
         }
-        Ef.fill(ctx, 0, 0, this.width, this.height, VEIL);
+        EfCanvas.fill(ctx, 0, 0, this.width, this.height, VEIL);
         updateHover(mouseX, mouseY);
         int px = panelX;
         int py = panelY;
-        Ef.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
-        Ef.fill(ctx, px, py, LEFT_W, PANEL_H, pal.panel());
-        Ef.cutFill(ctx, px + RIGHT_X, py, RIGHT_W, PANEL_H, pal.panel(), pal.cutPanel(), EfCanvas.Corner.BR);
+        EfCanvas.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
+        EfCanvas.fill(ctx, px, py, LEFT_W, PANEL_H, pal.panel());
+        EfCanvas.cutFill(ctx, px + RIGHT_X, py, RIGHT_W, PANEL_H, pal.panel(), pal.cutPanel(), EfCanvas.Corner.BR);
         paintStage(ctx, px, py);
         paintNav(ctx, px, py);
         paintTabs(ctx, px, py);
@@ -216,7 +211,7 @@ public class ActionPreviewScreen extends GenericScreen {
     private void paintStage(VDrawContext ctx, int px, int py) {
         int sx = px + STAGE_X;
         int sy = py + STAGE_Y;
-        Ef.fill(ctx, sx, sy, STAGE_W, STAGE_H, pal.chip());
+        EfCanvas.fill(ctx, sx, sy, STAGE_W, STAGE_H, pal.chip());
         hatch(ctx, sx, sy, STAGE_W, STAGE_H, 0x0AFFFFFF);
         cornerMark(ctx, sx + 4, sy + 4, 8, pal.rule(), true);
         cornerMark(ctx, sx + STAGE_W - 12, sy + STAGE_H - 12, 8, pal.rule(), false);
@@ -225,19 +220,19 @@ public class ActionPreviewScreen extends GenericScreen {
 
         String file = CustomModelManager.loadedFile();
         String name = file.isEmpty() ? "未加载模型" : ModelCatalog.displayName(file);
-        Ef.text(ctx, Ef.ellipsis(name, 200), sx + 8, sy + 7, pal.ink());
+        EfCanvas.text(ctx, EfCanvas.ellipsis(name, 200), sx + 8, sy + 7, pal.ink());
 
         ModelRuntime runtime = CustomModelManager.runtime();
         String badge = runtime == null ? "-" : "单次";
-        Ef.fill(ctx, sx + STAGE_W - 8 - 3, sy + 10, 3, 3, pal.signal());
-        Ef.text(ctx, badge, sx + STAGE_W - 8 - 3 - 4 - Ef.textWidth(badge), sy + 7, pal.ink2());
+        EfCanvas.fill(ctx, sx + STAGE_W - 8 - 3, sy + 10, 3, 3, pal.signal());
+        EfCanvas.text(ctx, badge, sx + STAGE_W - 8 - 3 - 4 - EfCanvas.textWidth(badge), sy + 7, pal.ink2());
 
         String current = currentLabel(runtime);
-        Ef.text(ctx, Ef.ellipsis(current, STAGE_W - 16), sx + 8, sy + STAGE_H - 26, pal.ink());
+        EfCanvas.text(ctx, EfCanvas.ellipsis(current, STAGE_W - 16), sx + 8, sy + STAGE_H - 26, pal.ink());
         String stats = runtime == null ? ""
                 : Component.translatable("custom-model.preview.stats", runtime.boneCount(), runtime.extras().size()).getString();
-        Ef.text(ctx, stats, sx + STAGE_W - 8 - Ef.textWidth(stats), sy + STAGE_H - 26, pal.ink2());
-        Ef.fill(ctx, sx + 8, sy + STAGE_H - 14, STAGE_W - 16, 3, 0xFF3A3A3A);
+        EfCanvas.text(ctx, stats, sx + STAGE_W - 8 - EfCanvas.textWidth(stats), sy + STAGE_H - 26, pal.ink2());
+        EfCanvas.fill(ctx, sx + 8, sy + STAGE_H - 14, STAGE_W - 16, 3, 0xFF3A3A3A);
     }
 
     private String currentLabel(ModelRuntime runtime) {
@@ -268,29 +263,29 @@ public class ActionPreviewScreen extends GenericScreen {
         paintNavButton(ctx, px + PREV_X, py + NAV_Y, "<", page > 0, hovered == HOVER_PREV);
         paintNavButton(ctx, px + NEXT_X, py + NAV_Y, ">", page < pages - 1, hovered == HOVER_NEXT);
         String text = (page + 1) + " / " + pages;
-        Ef.fill(ctx, px + PAGE_X, py + PAGE_Y, PAGE_W, PAGE_H, 0x48000000);
-        Ef.text(ctx, text, px + PAGE_X + (PAGE_W - Ef.textWidth(text)) / 2,
-                py + PAGE_Y + (PAGE_H - Ef.lineH()) / 2, pal.ink2());
+        EfCanvas.fill(ctx, px + PAGE_X, py + PAGE_Y, PAGE_W, PAGE_H, 0x48000000);
+        EfCanvas.text(ctx, text, px + PAGE_X + (PAGE_W - EfCanvas.textWidth(text)) / 2,
+                py + PAGE_Y + (PAGE_H - EfCanvas.lineH()) / 2, pal.ink2());
 
         boolean hot = hovered == HOVER_BACK;
-        float wipe = hot ? Ef.mech(Ef.progress(hoverStart, WIPE_MS)) : 0.0F;
-        Ef.wipeCut(ctx, px + BACK_X, py + BACK_Y, BACK_W, BACK_H, pal.chip(), pal.signal(), wipe,
+        float wipe = hot ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
+        EfCanvas.wipeCut(ctx, px + BACK_X, py + BACK_Y, BACK_W, BACK_H, pal.chip(), pal.signal(), wipe,
                 pal.cutWide(), EfCanvas.Corner.BR);
         String label = "< 返回";
-        Ef.text(ctx, label, px + BACK_X + (BACK_W - Ef.textWidth(label)) / 2,
-                py + BACK_Y + (BACK_H - Ef.lineH()) / 2, hot ? pal.onSignal() : pal.ink());
+        EfCanvas.text(ctx, label, px + BACK_X + (BACK_W - EfCanvas.textWidth(label)) / 2,
+                py + BACK_Y + (BACK_H - EfCanvas.lineH()) / 2, hot ? pal.onSignal() : pal.ink());
     }
 
     private void paintNavButton(VDrawContext ctx, int x, int y, String glyph, boolean enabled, boolean hot) {
-        float wipe = hot && enabled ? Ef.mech(Ef.progress(hoverStart, WIPE_MS)) : 0.0F;
+        float wipe = hot && enabled ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
         if (enabled && hot) {
-            Ef.wipeCut(ctx, x, y, NAV_SIZE, NAV_SIZE, pal.chip(), pal.signal(), wipe, pal.cut(), EfCanvas.Corner.BR);
+            EfCanvas.wipeCut(ctx, x, y, NAV_SIZE, NAV_SIZE, pal.chip(), pal.signal(), wipe, pal.cut(), EfCanvas.Corner.BR);
         } else {
-            Ef.cutFill(ctx, x, y, NAV_SIZE, NAV_SIZE, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
+            EfCanvas.cutFill(ctx, x, y, NAV_SIZE, NAV_SIZE, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
         }
         int ink = !enabled ? 0xFF5C5C5C : (hot ? pal.onSignal() : pal.ink());
-        Ef.text(ctx, glyph, x + (NAV_SIZE - Ef.textWidth(glyph)) / 2,
-                y + (NAV_SIZE - Ef.lineH()) / 2, ink);
+        EfCanvas.text(ctx, glyph, x + (NAV_SIZE - EfCanvas.textWidth(glyph)) / 2,
+                y + (NAV_SIZE - EfCanvas.lineH()) / 2, ink);
     }
 
     /**
@@ -314,15 +309,15 @@ public class ActionPreviewScreen extends GenericScreen {
             boolean active = category == cats[i];
             boolean hot = hovered == HOVER_TAB + i;
             if (active) {
-                Ef.cutFill(ctx, tx, ty, TAB_W, TAB_H, pal.signal(), 2, EfCanvas.Corner.BR);
+                EfCanvas.cutFill(ctx, tx, ty, TAB_W, TAB_H, pal.signal(), 2, EfCanvas.Corner.BR);
             } else if (hot) {
-                Ef.cutFill(ctx, tx, ty, TAB_W, TAB_H, pal.chip(), 2, EfCanvas.Corner.BR);
+                EfCanvas.cutFill(ctx, tx, ty, TAB_W, TAB_H, pal.chip(), 2, EfCanvas.Corner.BR);
             } else {
-                Ef.cutFill(ctx, tx, ty, TAB_W, TAB_H, pal.panel(), 2, EfCanvas.Corner.BR);
+                EfCanvas.cutFill(ctx, tx, ty, TAB_W, TAB_H, pal.panel(), 2, EfCanvas.Corner.BR);
             }
             int ink = active ? pal.onSignal() : (hot ? pal.ink() : pal.ink2());
-            Ef.text(ctx, labels[i], tx + (TAB_W - Ef.textWidth(labels[i])) / 2,
-                    ty + (TAB_H - Ef.lineH()) / 2, ink);
+            EfCanvas.text(ctx, labels[i], tx + (TAB_W - EfCanvas.textWidth(labels[i])) / 2,
+                    ty + (TAB_H - EfCanvas.lineH()) / 2, ink);
         }
     }
 
@@ -330,7 +325,7 @@ public class ActionPreviewScreen extends GenericScreen {
         List<ModelRuntime.ExtraOption> list = options();
         if (list.isEmpty()) {
             String empty = Component.translatable("custom-model.preview.empty").getString();
-            Ef.text(ctx, empty, px + LIST_X + (LIST_W - Ef.textWidth(empty)) / 2, py + 120, pal.ink2());
+            EfCanvas.text(ctx, empty, px + LIST_X + (LIST_W - EfCanvas.textWidth(empty)) / 2, py + 120, pal.ink2());
             return;
         }
         ModelRuntime runtime = CustomModelManager.runtime();
@@ -345,23 +340,23 @@ public class ActionPreviewScreen extends GenericScreen {
             int ry = py + LIST_Y + i * ROW_STEP;
             boolean active = isActive(runtime, option);
             boolean hot = hovered == HOVER_ROW + i;
-            float wipe = hot ? Ef.mech(Ef.progress(hoverStart, WIPE_MS)) : 0.0F;
+            float wipe = hot ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
             if (active) {
-                Ef.cutFill(ctx, rx, ry, LIST_W, ROW_H, pal.signal(), pal.cut(), EfCanvas.Corner.BR);
+                EfCanvas.cutFill(ctx, rx, ry, LIST_W, ROW_H, pal.signal(), pal.cut(), EfCanvas.Corner.BR);
             } else if (hot) {
-                Ef.wipeCut(ctx, rx, ry, LIST_W, ROW_H, pal.chip(), Ef.alpha(pal.signal(), 0.18F), wipe,
+                EfCanvas.wipeCut(ctx, rx, ry, LIST_W, ROW_H, pal.chip(), EfCanvas.alpha(pal.signal(), 0.18F), wipe,
                         pal.cut(), EfCanvas.Corner.BR);
             } else {
-                Ef.cutFill(ctx, rx, ry, LIST_W, ROW_H, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
+                EfCanvas.cutFill(ctx, rx, ry, LIST_W, ROW_H, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
             }
             int ink = active ? pal.onSignal() : (hot ? pal.ink() : pal.ink2());
             String no = String.format(Locale.ROOT, "%02d", index + 1);
-            Ef.text(ctx, no, rx + 5, ry + (ROW_H - Ef.lineH()) / 2, active ? 0x99161616 : 0xFF6A6A6A);
-            String label = Ef.ellipsis(option.label(), LIST_W - 34);
-            Ef.text(ctx, label, rx + 20, ry + (ROW_H - Ef.lineH()) / 2, ink);
+            EfCanvas.text(ctx, no, rx + 5, ry + (ROW_H - EfCanvas.lineH()) / 2, active ? 0x99161616 : 0xFF6A6A6A);
+            String label = EfCanvas.ellipsis(option.label(), LIST_W - 34);
+            EfCanvas.text(ctx, label, rx + 20, ry + (ROW_H - EfCanvas.lineH()) / 2, ink);
             if (option.variant()) {
                 // 服装预设是静态覆盖层，没有时长；用一个小方块和动作区分开
-                Ef.fill(ctx, rx + LIST_W - 8, ry + ROW_H / 2 - 2, 3, 3,
+                EfCanvas.fill(ctx, rx + LIST_W - 8, ry + ROW_H / 2 - 2, 3, 3,
                         active ? pal.onSignal() : pal.signal());
             }
         }
@@ -380,62 +375,21 @@ public class ActionPreviewScreen extends GenericScreen {
 
     /** 与模型选择页同一条路径：原版实体预览 + 自定义模型 mixin，画出来就是当前模型。 */
     private void paintModel(VDrawContext ctx, int x, int y, int w, int h) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.player == null) {
-            return;
-        }
-        GuiGraphicsExtractor graphics = extractor(ctx);
-        if (graphics == null) {
-            return;
-        }
-        int size = Math.max(8, Math.round(h * 0.45F));
-        //#if MC >= 260400
-        //$$ EntityPortraitWidget.extractEntityInInventoryFollowsMouse(
-        //$$         graphics, x, y, x + w, y + h, size, 0.0F, minecraft.player);
-        //#else
-        int centerX = x + w / 2;
-        int centerY = y + h / 2;
-        InventoryScreen.extractEntityInInventoryFollowsMouse(
-                graphics, x, y, x + w, y + h, size, 0.0F, centerX, centerY, minecraft.player);
-        //#endif
+        CustomModelUiHelper.paintPlayerModel(ctx, x, y, w, h);
     }
 
-    /** 取底层 {@link GuiGraphicsExtractor}：{@link VDrawContext} 没暴露实例入口，push 后立刻 pop 保持栈平衡。 */
-    private static GuiGraphicsExtractor extractor(VDrawContext ctx) {
-        GuiGraphicsExtractor graphics = ctx.pushMatrix();
-        ctx.popMatrix();
-        return graphics;
-    }
-
-    // ------------------------------------------------------------------ 装饰
-
-    /**
-     * 空槽位的底纹：每 6px 一道极淡的横线。
-     *
-     * <p>预览里是 45° 斜线，这里换成横线 —— 斜线要么逐像素 fill（一块 255×225 的舞台要上万次），
-     * 要么走 {@code lineGui} 的调试线管线（26.2 上实测画不出像素），横线用普通 fill 就够，
-     * 观感上同样是「这里没有内容」。
-     */
     private static void hatch(VDrawContext ctx, int x, int y, int w, int h, int color) {
-        for (int row = y + 3; row < y + h; row += 6) {
-            Ef.fill(ctx, x, row, w, 1, color);
-        }
+        CustomModelUiHelper.hatch(ctx, x, y, w, h, color);
     }
 
     private static void cornerMark(VDrawContext ctx, int x, int y, int size, int color, boolean topLeft) {
-        if (topLeft) {
-            Ef.fill(ctx, x, y, size, 1, color);
-            Ef.fill(ctx, x, y, 1, size, color);
-        } else {
-            Ef.fill(ctx, x, y + size - 1, size, 1, color);
-            Ef.fill(ctx, x + size - 1, y, 1, size, color);
-        }
+        CustomModelUiHelper.cornerMark(ctx, x, y, size, color, topLeft);
     }
 
     // ------------------------------------------------------------------ 交互
 
     private static boolean inside(int mx, int my, int x, int y, int w, int h) {
-        return mx >= x && my >= y && mx < x + w && my < y + h;
+        return EfCanvas.inside(mx, my, x, y, w, h);
     }
 
     private int rowAt(int mx, int my) {

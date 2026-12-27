@@ -23,7 +23,7 @@ import net.minecraft.network.chat.Component;
  * 动画轮盘：8 个选项按圆环排开，中间留空好让角色露出来，滚轮与两侧箭头翻页。
  *
  * <p>版式与交互照 YSM 客户端轮盘移植（槽位夹角、2° 缝隙、悬停时外沿鼓出一圈、
- * 文字块贴着扇区中心），绘制只用本仓库的 {@link Ef} / {@link VDrawContext} 原语：
+ * 文字块贴着扇区中心），绘制只用本仓库的 {@link EfCanvas} / {@link VDrawContext} 原语：
  * 扇区几何来自 {@link RouletteGeometry}，逐行光栅化与命中判定共用同一块多边形。
  *
  * <p>数据走 {@link ModelRuntime#extras()}：服装预设与额外动作各占一层，点一下切换、再点取消；
@@ -69,7 +69,7 @@ public class ModelRouletteScreen extends GenericScreen {
     }
 
     /** 轮盘固定用深色样式：它铺在世界画面上，浅色纸面会把角色挡掉。 */
-    private final EfCanvas.Palette pal = Ef.palette(false);
+    private final EfCanvas.Palette pal = EfCanvas.palette(false);
 
     private final List<ModelRuntime.ExtraOption> options = new ArrayList<>();
     /** 主轮盘：服装预设、没有分类的动作、每个分类一个入口。 */
@@ -263,7 +263,7 @@ public class ModelRouletteScreen extends GenericScreen {
     // ------------------------------------------------------------------ 绘制
 
     private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
-        Ef.fill(ctx, 0, 0, this.width, this.height, RouletteTheme.VEIL);
+        EfCanvas.fill(ctx, 0, 0, this.width, this.height, RouletteTheme.VEIL);
         // 顶部与底部各压一道淡渐变：眉标和操作提示压在世界上也读得清
         ctx.fillGuiGradient(0, 0, this.width, HEADER_H + 6, 0x90000000, 0x00000000, 0);
         ctx.fillGuiGradient(0, this.height - FOOTER_H - 6, this.width, this.height, 0x00000000, 0x90000000, 0);
@@ -317,7 +317,7 @@ public class ModelRouletteScreen extends GenericScreen {
 
     private void paintLabels(VDrawContext ctx, ModelRuntime runtime) {
         List<Slot> slots = entries();
-        int rowH = Ef.lineH();
+        int rowH = EfCanvas.lineH();
         int maxWidth = labelWidth();
         int base = page * RouletteTheme.SLOTS;
         for (int slot = 0; slot < RouletteTheme.SLOTS; slot++) {
@@ -333,7 +333,7 @@ public class ModelRouletteScreen extends GenericScreen {
             List<String> lines = wrapLabel(entry.label(), maxWidth);
             int top = labelY - lines.size() * rowH / 2;
             for (String line : lines) {
-                Ef.text(ctx, line, labelX - Ef.textWidth(line) / 2, top, ink);
+                EfCanvas.text(ctx, line, labelX - EfCanvas.textWidth(line) / 2, top, ink);
                 top += rowH;
             }
         }
@@ -350,13 +350,13 @@ public class ModelRouletteScreen extends GenericScreen {
      */
     private void paintCenter(VDrawContext ctx) {
         int maxWidth = Math.max(20, Math.round(RouletteTheme.WHEEL_INNER_R * 2.0F * scale) - 8);
-        String text = Ef.ellipsis(level == 0 ? ROOT_LABEL : openCategory, maxWidth);
-        Ef.text(ctx, text, centerX - Ef.textWidth(text) / 2, centerY - Ef.lineH() / 2, RouletteTheme.TEXT_DIM);
+        String text = EfCanvas.ellipsis(level == 0 ? ROOT_LABEL : openCategory, maxWidth);
+        EfCanvas.text(ctx, text, centerX - EfCanvas.textWidth(text) / 2, centerY - EfCanvas.lineH() / 2, RouletteTheme.TEXT_DIM);
     }
 
     /** 两行以内按扇区宽度折行，超出就省略：长名字不会爬到隔壁扇区上去。 */
     private List<String> wrapLabel(String label, int maxWidth) {
-        List<String> lines = Ef.wrap(label, maxWidth);
+        List<String> lines = EfCanvas.wrap(label, maxWidth);
         if (lines.size() <= 2) {
             return lines;
         }
@@ -366,7 +366,7 @@ public class ModelRouletteScreen extends GenericScreen {
         }
         List<String> capped = new ArrayList<>(2);
         capped.add(lines.get(0));
-        capped.add(Ef.ellipsis(rest.toString(), maxWidth));
+        capped.add(EfCanvas.ellipsis(rest.toString(), maxWidth));
         return capped;
     }
 
@@ -381,11 +381,11 @@ public class ModelRouletteScreen extends GenericScreen {
         int y = centerY - size / 2;
         EfCanvas.Corner corner = direction < 0 ? EfCanvas.Corner.TL : EfCanvas.Corner.BR;
         if (enabled && hot) {
-            Ef.cutFill(ctx, x, y, size, size, RouletteTheme.arrowHover(pal), pal.cutWide(), corner);
+            EfCanvas.cutFill(ctx, x, y, size, size, RouletteTheme.arrowHover(pal), pal.cutWide(), corner);
         } else if (enabled) {
-            Ef.cutFill(ctx, x, y, size, size, RouletteTheme.ARROW_FILL, pal.cutWide(), corner);
+            EfCanvas.cutFill(ctx, x, y, size, size, RouletteTheme.ARROW_FILL, pal.cutWide(), corner);
         }
-        Ef.cutOutline(ctx, x, y, size, size,
+        EfCanvas.cutOutline(ctx, x, y, size, size,
                 enabled ? RouletteTheme.ARROW_EDGE : RouletteTheme.ARROW_EDGE_DEAD, pal.cutWide(), corner);
         int ink = RouletteTheme.ARROW_INK;
         if (!enabled) {
@@ -393,47 +393,47 @@ public class ModelRouletteScreen extends GenericScreen {
         } else if (hot) {
             ink = RouletteTheme.textActive(pal);
         }
-        Ef.text(ctx, glyph, x + (size - Ef.textWidth(glyph)) / 2 + 1, y + (size - Ef.lineH()) / 2 + 1, ink);
+        EfCanvas.text(ctx, glyph, x + (size - EfCanvas.textWidth(glyph)) / 2 + 1, y + (size - EfCanvas.lineH()) / 2 + 1, ink);
     }
 
     private void paintPageText(VDrawContext ctx) {
         String text = (page + 1) + " / " + pageCount();
-        int width = Ef.textWidth(text) + 12;
+        int width = EfCanvas.textWidth(text) + 12;
         int x = centerX - width / 2;
         // 窗口太矮时页码会压到底部提示上，先往上收，宁可贴着轮盘下沿
         int y = Math.min(centerY + Math.round(RouletteTheme.WHEEL_OUTER_R * scale) + 12,
                 this.height - FOOTER_H - 12);
-        Ef.fill(ctx, x, y, width, 12, RouletteTheme.PAGE_BG);
-        Ef.text(ctx, text, x + 6, y + 2, RouletteTheme.PAGE_INK);
+        EfCanvas.fill(ctx, x, y, width, 12, RouletteTheme.PAGE_BG);
+        EfCanvas.text(ctx, text, x + 6, y + 2, RouletteTheme.PAGE_INK);
     }
 
     private void paintHeader(VDrawContext ctx, ModelRuntime runtime) {
-        Ef.tracked(ctx, "// ANIMATIONS", PAD, 8, RouletteTheme.TEXT_DIM, 1);
+        EfCanvas.tracked(ctx, "// ANIMATIONS", PAD, 8, RouletteTheme.TEXT_DIM, 1);
         String file = CustomModelManager.loadedFile();
         // 标题用模型自己写的名字（metadata.name），没写才退回文件名
         String model = file.isEmpty() ? "" : ModelCatalog.displayName(file);
         int columnWidth = Math.max(60, this.width - PAD * 2);
         String title = model.isEmpty()
                 ? Component.translatable("custom-model.roulette.no-model").getString() : model;
-        Ef.text(ctx, Ef.ellipsis(title, columnWidth), PAD, 20, RouletteTheme.TEXT);
+        EfCanvas.text(ctx, EfCanvas.ellipsis(title, columnWidth), PAD, 20, RouletteTheme.TEXT);
 
         // 右对齐遇上中文会量宽不准、压到屏幕外，改成左对齐第三行
         String current = Component.translatable("custom-model.roulette.current", currentLabel(runtime)).getString();
-        Ef.text(ctx, Ef.ellipsis(current, columnWidth), PAD, 32,
+        EfCanvas.text(ctx, EfCanvas.ellipsis(current, columnWidth), PAD, 32,
                 RouletteTheme.textActive(pal));
     }
 
     private void paintFooter(VDrawContext ctx) {
         String hint = Component.translatable(level > 0
                 ? "custom-model.roulette.hint-nested" : "custom-model.roulette.hint").getString();
-        hint = Ef.ellipsis(hint, this.width - PAD * 2);
-        Ef.text(ctx, hint, (this.width - Ef.textWidth(hint)) / 2, this.height - 14, RouletteTheme.TEXT_DIM);
+        hint = EfCanvas.ellipsis(hint, this.width - PAD * 2);
+        EfCanvas.text(ctx, hint, (this.width - EfCanvas.textWidth(hint)) / 2, this.height - 14, RouletteTheme.TEXT_DIM);
     }
 
     private void paintEmpty(VDrawContext ctx) {
-        String text = Ef.ellipsis(Component.translatable("custom-model.roulette.empty").getString(),
+        String text = EfCanvas.ellipsis(Component.translatable("custom-model.roulette.empty").getString(),
                 this.width - PAD * 2);
-        Ef.text(ctx, text, (this.width - Ef.textWidth(text)) / 2, centerY - Ef.lineH() / 2,
+        EfCanvas.text(ctx, text, (this.width - EfCanvas.textWidth(text)) / 2, centerY - EfCanvas.lineH() / 2,
                 RouletteTheme.TEXT_DIM);
     }
 

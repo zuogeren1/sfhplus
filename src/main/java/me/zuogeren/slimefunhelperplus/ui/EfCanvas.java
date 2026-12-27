@@ -4,12 +4,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import me.matl114.renderer.text.TextDrawer;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 工业风自绘界面共用的底层图形与排版原语：颜色常量、调色板、切角矩形、细线、字距、裁剪与动效曲线。
@@ -126,9 +128,34 @@ public final class EfCanvas {
             CUT, CUT_WIDE, CUT_PANEL,
             WIDE);
 
+    private static volatile BooleanSupplier lightThemeSupplier = () -> false;
+
+    /** 注册全局明暗主题读取器（由 NewClickGui 提供），使各模块自绘屏无需直接导入 NewClickGui。 */
+    public static void registerLightThemeSupplier(@Nullable BooleanSupplier supplier) {
+        lightThemeSupplier = supplier != null ? supplier : () -> false;
+    }
+
+    public static boolean isLightTheme() {
+        try {
+            return lightThemeSupplier.getAsBoolean();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 取当前生效明暗主题对应的调色板。 */
+    public static Palette currentPalette() {
+        return palette(isLightTheme());
+    }
+
     /** 按明暗取默认调色板。 */
     public static Palette palette(boolean light) {
         return light ? LIGHT : DARK;
+    }
+
+    /** 矩形命中检测：判断点 {@code (mx, my)} 是否落在 {@code [x, x + w) × [y, y + h)} 内。 */
+    public static boolean inside(int mx, int my, int x, int y, int w, int h) {
+        return mx >= x && my >= y && mx < x + w && my < y + h;
     }
 
     // ------------------------------------------------------------------ 颜色
@@ -170,6 +197,10 @@ public final class EfCanvas {
      * 从某个时刻起的线性进度 0~1，曲线由调用方挑。
      * 界面是每帧重绘的，所以动效只靠时间戳算，不额外维持状态机。
      */
+    public static float progress(long startMillis, float durationMillis) {
+        return progress(startMillis, durationMillis, true);
+    }
+
     public static float progress(long startMillis, float durationMillis, boolean animations) {
         if (durationMillis <= 0.0F || !animations) {
             // 关掉动效时，所有过渡直接落到终态
@@ -552,6 +583,12 @@ public final class EfCanvas {
         }
     }
 
+    public static void tooltip(
+            VDrawContext ctx, Palette palette, List<String> lines, int mouseX, int mouseY,
+            int screenW, int screenH) {
+        tooltip(ctx, palette, lines, mouseX, mouseY, screenW, screenH, true);
+    }
+
     /**
      * 带样式的说明框：框体仍按本界面的样子画，但每行按 {@link Component} 的样式渲染。
      *
@@ -594,6 +631,10 @@ public final class EfCanvas {
 
     public static TextDrawer font() {
         return HostControls.textDrawer();
+    }
+
+    public static int lineH() {
+        return lineH(true);
     }
 
     /** 当前生效字体的行高。用户可能换了自定义字体，写死 9 会让两行字贴在一起。 */
@@ -658,6 +699,10 @@ public final class EfCanvas {
         }
         int[] widths = prefixWidths(text);
         return Math.max(0, widths[text.length()] + tracking * (text.length() - 1));
+    }
+
+    public static void tracked(VDrawContext ctx, String text, int x, int y, int color, int tracking) {
+        tracked(ctx, text, x, y, color, tracking, true);
     }
 
     public static void tracked(

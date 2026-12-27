@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import me.matl114.gui.GenericScreen;
 import me.matl114.gui.basic.DrawableWidget;
 import me.matl114.hacks.api.BaseModule;
@@ -68,8 +70,9 @@ import me.zuogeren.slimefunhelperplus.hostgui.StringChoicesRegistry;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.BoundsResolver;
+import me.matl114.utils.Debug;
+import me.zuogeren.slimefunhelperplus.hostgui.ModuleActionRegistry.Action;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.PageActions;
-import me.zuogeren.slimefunhelperplus.module.newclickgui.core.PageActions.Action;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.RecordFieldOps;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.ValueCodec;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
@@ -157,7 +160,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     private final String title;
 
     /** 这一页要渲染哪些配置项：模块页是模块自己的，其它页由调用方拼。 */
-    private final java.util.function.Supplier<List<WrapperConfigRef<?>>> source;
+    private final Supplier<List<WrapperConfigRef<?>>> source;
 
     /** 作为顶部分类页时，命令栏画整条分类条并把这一项标成当前；模块配置页为 null（画返回 + 标题）。 */
     private final String tabKey;
@@ -331,7 +334,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             String latin,
             String title,
             BaseModule module,
-            java.util.function.Supplier<List<WrapperConfigRef<?>>> source,
+            Supplier<List<WrapperConfigRef<?>>> source,
             Settings settings) {
         this(latin, title, module, source, settings, null);
     }
@@ -344,7 +347,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             String latin,
             String title,
             BaseModule module,
-            java.util.function.Supplier<List<WrapperConfigRef<?>>> source,
+            Supplier<List<WrapperConfigRef<?>>> source,
             Settings settings,
             String tabKey) {
         super(Component.empty(), 0, 0);
@@ -521,7 +524,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             want.add(widget);
         }
         if (want.size() == mountedCustom.size()
-                && java.util.stream.IntStream.range(0, want.size()).allMatch(i -> want.get(i) == mountedCustom.get(i))) {
+                && IntStream.range(0, want.size()).allMatch(i -> want.get(i) == mountedCustom.get(i))) {
             return;
         }
         for (DrawableWidget old : mountedCustom) {
@@ -1653,7 +1656,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             WrapperConfigRef<GuiSetting> target = (WrapperConfigRef<GuiSetting>) wrapper;
             HostScreens.open(new GuiSettingPage(target, settings));
         } catch (Throwable e) {
-            me.matl114.utils.Debug.info("[SFH+] GUI 设置页打开失败: " + e);
+            Debug.info("[SFH+] GUI 设置页打开失败: " + e);
         }
     }
 
@@ -2141,38 +2144,18 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             Ef.tooltip(ctx, p, List.of(tip), mouseX, mouseY, this.width, this.height);
             return;
         }
-        if (hotkeyRunHover) {
-            hotkeyRunHover = false;
-            Ef.tooltip(ctx, p, List.of("点击在游戏中运行一次快捷键"), mouseX, mouseY, this.width, this.height);
-            return;
-        }
-        if (formatArgumentHover != null) {
-            // 参数提示优先：它盖住的那一行本来也不该出别的说明
-            List<String> lines = new ArrayList<>();
-            for (Component tip : StringFormat.generateTooltipsForArgument(formatArgumentHover.formattingArgument())) {
-                lines.addAll(Ef.wrap(tip.getString(), 240));
-            }
-            formatArgumentHover = null;
-            Ef.tooltip(ctx, p, lines, mouseX, mouseY, this.width, this.height);
-            return;
-        }
-        if (itemTemplateHover) {
-            itemTemplateHover = false;
-            Ef.tooltip(ctx, p, List.of("打开物品编辑屏：附魔、名字、数量等组件在那里改"), mouseX, mouseY,
-                    this.width, this.height);
-            return;
-        }
-        if (regexPreviewHover != null) {
-            String tip = regexPreviewHover;
-            regexPreviewHover = null;
-            Ef.tooltip(ctx, p, List.of(tip), mouseX, mouseY, this.width, this.height);
-            return;
-        }
-        if (editorHover != null) {
-            // 与宿主同一份文案：说明 + 当前内容的实时预览。预览带颜色代码，必须按 Component 画
-            List<Component> lines = editorHover.generateColorStringPreview();
-            editorHover = null;
-            Ef.tooltipStyled(ctx, p, lines, mouseX, mouseY, this.width, this.height);
+        boolean hkHover = hotkeyRunHover;
+        StringFormat fmtHover = formatArgumentHover;
+        boolean itemHover = itemTemplateHover;
+        String rxHover = regexPreviewHover;
+        StringFormat edHover = editorHover;
+        hotkeyRunHover = false;
+        formatArgumentHover = null;
+        itemTemplateHover = false;
+        regexPreviewHover = null;
+        editorHover = null;
+        if (EndfieldWidgets.paintCommonControlTooltip(
+                ctx, p, hkHover, fmtHover, itemHover, rxHover, edHover, mouseX, mouseY, this.width, this.height)) {
             return;
         }
         // 被截断的文本优先：它回答的是「这一条到底是什么」，比配置说明更急

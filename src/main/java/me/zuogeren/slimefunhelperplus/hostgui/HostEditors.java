@@ -10,9 +10,11 @@ import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import me.matl114.gui.Constants;
 import me.matl114.gui.GenericScreen;
 import me.matl114.gui.basic.ButtonAction;
 import me.matl114.gui.basic.DrawableWidget;
+import me.matl114.gui.basic.ElementHandler;
 import me.matl114.gui.basic.ExecutableWidget;
 import me.matl114.gui.basic.SubScreenWidget;
 import me.matl114.gui.basic.TooltipHandler;
@@ -228,7 +230,7 @@ public final class HostEditors {
             AttrKeyValue<W> original,
             Registry<T> registry,
             Function<W, Regex> getParent,
-            java.util.function.BiFunction<W, Regex, W> withParent,
+            BiFunction<W, Regex, W> withParent,
             BiPredicate<W, T> tester,
             Function<W, List<Component>> rulesGetter,
             ElementFactory factory) {
@@ -263,7 +265,7 @@ public final class HostEditors {
                 border.clearChildren();
                 border.addDrawableChild(regexWrapper.generateValueWidget(factory, 0, -20, border.width(), 20));
                 border.addDrawableChild(factory.createElement(
-                        IconElement.fixedGui(me.matl114.gui.Constants.EDITOR_SPRITE, ButtonAction.run(() -> {}))
+                        IconElement.fixedGui(Constants.EDITOR_SPRITE, ButtonAction.run(() -> {}))
                                 .withTooltips(TooltipHandler.of(rulesGetter.apply(original.get()))),
                         null,
                         null,
@@ -274,7 +276,7 @@ public final class HostEditors {
             }
 
             @Override
-            protected boolean canConfirm(me.matl114.gui.basic.ElementHandler elementHandler) {
+            protected boolean canConfirm(ElementHandler elementHandler) {
                 return originalCopy.isValidate();
             }
         });

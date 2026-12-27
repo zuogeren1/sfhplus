@@ -13,7 +13,10 @@ import me.matl114.gui.interfaces.ElementFactory;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
 import me.matl114.hacks.modules.chat.InGuiChatBox;
-import me.matl114.hacks.utils.config.*;
+import me.matl114.hacks.utils.config.NBTTypes;
+import me.matl114.hacks.utils.config.PrimitiveList;
+import me.matl114.hacks.utils.config.StringFormat;
+import me.matl114.hacks.utils.config.WrapColor;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxCompletedStructures;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuContext;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuTarget;
@@ -21,6 +24,7 @@ import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxStructureTarge
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxTravelWaypointSyncHolder;
 import me.zuogeren.slimefunhelperplus.module.conflux.markers.ConfluxMarkerSource;
 import me.zuogeren.slimefunhelperplus.module.conflux.waypoints.ConfluxWaypointManager;
+import me.zuogeren.slimefunhelperplus.module.conflux.waypoints.SfhWaypointPersistence;
 import me.zuogeren.slimefunhelperplus.module.conflux.probe.WaypointCaptureProbe;
 import me.matl114.managers.config.Config;
 import me.matl114.managers.config.DoubleRef;
@@ -376,8 +380,7 @@ public class ConfluxMapHelper extends BaseModule {
      */
     private void syncWaypointWriter() {
         // 过滤只该在「临时」开着时生效；关掉之后这些点要能像普通路径点一样留下来
-        me.zuogeren.slimefunhelperplus.module.conflux.waypoints.SfhWaypointPersistence
-                .setFiltering(waypointMode.get() && waypointTemp.get());
+        SfhWaypointPersistence.setFiltering(waypointMode.get() && waypointTemp.get());
         if (!waypointMode.get() || !ConfluxMapHooks.getInstance().isEnabled()) {
             detachWaypointWriter();
             return;

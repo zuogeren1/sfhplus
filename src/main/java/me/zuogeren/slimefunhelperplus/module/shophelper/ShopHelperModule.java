@@ -19,7 +19,9 @@ import me.matl114.managers.config.StringRef;
 import me.matl114.managers.input.MultiKeyBind;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
+import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ui.ShopCatalogScreen;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
@@ -132,6 +134,18 @@ public class ShopHelperModule extends BaseModule {
         super("ShopHelper");
         INSTANCE = this;
         bindFlag(enable);
+        PluginScreenRegistry.register(new PluginScreenRegistry.ScreenEntry(
+                "open_shop_panel",
+                10,
+                "ShopHelper",
+                "sfhplus.quickmenu.screen.open_shop_panel",
+                "ShopHelper: 打开商店面板",
+                () -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    if (mc != null && mc.player != null) {
+                        ShopCatalogScreen.open();
+                    }
+                }));
     }
 
     public ShopServerStore getStore() {

@@ -3,6 +3,7 @@ package me.zuogeren.slimefunhelperplus.module.conflux.mixin;
 import cn.net.rms.confluxmap.mc.ui.hud.MinimapHudRenderer;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import java.lang.reflect.Field;
+import java.util.concurrent.atomic.AtomicBoolean;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHooks;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMinimapZoom;
@@ -54,8 +55,7 @@ public abstract class ConfluxMinimapHudMixin {
 
     /** 异常只记一次日志，避免每帧刷屏 */
     @Unique
-    private static final java.util.concurrent.atomic.AtomicBoolean slimefunhelper$minimapWarned =
-            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final AtomicBoolean slimefunhelper$minimapWarned = new AtomicBoolean();
 
     @Unique
     private static void slimefunhelper$warnOnce(String stage, Throwable e) {

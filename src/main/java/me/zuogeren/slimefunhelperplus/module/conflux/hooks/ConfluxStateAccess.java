@@ -4,6 +4,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -352,7 +353,7 @@ public final class ConfluxStateAccess {
         return field;
     }
 
-    private static Object read(Binding binding, java.util.function.Function<Binding, Field> picker, Object screen) {
+    private static Object read(Binding binding, Function<Binding, Field> picker, Object screen) {
         if (binding == null) {
             return null;
         }
@@ -370,8 +371,8 @@ public final class ConfluxStateAccess {
 
     private static double readDouble(
             Binding binding,
-            java.util.function.Function<Binding, Field> fieldPicker,
-            java.util.function.Function<Binding, Method> methodPicker,
+            Function<Binding, Field> fieldPicker,
+            Function<Binding, Method> methodPicker,
             Object screen) {
         if (binding == null || screen == null) {
             return Double.NaN;

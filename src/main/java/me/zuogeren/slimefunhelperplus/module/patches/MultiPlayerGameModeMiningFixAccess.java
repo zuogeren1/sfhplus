@@ -1,4 +1,4 @@
-package me.zuogeren.slimefunhelperplus.util;
+package me.zuogeren.slimefunhelperplus.module.patches;
 
 import net.minecraft.core.BlockPos;
 

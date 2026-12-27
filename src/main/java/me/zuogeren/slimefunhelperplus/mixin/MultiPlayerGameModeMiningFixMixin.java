@@ -9,7 +9,7 @@ import me.matl114.hacks.modules.mine.MineExtra;
 import me.matl114.hacks.modules.mine.PacketMine;
 import me.matl114.managers.Tasks;
 import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
-import me.zuogeren.slimefunhelperplus.util.MultiPlayerGameModeMiningFixAccess;
+import me.zuogeren.slimefunhelperplus.module.patches.MultiPlayerGameModeMiningFixAccess;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;

@@ -1,5 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.afkbot;
 
+import java.util.List;
 import me.matl114.events.Listener;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
@@ -14,6 +15,8 @@ import me.matl114.managers.config.KeyBindRef;
 import me.matl114.managers.config.StringRef;
 import me.matl114.managers.input.MultiKeyBind;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
+import me.zuogeren.slimefunhelperplus.hostgui.ModuleActionRegistry;
+import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry;
 
 /**
  * 后台挂机小号模块：支持同一游戏进程下多个轻量协议小号同时在线，各小号独立配置与启停，总开关关闭时一键断开全部小号。
@@ -86,6 +89,36 @@ public final class AfkBotModule extends BaseModule {
         super("AfkBot");
         INSTANCE = this;
         bindFlag(enable);
+        ModuleActionRegistry.register(AfkBotModule.class, (afk, factory) -> {
+            int online = afk.manager.onlineCount();
+            int running = afk.manager.runningCount();
+            int total = afk.manager.totalCount();
+            return List.of(
+                    new ModuleActionRegistry.Action(
+                            "管理挂机小号",
+                            "在线 " + online + " / 运行 " + running + " / 共 " + total + " 个",
+                            "管理",
+                            "打开多小号管理界面：新增/编辑/删除小号档案、单独或一键启停、查看日志与代发消息；也可在「打开管理界面热键」绑定快捷键。",
+                            afk::openManagerScreen),
+                    new ModuleActionRegistry.Action(
+                            "一键全部断开",
+                            running > 0 ? "当前运行中 " + running + " 个小号" : "当前无运行中小号",
+                            "全停",
+                            "立即断开并停止所有在线、连接中、排队中或重连中的挂机小号。",
+                            () -> {
+                                afk.manager.stopAll(false);
+                                if (afk.enable.get()) {
+                                    afk.enable.set(false);
+                                }
+                            }));
+        });
+        PluginScreenRegistry.register(new PluginScreenRegistry.ScreenEntry(
+                "open_afkbot_manager",
+                50,
+                "AfkBot",
+                "sfhplus.quickmenu.screen.open_afkbot_manager",
+                "AfkBot: 打开多小号管理界面",
+                AfkBotManagerScreen::open));
     }
 
     @Override

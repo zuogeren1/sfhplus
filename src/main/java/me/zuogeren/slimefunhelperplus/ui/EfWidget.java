@@ -1,7 +1,9 @@
 package me.zuogeren.slimefunhelperplus.ui;
 
+import java.util.function.BooleanSupplier;
 import me.matl114.gui.basic.DrawableWidget;
 import me.matl114.versioned.api.VDrawContext;
+import net.minecraft.client.gui.screens.Screen;
 
 /**
  * 一块自己画自己的画布。
@@ -38,7 +40,7 @@ public class EfWidget extends DrawableWidget {
     private Scroller scroller;
     private Keys keyHandler;
     private Dragger dragger;
-    private java.util.function.BooleanSupplier dragGate;
+    private BooleanSupplier dragGate;
 
     public EfWidget(int x, int y, int dx, int dy, Painter painter) {
         super(x, y, dx, dy);
@@ -59,7 +61,7 @@ public class EfWidget extends DrawableWidget {
         return this;
     }
 
-    public EfWidget drag(Dragger dragger, java.util.function.BooleanSupplier gate) {
+    public EfWidget drag(Dragger dragger, BooleanSupplier gate) {
         this.dragger = dragger;
         this.dragGate = gate;
         return this;
@@ -70,7 +72,7 @@ public class EfWidget extends DrawableWidget {
      * 铺满屏幕的控件如果无条件接管，会抢掉底下宿主控件的拖动。
      */
     @Override
-    public boolean startDrag(net.minecraft.client.gui.screens.Screen screen, double mouseX, double mouseY) {
+    public boolean startDrag(Screen screen, double mouseX, double mouseY) {
         return dragger != null && dragGate != null && dragGate.getAsBoolean();
     }
 

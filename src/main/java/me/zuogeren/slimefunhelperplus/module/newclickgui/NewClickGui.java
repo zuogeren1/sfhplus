@@ -1,20 +1,25 @@
 package me.zuogeren.slimefunhelperplus.module.newclickgui;
 
+import me.matl114.gui.interfaces.ElementFactory;
 import me.matl114.hacks.api.BaseModule;
-import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.hacks.api.ModulePath;
+import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.hacks.utils.HotKeyUtils;
+import me.matl114.hacks.utils.config.StringEnum;
+import me.matl114.managers.Configs;
 import me.matl114.managers.config.DoubleRef;
 import me.matl114.managers.config.FlagRef;
-import me.matl114.hacks.utils.config.StringEnum;
 import me.matl114.managers.config.KeyBindRef;
 import me.matl114.managers.config.NBTRef;
 import me.matl114.managers.input.MultiKeyBind;
-import me.matl114.managers.Configs;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
-import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
+import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
+import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
 
 /**
  * 自绘 ClickGui 的入口模块。界面样式与本站的配色无关：具体画法在 {@code ui} 包里，
@@ -84,15 +89,24 @@ public class NewClickGui extends BaseModule {
                 .defaultValue(new MultiKeyBind())
                 .registerHotkey(HotKeyUtils.wrapAsHandler((Runnable) this::openGui))
                 .build();
+
+        EfCanvas.registerLightThemeSupplier(() -> settings().light());
+        PluginScreenRegistry.register(new PluginScreenRegistry.ScreenEntry(
+                "open_new_click_gui",
+                20,
+                "NewClickGui",
+                "sfhplus.quickmenu.screen.open_new_click_gui",
+                "打开 NewClickGui",
+                NewClickGui::openScreenIfNotOpen));
     }
 
     /** 宿主把 ElementFactory 放在 protected static 里，这里替配置页开个口子。 */
-    public static me.matl114.gui.interfaces.ElementFactory elementFactory() {
+    public static ElementFactory elementFactory() {
         return ELEMENT_FACTORY;
     }
 
     /** 取当前激活风格用于宿主二级弹窗的外观工厂；未指定时退回宿主默认工厂。 */
-    public static me.matl114.gui.interfaces.ElementFactory popupFactory(Settings s) {
+    public static ElementFactory popupFactory(Settings s) {
         return GuiStyles.getOrDefault(style()).elementFactory(s, ELEMENT_FACTORY);
     }
 
@@ -147,6 +161,15 @@ public class NewClickGui extends BaseModule {
             return;
         }
         HostScreens.open(GuiStyles.getOrDefault(style()).openMain(settings()));
+    }
+
+    /** 若当前不在 NewClickGui 所属页面中，则打开主界面（供快捷菜单复用）。 */
+    public static void openScreenIfNotOpen() {
+        Screen current = ClientUtils.getScreen();
+        if (current != null && current.getClass().getPackageName().startsWith(NewClickGui.class.getPackageName())) {
+            return;
+        }
+        openScreen();
     }
 
     private void openGui() {

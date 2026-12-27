@@ -5,6 +5,7 @@ import java.util.function.Consumer;
 import me.matl114.gui.GenericScreen;
 import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.versioned.api.VDrawContext;
+import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry.ScreenEntry;
 import me.zuogeren.slimefunhelperplus.module.quickmenu.QuickMenuIntegration;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
@@ -56,7 +57,7 @@ public class QuickMenuSfhScreenPicker extends GenericScreen {
         super.init0();
         this.x = 0;
         this.y = 0;
-        List<QuickMenuIntegration.ScreenEntry> entries = QuickMenuIntegration.entries();
+        List<ScreenEntry> entries = QuickMenuIntegration.entries();
         this.boxH = 44 + entries.size() * ROW_H + 34;
         this.boxX = Math.max(8, (this.width - BOX_W) / 2);
         this.boxY = Math.max(8, (this.height - this.boxH) / 2);
@@ -66,10 +67,10 @@ public class QuickMenuSfhScreenPicker extends GenericScreen {
     protected void refreshWidgets() {
         super.refreshWidgets();
         EfWidget.of(0, 0, this.width, this.height, this::paintBackdrop).addTo(this);
-        List<QuickMenuIntegration.ScreenEntry> entries = QuickMenuIntegration.entries();
+        List<ScreenEntry> entries = QuickMenuIntegration.entries();
         int startY = this.boxY + 34;
         for (int i = 0; i < entries.size(); i++) {
-            QuickMenuIntegration.ScreenEntry entry = entries.get(i);
+            ScreenEntry entry = entries.get(i);
             String label = QuickMenuIntegration.displayName(entry.id());
             Button btn = Button.builder(Component.literal(label), b -> selectEntry(entry))
                     .pos(this.boxX + 14, startY + i * ROW_H)
@@ -100,7 +101,7 @@ public class QuickMenuSfhScreenPicker extends GenericScreen {
                 0xFFF0F0F0);
     }
 
-    private void selectEntry(QuickMenuIntegration.ScreenEntry entry) {
+    private void selectEntry(ScreenEntry entry) {
         ActionData action = QuickMenuIntegration.createAction(entry.id());
         if (this.onSelected != null) {
             this.onSelected.accept(action);

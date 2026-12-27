@@ -1,5 +1,7 @@
 package me.zuogeren.slimefunhelperplus.module.custommodel;
 
+import java.util.ArrayList;
+import java.util.List;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
 import me.matl114.hacks.utils.HotKeyUtils;
@@ -10,8 +12,13 @@ import me.matl114.managers.config.StringRef;
 import me.matl114.managers.input.MultiKeyBind;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
+import me.zuogeren.slimefunhelperplus.hostgui.ModuleActionRegistry;
+import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry;
+import me.zuogeren.slimefunhelperplus.hostgui.StringChoicesRegistry;
+import me.zuogeren.slimefunhelperplus.module.custommodel.model.ModelRuntime;
 import me.zuogeren.slimefunhelperplus.module.custommodel.ui.ModelPickerScreen;
 import me.zuogeren.slimefunhelperplus.module.custommodel.ui.ModelRouletteScreen;
+import net.minecraft.client.Minecraft;
 
 /**
  * 本地玩家的自定义模型（YSM 类功能）。
@@ -96,9 +103,9 @@ public class CustomModelModule extends BaseModule {
             .build();
 
     /** 模型文件的候选值：空串（不选）+ 目录里扫到的所有模型。 */
-    private static java.util.List<String> modelChoices() {
-        java.util.List<String> names = ModelCatalog.names();
-        java.util.List<String> choices = new java.util.ArrayList<>(names.size() + 1);
+    private static List<String> modelChoices() {
+        List<String> names = ModelCatalog.names();
+        List<String> choices = new ArrayList<>(names.size() + 1);
         choices.add("");
         choices.addAll(names);
         return choices;
@@ -108,8 +115,55 @@ public class CustomModelModule extends BaseModule {
         super("CustomModel");
         bindFlag(enable);
         // 候选列表写进插件侧注册表，宿主侧与各界面风格共用
-        me.zuogeren.slimefunhelperplus.hostgui.StringChoicesRegistry
-                .register(root.add("model").asString(), CustomModelModule::modelChoices);
+        StringChoicesRegistry.register(root.add("model").asString(), CustomModelModule::modelChoices);
+        ModuleActionRegistry.register(CustomModelModule.class, (custom, factory) -> {
+            String current = custom.model.get();
+            return List.of(
+                    new ModuleActionRegistry.Action(
+                            "模型：" + (current.isBlank() ? "未选择" : ModelCatalog.displayName(current)),
+                            "点击切换到下一个",
+                            "▸",
+                            "在 config/slimefunhelper-plus/models 里循环切换；也可以直接在「模型」一行里填文件名。",
+                            () -> custom.model.set(ModelCatalog.cycle(custom.model.get()))),
+                    new ModuleActionRegistry.Action(
+                            "重新扫描模型",
+                            "models 目录：" + ModelCatalog.names().size() + " 个",
+                            "↻",
+                            "重新扫描模型目录；扫描结果用于切换与选择。",
+                            ModelCatalog::rescan),
+                    new ModuleActionRegistry.Action(
+                            "重载当前模型",
+                            current.isBlank() ? "还没有选择模型" : current,
+                            "⟳",
+                            "重新解密、解析并注册当前模型。",
+                            () -> CustomModelManager.reloadAsync(custom.model.get())),
+                    new ModuleActionRegistry.Action(
+                            "选择模型",
+                            current.isBlank() ? "还没有选择模型" : ModelCatalog.displayName(current),
+                            "选",
+                            "打开模型选择页：点卡片即切换模型，预览区右上角的齿轮进动作预览；热键在「模型选择热键」一行绑定。",
+                            custom::openModelPicker),
+                    new ModuleActionRegistry.Action(
+                            "动画轮盘",
+                            currentExtraLabel(),
+                            "◎",
+                            "打开轮盘切换服装预设与额外动作；热键在「动画轮盘热键」一行绑定。",
+                            custom::openRoulette));
+        });
+        PluginScreenRegistry.register(new PluginScreenRegistry.ScreenEntry(
+                "open_model_picker",
+                30,
+                "CustomModel",
+                "sfhplus.quickmenu.screen.open_model_picker",
+                "CustomModel: 打开模型选择界面",
+                CustomModelModule::openModelPickerWithHint));
+        PluginScreenRegistry.register(new PluginScreenRegistry.ScreenEntry(
+                "open_model_roulette",
+                40,
+                "CustomModel",
+                "sfhplus.quickmenu.screen.open_model_roulette",
+                "CustomModel: 打开动作轮盘界面",
+                CustomModelModule::openRouletteWithHint));
     }
 
     @Override
@@ -146,5 +200,53 @@ public class CustomModelModule extends BaseModule {
             return;
         }
         ModelRouletteScreen.open();
+    }
+
+    private static void openModelPickerWithHint() {
+        CustomModelModule module = INSTANCE;
+        if (module == null || !module.isActive()) {
+            Debug.chat("§e[CustomModel] 模块尚未启用，请先在 Render 分组开启 CustomModel 或执行 /sfh toggle CustomModel");
+            return;
+        }
+        ModelPickerScreen.open();
+    }
+
+    private static void openRouletteWithHint() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null) {
+            return;
+        }
+        CustomModelModule module = INSTANCE;
+        if (module == null || !module.isActive()) {
+            Debug.chat("§e[CustomModel] 模块尚未启用，请先在 Render 分组开启 CustomModel 或执行 /sfh toggle CustomModel");
+            return;
+        }
+        if (CustomModelManager.runtime() == null) {
+            Debug.chat("§e[CustomModel] 当前未加载自定义模型，请先在模型选择界面挑选模型");
+            return;
+        }
+        ModelRouletteScreen.open();
+    }
+
+    private static String currentExtraLabel() {
+        ModelRuntime runtime = CustomModelManager.runtime();
+        if (runtime == null) {
+            return "模型未加载";
+        }
+        String variant = labelOf(runtime, runtime.activeVariantKey());
+        String extra = labelOf(runtime, runtime.activeExtraKey());
+        return (variant.isEmpty() ? "默认服装" : variant) + (extra.isEmpty() ? "" : " · " + extra);
+    }
+
+    private static String labelOf(ModelRuntime runtime, String key) {
+        if (key == null || key.isEmpty()) {
+            return "";
+        }
+        for (ModelRuntime.ExtraOption option : runtime.extras()) {
+            if (option.key().equals(key)) {
+                return option.label();
+            }
+        }
+        return key;
     }
 }

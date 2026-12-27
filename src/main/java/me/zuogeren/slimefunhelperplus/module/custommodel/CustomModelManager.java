@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -84,9 +85,9 @@ public final class CustomModelManager {
      *
      * <p>渲染线程取用后即删，避免常驻两份。
      */
-    private static final Map<String, PreparedCard> cardPrepared = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, PreparedCard> cardPrepared = new ConcurrentHashMap<>();
     /** 解析失败的卡片：记下来免得每帧重试同一个坏文件。 */
-    private static final Set<String> cardFailed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final Set<String> cardFailed = ConcurrentHashMap.newKeySet();
     /**
      * 卡片实例被整体丢弃过。
      *
@@ -95,7 +96,7 @@ public final class CustomModelManager {
      */
     private static volatile boolean cardsDropped;
     /** 正在后台解析的文件：快速翻页时同一页会被反复请求，靠它去重，避免线程堆积。 */
-    private static final Set<String> cardParsing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final Set<String> cardParsing = ConcurrentHashMap.newKeySet();
     /** 后台线程备好的一张卡片：几何 + 已解码的贴图。 */
     private record PreparedCard(ModelRuntime runtime, ModelTexture.Prepared texture) {}
 

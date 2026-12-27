@@ -7,6 +7,7 @@ import me.matl114.plugins.api.PluginContext;
 import me.matl114.plugins.api.PluginHosts;
 import me.matl114.plugins.api.SlimefunHelperPlugin;
 import me.matl114.utils.Debug;
+import me.zuogeren.slimefunhelperplus.config.PluginConfig;
 import me.zuogeren.slimefunhelperplus.favorites.ModuleFavorites;
 import me.zuogeren.slimefunhelperplus.module.afkbot.AfkBotModule;
 import me.zuogeren.slimefunhelperplus.module.beeydfarm.AutoBeeydFarmModule;
@@ -33,7 +34,7 @@ import net.fabricmc.loader.api.ModContainer;
  * 模块登记走工厂：宿主重载模块组时会重跑工厂，直接 register 的实例不会回来。
  */
 public class PlusPlugin implements SlimefunHelperPlugin {
-    public static final String PLUGIN_ID = "slimefunhelper-plus";
+    public static final String PLUGIN_ID = PluginConfig.PLUGIN_ID;
 
     private ModContainer container;
 

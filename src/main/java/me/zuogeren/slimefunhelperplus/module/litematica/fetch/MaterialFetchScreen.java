@@ -22,7 +22,6 @@ import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialBuy
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi.MarkdownMissingRow;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi.MissingMaterialSummary;
-import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import me.zuogeren.slimefunhelperplus.ui.EfWidget;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
@@ -116,7 +115,7 @@ public class MaterialFetchScreen extends GenericScreen {
 
     private final Screen parentScreen;
     private final MaterialListBase materialList;
-    private final EfCanvas.Palette pal = EfCanvas.palette(NewClickGui.settings().light());
+    private final EfCanvas.Palette pal = EfCanvas.currentPalette();
 
     private final List<PlanRow> allRows = new ArrayList<>();
     private final List<PlanRow> filteredRows = new ArrayList<>();
@@ -1163,7 +1162,7 @@ public class MaterialFetchScreen extends GenericScreen {
     }
 
     private static boolean inRect(int px, int py, int x, int y, int w, int h) {
-        return px >= x && px < x + w && py >= y && py < y + h;
+        return EfCanvas.inside(px, py, x, y, w, h);
     }
 
     private static int parseNonNegativeInt(@Nullable String text, int fallback) {

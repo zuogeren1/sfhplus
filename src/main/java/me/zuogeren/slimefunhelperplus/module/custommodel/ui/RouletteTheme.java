@@ -46,18 +46,18 @@ public final class RouletteTheme {
     public static final int SLICE = 0x90141414;
     /** 悬停时擦在格底上的一层强调色；叠在格底上，所以任何背景下浓淡都一样。 */
     public static int sliceHover(EfCanvas.Palette p) {
-        return Ef.alpha(p.signal(), 0.5F);
+        return EfCanvas.alpha(p.signal(), 0.5F);
     }
     /** 已选中格：整块强调色，再叠上悬停时提亮。 */
     public static int sliceActive(EfCanvas.Palette p) {
         return p.signal();
     }
     public static int sliceActiveHover(EfCanvas.Palette p) {
-        return Ef.mix(p.signal(), 0xFFFFFFFF, 0.35F);
+        return EfCanvas.mix(p.signal(), 0xFFFFFFFF, 0.35F);
     }
     /** 悬停格向外鼓出来的那一圈。 */
     public static int sliceLip(EfCanvas.Palette p) {
-        return Ef.alpha(p.signal(), 0.62F);
+        return EfCanvas.alpha(p.signal(), 0.62F);
     }
 
     public static final int TEXT = 0xFFEDEDED;

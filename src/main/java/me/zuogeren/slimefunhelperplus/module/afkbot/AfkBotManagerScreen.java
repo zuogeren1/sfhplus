@@ -1145,6 +1145,6 @@ public final class AfkBotManagerScreen extends GenericScreen {
     }
 
     private static boolean inside(int mx, int my, int x, int y, int w, int h) {
-        return mx >= x && mx < x + w && my >= y && my < y + h;
+        return EfCanvas.inside(mx, my, x, y, w, h);
     }
 }

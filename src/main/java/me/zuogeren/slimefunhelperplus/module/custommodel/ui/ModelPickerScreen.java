@@ -21,11 +21,6 @@ import me.zuogeren.slimefunhelperplus.ui.EfWidget;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
-//#if MC >= 260400
-//$$ import net.minecraft.client.gui.screens.social.EntityPortraitWidget;
-//#else
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
-//#endif
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Pose;
@@ -136,7 +131,7 @@ public class ModelPickerScreen extends GenericScreen {
     private static final int HOVER_NEXT = 7;
     private static final int HOVER_CARD = 10;
 
-    private final EfCanvas.Palette pal = Ef.DARK;
+    private final EfCanvas.Palette pal = EfCanvas.DARK;
     private final List<String> view = new ArrayList<>();
 
     private int panelX;
@@ -314,7 +309,7 @@ public class ModelPickerScreen extends GenericScreen {
     // ------------------------------------------------------------------ 绘制
 
     private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
-        Ef.fill(ctx, 0, 0, this.width, this.height, VEIL);
+        EfCanvas.fill(ctx, 0, 0, this.width, this.height, VEIL);
         // 卡片实例按帧预算逐个建：一页十个模型一次全建会把打开页面卡住好几秒。
         // 必须在 updateHover 之前重置 —— 悬停切换要查片段长度，那也要建实例。
         // 换模型/换贴图会把卡片实例整批丢掉（贴图已释放）：按文件缓存的渲染状态要一起清，
@@ -333,9 +328,9 @@ public class ModelPickerScreen extends GenericScreen {
         int px = panelX;
         int py = panelY;
         // 面板与右栏都切同一个角：只切外层的话，右栏那块矩形会把切角重新填满
-        Ef.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
-        Ef.fill(ctx, px, py, LEFT_W, PANEL_H, pal.panel());
-        Ef.cutFill(ctx, px + RIGHT_X, py, RIGHT_W, PANEL_H, pal.panel(), pal.cutPanel(), EfCanvas.Corner.BR);
+        EfCanvas.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
+        EfCanvas.fill(ctx, px, py, LEFT_W, PANEL_H, pal.panel());
+        EfCanvas.cutFill(ctx, px + RIGHT_X, py, RIGHT_W, PANEL_H, pal.panel(), pal.cutPanel(), EfCanvas.Corner.BR);
         paintPreview(ctx, px, py);
         paintToolbar(ctx, px, py);
         paintCards(ctx, px, py);
@@ -347,7 +342,7 @@ public class ModelPickerScreen extends GenericScreen {
     private void paintPreview(VDrawContext ctx, int px, int py) {
         int sx = px + SLOT_X;
         int sy = py + SLOT_Y;
-        Ef.fill(ctx, sx, sy, SLOT_W, SLOT_H, pal.chip());
+        EfCanvas.fill(ctx, sx, sy, SLOT_W, SLOT_H, pal.chip());
         hatch(ctx, sx, sy, SLOT_W, SLOT_H, 0x0CFFFFFF);
         // 四角只画两个对角短线：预览位不是可点件，用直角框会和按钮的切角语言打架
         cornerMark(ctx, sx + 3, sy + 3, 7, pal.rule(), true);
@@ -356,23 +351,23 @@ public class ModelPickerScreen extends GenericScreen {
         paintModel(ctx, sx, sy + STAGE_TOP, SLOT_W, STAGE_H);
 
         boolean hot = hovered == HOVER_GEAR;
-        float wipe = hot ? Ef.mech(Ef.progress(hoverStart, WIPE_MS)) : 0.0F;
+        float wipe = hot ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
         int gx = px + GEAR_X;
         int gy = py + GEAR_Y;
-        Ef.wipeCut(ctx, gx, gy, GEAR_SIZE, GEAR_SIZE, pal.chip(), pal.signal(), wipe, pal.cut(), EfCanvas.Corner.BR);
+        EfCanvas.wipeCut(ctx, gx, gy, GEAR_SIZE, GEAR_SIZE, pal.chip(), pal.signal(), wipe, pal.cut(), EfCanvas.Corner.BR);
         gearGlyph(ctx, gx, gy, GEAR_SIZE, hot ? pal.onSignal() : pal.ink2());
 
         String file = selectedFile();
         String name = file.isEmpty() ? "未选择模型" : ModelCatalog.displayName(file);
-        List<String> lines = Ef.wrap(name, LEFT_W - 8);
+        List<String> lines = EfCanvas.wrap(name, LEFT_W - 8);
         int nameY = py + 194;
         for (int i = 0; i < Math.min(2, lines.size()); i++) {
             String line = lines.get(i);
-            Ef.text(ctx, line, px + (LEFT_W - Ef.textWidth(line)) / 2, nameY, pal.ink());
-            nameY += Ef.lineH();
+            EfCanvas.text(ctx, line, px + (LEFT_W - EfCanvas.textWidth(line)) / 2, nameY, pal.ink());
+            nameY += EfCanvas.lineH();
         }
         String field = fieldLine(file);
-        Ef.text(ctx, field, px + (LEFT_W - Ef.textWidth(field)) / 2, py + 209, pal.ink2());
+        EfCanvas.text(ctx, field, px + (LEFT_W - EfCanvas.textWidth(field)) / 2, py + 209, pal.ink2());
     }
 
     /**
@@ -393,19 +388,19 @@ public class ModelPickerScreen extends GenericScreen {
 
     private void paintToolbar(VDrawContext ctx, int px, int py) {
         boolean hotTex = hovered == HOVER_TEX;
-        float wipeTex = hotTex ? Ef.mech(Ef.progress(hoverStart, WIPE_MS)) : 0.0F;
+        float wipeTex = hotTex ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
         int tx = px + TEX_X;
         int ty = py + TEX_Y;
-        Ef.wipeCut(ctx, tx, ty, TEX_W, TEX_H, pal.chip(), pal.signal(), wipeTex, pal.cut(), EfCanvas.Corner.BR);
+        EfCanvas.wipeCut(ctx, tx, ty, TEX_W, TEX_H, pal.chip(), pal.signal(), wipeTex, pal.cut(), EfCanvas.Corner.BR);
         int ink = hotTex ? pal.onSignal() : pal.ink2();
-        Ef.fill(ctx, tx + 6, ty + 6, 8, 8, hotTex ? pal.onSignal() : pal.signal());
-        Ef.text(ctx, Component.translatable("custom-model.picker.texture").getString(),
-                tx + 18, ty + (TEX_H - Ef.lineH()) / 2, ink);
+        EfCanvas.fill(ctx, tx + 6, ty + 6, 8, 8, hotTex ? pal.onSignal() : pal.signal());
+        EfCanvas.text(ctx, Component.translatable("custom-model.picker.texture").getString(),
+                tx + 18, ty + (TEX_H - EfCanvas.lineH()) / 2, ink);
 
         int sx = px + SEARCH_X;
         int sy = py + SEARCH_Y;
         // 框体自己画，字交给 EditBox：占位提示也由它画，这里不再补一遍
-        Ef.cutFill(ctx, sx, sy, SEARCH_W, SEARCH_H, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
+        EfCanvas.cutFill(ctx, sx, sy, SEARCH_W, SEARCH_H, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
     }
 
     private void paintCards(VDrawContext ctx, int px, int py) {
@@ -414,7 +409,7 @@ public class ModelPickerScreen extends GenericScreen {
             String empty = ModelCatalog.names().isEmpty()
                     ? Component.translatable("custom-model.picker.empty-folder").getString()
                     : Component.translatable("custom-model.picker.empty-search").getString();
-            Ef.text(ctx, empty, px + RIGHT_X + (RIGHT_W - Ef.textWidth(empty)) / 2, py + 100, pal.ink2());
+            EfCanvas.text(ctx, empty, px + RIGHT_X + (RIGHT_W - EfCanvas.textWidth(empty)) / 2, py + 100, pal.ink2());
             return;
         }
         String selected = selectedFile();
@@ -431,25 +426,25 @@ public class ModelPickerScreen extends GenericScreen {
             int cy = py + GRID_Y + (i / CARD_COLS) * (CARD_H + CARD_GAP_Y);
             boolean isSelected = file.equals(selected);
             boolean hot = hovered == HOVER_CARD + i;
-            float wipe = hot ? Ef.mech(Ef.progress(hoverStart, WIPE_MS)) : 0.0F;
+            float wipe = hot ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
             int cardBg = isSelected || hot ? 0xFF333333 : pal.chip();
             if (hot && !isSelected) {
-                Ef.wipeCut(ctx, cx, cy, CARD_W, CARD_H, cardBg, Ef.alpha(pal.signal(), 0.16F), wipe,
+                EfCanvas.wipeCut(ctx, cx, cy, CARD_W, CARD_H, cardBg, EfCanvas.alpha(pal.signal(), 0.16F), wipe,
                         pal.cut(), EfCanvas.Corner.BR);
             } else {
-                Ef.cutFill(ctx, cx, cy, CARD_W, CARD_H, cardBg, pal.cut(), EfCanvas.Corner.BR);
+                EfCanvas.cutFill(ctx, cx, cy, CARD_W, CARD_H, cardBg, pal.cut(), EfCanvas.Corner.BR);
             }
             int slotY = cy;
             int slotH = CARD_SLOT_H;
             // 模型区的底色与底纹先铺：作者底图要盖在它们之上，否则底图会被这块底色吃掉。
-            Ef.fill(ctx, cx, slotY, CARD_W, slotH, isSelected ? 0xFF3A3A3A : 0xFF2A2A2A);
+            EfCanvas.fill(ctx, cx, slotY, CARD_W, slotH, isSelected ? 0xFF3A3A3A : 0xFF2A2A2A);
             hatch(ctx, cx, slotY, CARD_W, slotH, 0x0AFFFFFF);
             // 作者底图铺满**整张卡片**，且必须在编号标签/名字/分隔线之前画 ——
             // YSM 的 renderImage 也不在 scissor 内（CatalogModelButton:195 用整卡矩形）。
             // 放在槽位里会被裁掉上下沿，放在 2D 元素之后会盖住它们。
             ModelRuntime cardRuntime = CustomModelManager.cardRuntime(CustomModelManager.cardStateId(file));
             if (cardRuntime != null) {
-                Ef.image(ctx, cardRuntime.guiBackground(), cx, cy, CARD_W, CARD_H);
+                EfCanvas.image(ctx, cardRuntime.guiBackground(), cx, cy, CARD_W, CARD_H);
             }
             // 3D 排在所有 2D 之后统一画：PiP 贴回时盖在 2D 之上，先画会被卡片自己的底纹盖掉
             cardSlots.add(new int[]{cx, slotY, slotH, hot ? 1 : 0, isSelected ? 1 : 0});
@@ -468,7 +463,7 @@ public class ModelPickerScreen extends GenericScreen {
             // 裁到槽位会把边框切掉（YSM 的 renderImage 也不在 scissor 内）。
             ModelRuntime fgRuntime = CustomModelManager.cardRuntime(CustomModelManager.cardStateId(cardFile));
             if (fgRuntime != null) {
-                Ef.image(ctx, fgRuntime.guiForeground(), slot[0], slot[1], CARD_W, CARD_H);
+                EfCanvas.image(ctx, fgRuntime.guiForeground(), slot[0], slot[1], CARD_W, CARD_H);
             }
             // 编号与名字排在模型之后：PiP 贴回时盖在所有 2D 之上，
             // 先画会被模型压住（截图里名字直接压在模型上就是这个）。
@@ -497,27 +492,27 @@ public class ModelPickerScreen extends GenericScreen {
     private void paintCardChromeInner(VDrawContext ctx, String file, int cx, int cy, boolean isSelected) {
         // 编号标签：选中时整块强调色，一眼看出当前模型
         String no = String.format(Locale.ROOT, "%02d", view.indexOf(file) + 1);
-        int tagW = Ef.textWidth(no) + 4;
-        Ef.cutFill(ctx, cx, cy, tagW, TAG_H, isSelected ? pal.signal() : pal.tagBg(), 2, EfCanvas.Corner.BR);
-        Ef.text(ctx, no, cx + 2, cy + 1, isSelected ? pal.onSignal() : pal.tagFg());
+        int tagW = EfCanvas.textWidth(no) + 4;
+        EfCanvas.cutFill(ctx, cx, cy, tagW, TAG_H, isSelected ? pal.signal() : pal.tagBg(), 2, EfCanvas.Corner.BR);
+        EfCanvas.text(ctx, no, cx + 2, cy + 1, isSelected ? pal.onSignal() : pal.tagFg());
 
         // 名字遮罩：从卡片底部往上 20px，向下渐隐，让名字在任何模型上都读得清
         int scrimTop = cy + CARD_H - NAME_H;
-        Ef.fill(ctx, cx, scrimTop, CARD_W, NAME_H, 0xC0101010);
-        Ef.rule(ctx, cx, scrimTop, CARD_W, pal.rule());
+        EfCanvas.fill(ctx, cx, scrimTop, CARD_W, NAME_H, 0xC0101010);
+        EfCanvas.rule(ctx, cx, scrimTop, CARD_W, pal.rule());
 
-        List<String> lines = Ef.wrap(ModelCatalog.displayName(file), CARD_W - 6);
+        List<String> lines = EfCanvas.wrap(ModelCatalog.displayName(file), CARD_W - 6);
         int nameY = scrimTop + 2;
         for (int line = 0; line < 2 && line < lines.size(); line++) {
             String text = lines.get(line);
             if (line == 1 && lines.size() > 2) {
-                text = Ef.ellipsis(text + lines.get(2), CARD_W - 6);
+                text = EfCanvas.ellipsis(text + lines.get(2), CARD_W - 6);
             }
-            Ef.text(ctx, text, cx + 3, nameY, pal.ink());
-            nameY += Ef.lineH();
+            EfCanvas.text(ctx, text, cx + 3, nameY, pal.ink());
+            nameY += EfCanvas.lineH();
         }
         if (isSelected) {
-            Ef.fill(ctx, cx, cy, 2, CARD_H, pal.signal());
+            EfCanvas.fill(ctx, cx, cy, 2, CARD_H, pal.signal());
         }
     }
 
@@ -528,7 +523,7 @@ public class ModelPickerScreen extends GenericScreen {
      * 关掉动效时 {@link Ef#progress} 直接返回 1，位移恒为 0。
      */
     private int enterRise(int index) {
-        float progress = Ef.snap(Ef.progress(
+        float progress = EfCanvas.snap(EfCanvas.progress(
                 cardEnterStart + index * CARD_ENTER_STAGGER_MS, CARD_ENTER_MS));
         return Math.round(CARD_ENTER_RISE * (1.0F - progress));
     }
@@ -700,24 +695,24 @@ public class ModelPickerScreen extends GenericScreen {
         paintPagerButton(ctx, px + PREV_X, py + PG_Y, "< 上一页", page > 0, hovered == HOVER_PREV);
         paintPagerButton(ctx, px + NEXT_X, py + PG_Y, "下一页 >", page < pages - 1, hovered == HOVER_NEXT);
         String text = (page + 1) + " / " + pages;
-        Ef.text(ctx, text, px + PAGE_NUM_X + (PAGE_NUM_W - Ef.textWidth(text)) / 2,
-                py + PG_Y + (PG_H - Ef.lineH()) / 2, pal.ink2());
+        EfCanvas.text(ctx, text, px + PAGE_NUM_X + (PAGE_NUM_W - EfCanvas.textWidth(text)) / 2,
+                py + PG_Y + (PG_H - EfCanvas.lineH()) / 2, pal.ink2());
     }
 
     private void paintPagerButton(VDrawContext ctx, int x, int y, String label, boolean enabled, boolean hot) {
-        float wipe = hot && enabled ? Ef.mech(Ef.progress(hoverStart, WIPE_MS)) : 0.0F;
+        float wipe = hot && enabled ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
         if (enabled && hot) {
-            Ef.wipeCut(ctx, x, y, PG_W, PG_H, pal.chip(), pal.signal(), wipe, pal.cut(), EfCanvas.Corner.BR);
+            EfCanvas.wipeCut(ctx, x, y, PG_W, PG_H, pal.chip(), pal.signal(), wipe, pal.cut(), EfCanvas.Corner.BR);
         } else {
-            Ef.cutFill(ctx, x, y, PG_W, PG_H, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
+            EfCanvas.cutFill(ctx, x, y, PG_W, PG_H, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
         }
         int ink = !enabled ? 0xFF5C5C5C : (hot ? pal.onSignal() : pal.ink());
-        Ef.text(ctx, label, x + (PG_W - Ef.textWidth(label)) / 2, y + (PG_H - Ef.lineH()) / 2, ink);
+        EfCanvas.text(ctx, label, x + (PG_W - EfCanvas.textWidth(label)) / 2, y + (PG_H - EfCanvas.lineH()) / 2, ink);
     }
 
     private void paintFooter(VDrawContext ctx, int px, int py) {
         String count = view.size() + " 个模型";
-        Ef.text(ctx, count, px + 2, py + PANEL_H - 9, 0xFF5C5C5C);
+        EfCanvas.text(ctx, count, px + 2, py + PANEL_H - 9, 0xFF5C5C5C);
     }
 
     /**
@@ -743,10 +738,10 @@ public class ModelPickerScreen extends GenericScreen {
                 lines.add("作者 " + meta[0]);
             }
             if (!meta[1].isEmpty()) {
-                lines.addAll(Ef.wrap(meta[1], 180));
+                lines.addAll(EfCanvas.wrap(meta[1], 180));
             }
         }
-        Ef.tooltip(ctx, pal, lines, mouseX, mouseY, this.width, this.height);
+        EfCanvas.tooltip(ctx, pal, lines, mouseX, mouseY, this.width, this.height);
     }
 
     // ------------------------------------------------------------------ 3D 预览
@@ -760,81 +755,40 @@ public class ModelPickerScreen extends GenericScreen {
      * 当前加载的模型本身，不需要另写一套渲染。
      */
     private void paintModel(VDrawContext ctx, int x, int y, int w, int h) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.player == null) {
-            return;
-        }
-        GuiGraphicsExtractor graphics = extractor(ctx);
-        if (graphics == null) {
-            return;
-        }
-        int size = Math.max(8, Math.round(h * 0.45F));
-        //#if MC >= 260400
-        //$$ EntityPortraitWidget.extractEntityInInventoryFollowsMouse(
-        //$$         graphics, x, y, x + w, y + h, size, 0.0F, minecraft.player);
-        //#else
-        int centerX = x + w / 2;
-        int centerY = y + h / 2;
-        InventoryScreen.extractEntityInInventoryFollowsMouse(
-                graphics, x, y, x + w, y + h, size, 0.0F, centerX, centerY, minecraft.player);
-        //#endif
+        CustomModelUiHelper.paintPlayerModel(ctx, x, y, w, h);
     }
 
-    /**
-     * 取底层 {@link GuiGraphicsExtractor}：{@link VDrawContext} 没有暴露实例的入口，
-     * 而 3D 预览只能走它。push 之后立刻 pop，矩阵栈净变化为零。
-     */
     private static GuiGraphicsExtractor extractor(VDrawContext ctx) {
-        GuiGraphicsExtractor graphics = ctx.pushMatrix();
-        ctx.popMatrix();
-        return graphics;
+        return CustomModelUiHelper.extractor(ctx);
     }
 
-    // ------------------------------------------------------------------ 装饰
-
-    /**
-     * 空槽位的底纹：每 6px 一道极淡的横线。
-     *
-     * <p>预览里是 45° 斜线，这里换成横线 —— 斜线要么逐像素 fill（一块 125×171 的槽位要几千次），
-     * 要么走 {@code lineGui} 的调试线管线（26.2 上实测画不出像素），横线用普通 fill 就够，
-     * 观感上同样是「这里没有内容」。
-     */
     private static void hatch(VDrawContext ctx, int x, int y, int w, int h, int color) {
-        for (int row = y + 3; row < y + h; row += 6) {
-            Ef.fill(ctx, x, row, w, 1, color);
-        }
+        CustomModelUiHelper.hatch(ctx, x, y, w, h, color);
     }
 
-    /** 预览位的对角角标：只画两条边，像取景框而不是卡片边框。 */
     private static void cornerMark(VDrawContext ctx, int x, int y, int size, int color, boolean topLeft) {
-        if (topLeft) {
-            Ef.fill(ctx, x, y, size, 1, color);
-            Ef.fill(ctx, x, y, 1, size, color);
-        } else {
-            Ef.fill(ctx, x, y + size - 1, size, 1, color);
-            Ef.fill(ctx, x + size - 1, y, 1, size, color);
-        }
+        CustomModelUiHelper.cornerMark(ctx, x, y, size, color, topLeft);
     }
 
     /** 齿轮：中心圆 + 八根辐条，纯 fill 拼出来，不依赖图标资源。 */
     private static void gearGlyph(VDrawContext ctx, int x, int y, int size, int color) {
         int cx = x + size / 2;
         int cy = y + size / 2;
-        Ef.fill(ctx, cx - 2, cy - 2, 4, 4, color);
-        Ef.fill(ctx, cx - 1, cy - 5, 2, 3, color);
-        Ef.fill(ctx, cx - 1, cy + 2, 2, 3, color);
-        Ef.fill(ctx, cx - 5, cy - 1, 3, 2, color);
-        Ef.fill(ctx, cx + 2, cy - 1, 3, 2, color);
-        Ef.fill(ctx, cx - 4, cy - 4, 2, 2, color);
-        Ef.fill(ctx, cx + 2, cy - 4, 2, 2, color);
-        Ef.fill(ctx, cx - 4, cy + 2, 2, 2, color);
-        Ef.fill(ctx, cx + 2, cy + 2, 2, 2, color);
+        EfCanvas.fill(ctx, cx - 2, cy - 2, 4, 4, color);
+        EfCanvas.fill(ctx, cx - 1, cy - 5, 2, 3, color);
+        EfCanvas.fill(ctx, cx - 1, cy + 2, 2, 3, color);
+        EfCanvas.fill(ctx, cx - 5, cy - 1, 3, 2, color);
+        EfCanvas.fill(ctx, cx + 2, cy - 1, 3, 2, color);
+        EfCanvas.fill(ctx, cx - 4, cy - 4, 2, 2, color);
+        EfCanvas.fill(ctx, cx + 2, cy - 4, 2, 2, color);
+        EfCanvas.fill(ctx, cx - 4, cy + 2, 2, 2, color);
+        EfCanvas.fill(ctx, cx + 2, cy + 2, 2, 2, color);
     }
 
     // ------------------------------------------------------------------ 交互
 
     private static boolean inside(int mx, int my, int x, int y, int w, int h) {
-        return mx >= x && my >= y && mx < x + w && my < y + h;
+        return EfCanvas.inside(mx, my, x, y, w, h);
     }
 
     private int cardAt(int mx, int my) {

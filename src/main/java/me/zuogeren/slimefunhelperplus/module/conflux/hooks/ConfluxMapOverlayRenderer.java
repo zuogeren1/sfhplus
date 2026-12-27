@@ -2,6 +2,7 @@ package me.zuogeren.slimefunhelperplus.module.conflux.hooks;
 
 import cn.net.rms.confluxmap.bridge.PlayerView;
 import cn.net.rms.confluxmap.mc.ui.GuiDraw;
+import java.util.concurrent.atomic.AtomicBoolean;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
 import net.minecraft.client.Minecraft;
@@ -250,7 +251,7 @@ public final class ConfluxMapOverlayRenderer {
     }
 
     /** 异常只记一次日志，避免每帧刷屏 */
-    private static final java.util.concurrent.atomic.AtomicBoolean WARNED = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final AtomicBoolean WARNED = new AtomicBoolean();
 
     private static void warnOnce(String stage, Throwable e) {
         if (WARNED.compareAndSet(false, true)) {

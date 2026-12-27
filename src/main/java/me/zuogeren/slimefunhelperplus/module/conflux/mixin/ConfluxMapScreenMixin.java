@@ -10,6 +10,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.concurrent.atomic.AtomicBoolean;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHooks;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxCompletedStructures;
 import me.zuogeren.slimefunhelperplus.module.conflux.hooks.ConfluxMenuButtonSpec;
@@ -194,8 +195,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
 
     /** 异常只记一次日志，避免每帧刷屏 */
     @Unique
-    private static final java.util.concurrent.atomic.AtomicBoolean slimefunhelper$warned =
-            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final AtomicBoolean slimefunhelper$warned = new AtomicBoolean();
 
     @Unique
     private static void slimefunhelper$warnOnce(String stage, Throwable e) {
@@ -830,8 +830,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
 
     /** dismissLocationMenu 失败只报一次，避免每次点击都刷一条 */
     @Unique
-    private static final java.util.concurrent.atomic.AtomicBoolean slimefunhelper$dismissWarned =
-            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final AtomicBoolean slimefunhelper$dismissWarned = new AtomicBoolean();
 
     @Unique
     private static void slimefunhelper$warnDismissOnce(Throwable e) {
