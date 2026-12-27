@@ -116,6 +116,10 @@ public final class LitematicaHelperModule extends BaseModule {
             .defaultValue(true)
             .build();
 
+    public final FlagRef fetchUnpackShulkerBoxes = flagBuilder(fetchSection.add("unpack-shulker-boxes"))
+            .defaultValue(true)
+            .build();
+
     public final FlagRef fetchAutoCraft = flagBuilder(fetchSection.add("auto-craft"))
             .defaultValue(true)
             .build();

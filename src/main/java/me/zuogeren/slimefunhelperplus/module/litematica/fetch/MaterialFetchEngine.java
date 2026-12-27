@@ -34,6 +34,7 @@ import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
 import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
+import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
 import me.zuogeren.slimefunhelperplus.util.craft.AutoCrafter;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftRecipeDef;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftStep;
@@ -71,6 +72,7 @@ import org.jetbrains.annotations.Nullable;
 public final class MaterialFetchEngine {
     private static final double BARITONE_CONTAINER_REACH_SQR = 20.25D;
     private static final double BARITONE_CONTAINER_GOAL_RADIUS = 2.0D;
+    private static final int WITHDRAW_STARTED_UNPACK = Integer.MIN_VALUE;
 
     public record FetchGoalRequest(String cacheKey, ItemStack sample, String displayName, int amount) {}
 
@@ -135,6 +137,21 @@ public final class MaterialFetchEngine {
         EXTRACT_QS_POST_CLOSE_SYNC,
         EXTRACT_BREAK_SHULKER,
         EXTRACT_PICKUP_SHULKER,
+        UNPACK_CHEST_CLOSE_WAIT,
+        UNPACK_START,
+        UNPACK_QS_WAIT_OPEN,
+        UNPACK_PLACE_WAIT,
+        UNPACK_OPEN_WAIT,
+        UNPACK_MOVE_ITEMS,
+        UNPACK_CLOSE_WAIT,
+        UNPACK_QS_POST_CLOSE_SYNC,
+        UNPACK_BREAK_SHULKER,
+        UNPACK_PICKUP_SHULKER,
+        UNPACK_RETURN_BARITONE,
+        UNPACK_RETURN_ROUTE,
+        UNPACK_RETURN_OPEN_WAIT,
+        UNPACK_RETURN_DEPOSIT,
+        UNPACK_RETURN_CLOSE_SYNC,
         RETURN_HOME_BARITONE,
         RETURN_HOME_ROUTE,
         PAUSED_FULL
@@ -245,6 +262,30 @@ public final class MaterialFetchEngine {
     private boolean sawDroppedShulkerEntity;
     private int packMovedInCurrentBox;
     private int packClosePendingTicks;
+
+    // 箱内潜影盒借出拆取精确数量再放回原箱子状态
+    @Nullable
+    private ContainerPosition unpackOriginChest;
+    @Nullable
+    private BlockPos unpackOriginBlock;
+    private int unpackOriginChestSlot = -1;
+    private int unpackBoxInvSlot = -1;
+    private int unpackReturnMenuSlot = -1;
+    private ItemStack unpackOriginalBoxSnapshot = ItemStack.EMPTY;
+    @Nullable
+    private ItemStack[] unpackInvSnapshotBeforeBorrow;
+    @Nullable
+    private ItemStack[] unpackInvSnapshotBeforeBreak;
+    @Nullable
+    private List<ItemStack> unpackExpectedRemaining;
+    private boolean unpackUsingQuickShulker;
+    @Nullable
+    private BlockPos unpackShulkerPos;
+    private int unpackMovedTotal;
+    private boolean unpackBlockedByFull;
+    private int unpackReturnWaitTicks;
+    private boolean packNeededAfterWithdraw;
+    private final Set<String> failedUnpackChestSlots = new HashSet<>();
 
     // 缺盒现场合成与满包暂丢腾位子状态
     private boolean craftingShulkerOnSpot;
@@ -523,6 +564,9 @@ public final class MaterialFetchEngine {
         this.exhaustedPrepExtractSlots.clear();
         this.exhaustedPartialPackSlots.clear();
         this.badCraftTablePositions.clear();
+        this.failedUnpackChestSlots.clear();
+        this.packNeededAfterWithdraw = false;
+        clearUnpackState();
         clearTempDropState();
         this.mode = Mode.FETCHING;
         this.phase = Phase.PICK_NEXT;
@@ -572,7 +616,9 @@ public final class MaterialFetchEngine {
         }
         sawOpenPacket = true;
         openedScreenTitle = event.context().getTitle();
-        if (phase == Phase.PACK_QS_WAIT_OPEN || phase == Phase.EXTRACT_QS_WAIT_OPEN) {
+        if (phase == Phase.PACK_QS_WAIT_OPEN
+                || phase == Phase.EXTRACT_QS_WAIT_OPEN
+                || phase == Phase.UNPACK_QS_WAIT_OPEN) {
             quickShulker.onShulkerOpened();
         }
     }
@@ -650,6 +696,21 @@ public final class MaterialFetchEngine {
             case EXTRACT_QS_POST_CLOSE_SYNC -> tickExtractQsPostCloseSync();
             case EXTRACT_BREAK_SHULKER -> tickExtractBreakShulker();
             case EXTRACT_PICKUP_SHULKER -> tickExtractPickupShulker();
+            case UNPACK_CHEST_CLOSE_WAIT -> tickUnpackChestCloseWait();
+            case UNPACK_START -> tickUnpackStart();
+            case UNPACK_QS_WAIT_OPEN -> tickUnpackQsWaitOpen();
+            case UNPACK_PLACE_WAIT -> tickUnpackPlaceWait();
+            case UNPACK_OPEN_WAIT -> tickUnpackOpenWait();
+            case UNPACK_MOVE_ITEMS -> tickUnpackMoveItems();
+            case UNPACK_CLOSE_WAIT -> tickUnpackCloseWait();
+            case UNPACK_QS_POST_CLOSE_SYNC -> tickUnpackQsPostCloseSync();
+            case UNPACK_BREAK_SHULKER -> tickUnpackBreakShulker();
+            case UNPACK_PICKUP_SHULKER -> tickUnpackPickupShulker();
+            case UNPACK_RETURN_BARITONE -> tickUnpackReturnBaritone();
+            case UNPACK_RETURN_ROUTE -> tickUnpackReturnRoute();
+            case UNPACK_RETURN_OPEN_WAIT -> tickUnpackReturnOpenWait();
+            case UNPACK_RETURN_DEPOSIT -> tickUnpackReturnDeposit();
+            case UNPACK_RETURN_CLOSE_SYNC -> tickUnpackReturnCloseSync();
             case RETURN_HOME_BARITONE -> tickReturnHomeBaritone();
             case RETURN_HOME_ROUTE -> tickReturnHomeRoute();
             case IDLE, PAUSED_FULL -> {}
@@ -672,7 +733,15 @@ public final class MaterialFetchEngine {
                     EXTRACT_QS_WAIT_OPEN,
                     EXTRACT_OPEN_WAIT,
                     EXTRACT_MOVE_ITEMS,
-                    EXTRACT_CLOSE_WAIT -> true;
+                    EXTRACT_CLOSE_WAIT,
+                    UNPACK_CHEST_CLOSE_WAIT,
+                    UNPACK_QS_WAIT_OPEN,
+                    UNPACK_OPEN_WAIT,
+                    UNPACK_MOVE_ITEMS,
+                    UNPACK_CLOSE_WAIT,
+                    UNPACK_RETURN_OPEN_WAIT,
+                    UNPACK_RETURN_DEPOSIT,
+                    UNPACK_RETURN_CLOSE_SYNC -> true;
             default -> false;
         };
     }
@@ -740,6 +809,16 @@ public final class MaterialFetchEngine {
                 return;
             }
             beginReturnHome();
+            return;
+        }
+        if (packNeededAfterWithdraw) {
+            packNeededAfterWithdraw = false;
+            if (module.fetchAutoPackEmptyShulker.get() && hasPackableCollectedItemsInInv()) {
+                craftingReturnAfterPack = false;
+                phase = Phase.PACK_START;
+                return;
+            }
+            pauseDueToFullInventory("背包空位不足以继续取物或拆盒，请整理背包后继续");
             return;
         }
         if (module.fetchAutoPackEmptyShulker.get()
@@ -812,7 +891,9 @@ public final class MaterialFetchEngine {
                     continue;
                 }
                 for (ContainerSource src : stock.sources()) {
-                    if (group == 0 && src.kind() != MatchKind.LOOSE) {
+                    if (group == 0
+                            && src.kind() != MatchKind.LOOSE
+                            && !module.fetchUnpackShulkerBoxes.get()) {
                         continue;
                     }
                     ContainerPosition pos = src.position();
@@ -1026,6 +1107,9 @@ public final class MaterialFetchEngine {
         }
         int topSize = RemoteContainerOps.countTopSlots(menu);
         int clicked = withdrawOneMatchingSlot(menu, topSize);
+        if (clicked == WITHDRAW_STARTED_UNPACK) {
+            return;
+        }
         if (clicked > 0) {
             actionCooldown = module.fetchClickDelayTicks.get();
             if (!packAfterPrepGoals
@@ -1040,6 +1124,8 @@ public final class MaterialFetchEngine {
         // 仅当箱内已无任何需要物品时才标记穷尽；若仅因背包已满装不下，保留该箱供装箱或恢复后继续取货
         if (clicked == 0) {
             depletedOrFailed.add(currentTarget);
+        } else if (clicked < 0 && !packAfterPrepGoals) {
+            packNeededAfterWithdraw = true;
         }
         packClosePendingTicks = 1;
         phase = Phase.CLOSE_SYNC;
@@ -1047,8 +1133,9 @@ public final class MaterialFetchEngine {
 
     private int withdrawOneMatchingSlot(AbstractContainerMenu menu, int topSize) {
         boolean blockedByFull = false;
-        // 先取散装，散装无命中且允许整盒取走时再取含目标材料的潜影盒（备盒材料不整盒取走，以免现场合盒无法直接使用）
-        int passCount = (!packAfterPrepGoals && module.fetchShulkerBoxes.get()) ? 2 : 1;
+        boolean unpackMode = module.fetchShulkerBoxes.get() && module.fetchUnpackShulkerBoxes.get();
+        // 先取散装；散装无命中时再处理箱内非空潜影盒（拆盒模式支持普通与备盒材料，整盒取走仅用于普通材料）
+        int passCount = (module.fetchShulkerBoxes.get() && (unpackMode || !packAfterPrepGoals)) ? 2 : 1;
         for (int pass = 0; pass < passCount; pass++) {
             for (int slotIdx = 0; slotIdx < topSize && slotIdx < menu.slots.size(); slotIdx++) {
                 ItemStack stack = menu.getSlot(slotIdx).getItem();
@@ -1080,47 +1167,45 @@ public final class MaterialFetchEngine {
                         blockedByFull = true;
                         continue;
                     }
-                    int prepTake = prepNeed > 0 ? Math.min(prepNeed, moved) : 0;
-                    if (prepTake > 0) {
-                        prepGoal.collected += prepTake;
-                        prepGoal.remaining = Math.max(0, prepGoal.remaining - prepTake);
-                    }
-                    int goalTake = mainNeed > 0 ? Math.min(mainNeed, Math.max(0, moved - prepTake)) : 0;
-                    if (goalTake > 0) {
-                        goal.collected += goalTake;
-                        goal.remaining = Math.max(0, goal.remaining - goalTake);
-                        totalCollectedItems += goalTake;
-                        collectedItemKeys.add(key);
-                        if (ShulkerBoxUtils.isShulkerBox(goal.sample)) {
-                            schematicShulkerReserved.merge(key, goalTake, Integer::sum);
-                        }
-                    }
-                    if (goalTake > 0) {
-                        updateProgress("§b[LitematicaHelper] §3收集 §f" + goal.displayName + " §7(已收 " + totalCollectedItems + ")");
-                    } else if (prepTake > 0) {
-                        String prepTag = ShulkerBoxUtils.isShulkerBox(prepGoal.sample) ? "取空潜影盒" : "取合盒材料";
-                        updateProgress(String.format(
-                                "§b[LitematicaHelper] §d%s §f%s §7(%d/%d)",
-                                prepTag,
-                                prepGoal.displayName,
-                                prepGoal.collected,
-                                prepGoal.requested));
-                    }
+                    recordWithdrawnAmount(key, moved, prepGoal, prepNeed, goal, mainNeed);
                     return moved;
-                } else if (ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
+                } else if (ShulkerBoxUtils.isNonEmptyShulkerBox(stack)
+                        && ItemMatchUtils.getSlimefunId(stack) == null) {
                     Map<String, Integer> insideNeeds = new LinkedHashMap<>();
+                    List<ItemStack> matchingSamples = new ArrayList<>();
                     for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(stack)) {
                         if (inside == null || inside.isEmpty()) {
                             continue;
                         }
                         String ik = ItemMatchUtils.toCacheKey(inside);
-                        ActiveGoal goal = goals.get(ik);
-                        if (goal != null && goal.remaining > 0) {
+                        ActiveGoal prepGoal = unpackMode ? prepGoals.get(ik) : null;
+                        ActiveGoal goal = packAfterPrepGoals ? null : goals.get(ik);
+                        int need = (prepGoal != null ? Math.max(0, prepGoal.remaining) : 0)
+                                + (goal != null ? Math.max(0, goal.remaining) : 0);
+                        if (need > 0) {
                             insideNeeds.merge(ik, inside.getCount(), Integer::sum);
+                            matchingSamples.add(inside);
                         }
                     }
                     if (insideNeeds.isEmpty()) {
                         continue;
+                    }
+                    if (unpackMode) {
+                        if (failedUnpackChestSlots.contains(unpackSlotKey(currentTarget, slotIdx))) {
+                            continue;
+                        }
+                        if (!canBorrowAndExtractFromShulker(menu, topSize, matchingSamples)) {
+                            blockedByFull = true;
+                            continue;
+                        }
+                        if (!module.fetchQuickShulkerEnabled.get()
+                                && ShulkerBoxUtils.findPlacementTarget(mc, badPlacePositions) == null) {
+                            failedUnpackChestSlots.add(unpackSlotKey(currentTarget, slotIdx));
+                            Debug.chat("§e[LitematicaHelper] 附近找不到可放置潜影盒的空位，跳过拆盒");
+                            continue;
+                        }
+                        beginBorrowShulkerForUnpack(menu, slotIdx, stack);
+                        return WITHDRAW_STARTED_UNPACK;
                     }
                     if (!playerMenuCanAccept(menu, topSize, stack)) {
                         blockedByFull = true;
@@ -1146,6 +1231,41 @@ public final class MaterialFetchEngine {
             }
         }
         return blockedByFull ? -1 : 0;
+    }
+
+    private void recordWithdrawnAmount(
+            String key,
+            int moved,
+            @Nullable ActiveGoal prepGoal,
+            int prepNeed,
+            @Nullable ActiveGoal goal,
+            int mainNeed) {
+        int prepTake = prepNeed > 0 ? Math.min(prepNeed, moved) : 0;
+        if (prepTake > 0 && prepGoal != null) {
+            prepGoal.collected += prepTake;
+            prepGoal.remaining = Math.max(0, prepGoal.remaining - prepTake);
+        }
+        int goalTake = mainNeed > 0 ? Math.min(mainNeed, Math.max(0, moved - prepTake)) : 0;
+        if (goalTake > 0 && goal != null) {
+            goal.collected += goalTake;
+            goal.remaining = Math.max(0, goal.remaining - goalTake);
+            totalCollectedItems += goalTake;
+            collectedItemKeys.add(key);
+            if (ShulkerBoxUtils.isShulkerBox(goal.sample)) {
+                schematicShulkerReserved.merge(key, goalTake, Integer::sum);
+            }
+        }
+        if (goalTake > 0 && goal != null) {
+            updateProgress("§b[LitematicaHelper] §3收集 §f" + goal.displayName + " §7(已收 " + totalCollectedItems + ")");
+        } else if (prepTake > 0 && prepGoal != null) {
+            String prepTag = ShulkerBoxUtils.isShulkerBox(prepGoal.sample) ? "取空潜影盒" : "取合盒材料";
+            updateProgress(String.format(
+                    "§b[LitematicaHelper] §d%s §f%s §7(%d/%d)",
+                    prepTag,
+                    prepGoal.displayName,
+                    prepGoal.collected,
+                    prepGoal.requested));
+        }
     }
 
     private void tickCloseSync() {
@@ -3408,6 +3528,713 @@ public final class MaterialFetchEngine {
         phase = Phase.CRAFT_START;
     }
 
+    // ==================== 箱内潜影盒借出拆取精确数量再放回原箱 ====================
+
+    private static String unpackSlotKey(@Nullable ContainerPosition pos, int slotIdx) {
+        long blockKey = pos == null ? 0L : pos.getFirst().getPos().asLong();
+        return blockKey + ":" + slotIdx;
+    }
+
+    private static ItemStack[] snapshotMainInventory(Inventory inv) {
+        ItemStack[] snap = new ItemStack[36];
+        for (int i = 0; i < 36; i++) {
+            ItemStack st = inv.getItem(i);
+            snap[i] = st.isEmpty() ? ItemStack.EMPTY : st.copy();
+        }
+        return snap;
+    }
+
+    private static List<ItemStack> snapshotNonEmptyTopStacks(AbstractContainerMenu menu, int topSize) {
+        List<ItemStack> list = new ArrayList<>();
+        for (int i = 0; i < topSize && i < menu.slots.size(); i++) {
+            ItemStack st = menu.getSlot(i).getItem();
+            if (!st.isEmpty()) {
+                list.add(st.copy());
+            }
+        }
+        return list;
+    }
+
+    private static boolean sameShulkerContentList(List<ItemStack> a, List<ItemStack> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            ItemStack sa = a.get(i);
+            ItemStack sb = b.get(i);
+            if (sa.getCount() != sb.getCount() || !ItemStack.isSameItemSameComponents(sa, sb)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean canBorrowAndExtractFromShulker(
+            AbstractContainerMenu menu, int topSize, List<ItemStack> matchingSamples) {
+        int emptyMainSlots = 0;
+        for (int i = topSize; i < menu.slots.size(); i++) {
+            var slot = menu.getSlot(i);
+            if (!(slot.container instanceof Inventory)
+                    || slot.getContainerSlot() < 0
+                    || slot.getContainerSlot() >= 36) {
+                continue;
+            }
+            if (slot.getItem().isEmpty()) {
+                emptyMainSlots++;
+            }
+        }
+        // 至少留 1 个空位存放借出的潜影盒本体；若有第 2 个空位可直接拆出任意物品
+        if (emptyMainSlots <= 0) {
+            return false;
+        }
+        if (emptyMainSlots >= 2) {
+            return true;
+        }
+        // 仅剩 1 个空位（用于拿盒）时，必须能往背包已有同类未满堆叠里继续叠放至少 1 种盒内所需物品
+        for (int i = topSize; i < menu.slots.size(); i++) {
+            var slot = menu.getSlot(i);
+            if (!(slot.container instanceof Inventory)
+                    || slot.getContainerSlot() < 0
+                    || slot.getContainerSlot() >= 36) {
+                continue;
+            }
+            ItemStack cur = slot.getItem();
+            if (cur.isEmpty() || cur.getCount() >= cur.getMaxStackSize()) {
+                continue;
+            }
+            for (ItemStack sample : matchingSamples) {
+                if (ItemStack.isSameItemSameComponents(cur, sample)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void beginBorrowShulkerForUnpack(AbstractContainerMenu menu, int slotIdx, ItemStack boxStack) {
+        clearUnpackState();
+        unpackOriginChest = currentTarget;
+        unpackOriginBlock = currentTargetBlock;
+        unpackOriginChestSlot = slotIdx;
+        unpackOriginalBoxSnapshot = boxStack.copy();
+        unpackInvSnapshotBeforeBorrow = snapshotMainInventory(mc.player.getInventory());
+        mc.gameMode.handleContainerInput(menu.containerId, slotIdx, 0, ContainerInput.QUICK_MOVE, mc.player);
+        waitTicksLeft = 10;
+        phase = Phase.UNPACK_CHEST_CLOSE_WAIT;
+        updateProgress("§b[LitematicaHelper] §d借出箱内潜影盒准备拆取...");
+    }
+
+    private int findNewlyBorrowedBoxSlot() {
+        if (mc.player == null || unpackOriginalBoxSnapshot.isEmpty()) {
+            return -1;
+        }
+        Inventory inv = mc.player.getInventory();
+        // 优先匹配借出前为空、借出后出现完全相同组件潜影盒的槽位
+        if (unpackInvSnapshotBeforeBorrow != null) {
+            for (int i = 0; i < 36; i++) {
+                ItemStack cur = inv.getItem(i);
+                if (unpackInvSnapshotBeforeBorrow[i].isEmpty()
+                        && !cur.isEmpty()
+                        && ItemStack.isSameItemSameComponents(cur, unpackOriginalBoxSnapshot)) {
+                    return i;
+                }
+            }
+            for (int i = 0; i < 36; i++) {
+                ItemStack cur = inv.getItem(i);
+                if (!ShulkerBoxUtils.isShulkerBox(unpackInvSnapshotBeforeBorrow[i])
+                        && ShulkerBoxUtils.isShulkerBox(cur)
+                        && cur.getItem() == unpackOriginalBoxSnapshot.getItem()) {
+                    return i;
+                }
+            }
+        }
+        for (int i = 0; i < 36; i++) {
+            ItemStack cur = inv.getItem(i);
+            if (!cur.isEmpty() && ItemStack.isSameItemSameComponents(cur, unpackOriginalBoxSnapshot)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int findReturnedUnpackBoxSlot() {
+        if (mc.player == null || unpackOriginalBoxSnapshot.isEmpty()) {
+            return -1;
+        }
+        Inventory inv = mc.player.getInventory();
+        // 1. 优先用放地破坏前的 36 格快照做差：刚捡回的潜影盒是唯一新出现的同色潜影盒槽位
+        if (unpackInvSnapshotBeforeBreak != null) {
+            List<Integer> candidates = new ArrayList<>();
+            for (int i = 0; i < 36; i++) {
+                ItemStack cur = inv.getItem(i);
+                if (!ShulkerBoxUtils.isShulkerBox(unpackInvSnapshotBeforeBreak[i])
+                        && ShulkerBoxUtils.isShulkerBox(cur)
+                        && cur.getItem() == unpackOriginalBoxSnapshot.getItem()) {
+                    candidates.add(i);
+                }
+            }
+            if (candidates.size() == 1) {
+                return candidates.getFirst();
+            }
+            if (candidates.size() > 1 && unpackExpectedRemaining != null) {
+                for (int idx : candidates) {
+                    if (sameShulkerContentList(
+                            ShulkerBoxUtils.readShulkerContents(inv.getItem(idx)), unpackExpectedRemaining)) {
+                        return idx;
+                    }
+                }
+                return candidates.getFirst();
+            }
+        }
+        // 2. 快捷潜影盒模式未离开过背包：优先检查原槽位
+        if (unpackBoxInvSlot >= 0 && unpackBoxInvSlot < 36) {
+            ItemStack cur = inv.getItem(unpackBoxInvSlot);
+            if (ShulkerBoxUtils.isShulkerBox(cur) && cur.getItem() == unpackOriginalBoxSnapshot.getItem()) {
+                return unpackBoxInvSlot;
+            }
+        }
+        // 3. 兜底按盒内剩余内容精确比对
+        if (unpackExpectedRemaining != null) {
+            for (int i = 0; i < 36; i++) {
+                ItemStack cur = inv.getItem(i);
+                if (ShulkerBoxUtils.isShulkerBox(cur)
+                        && cur.getItem() == unpackOriginalBoxSnapshot.getItem()
+                        && sameShulkerContentList(
+                                ShulkerBoxUtils.readShulkerContents(cur), unpackExpectedRemaining)) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int findPlayerMenuSlotForInvIndex(
+            AbstractContainerMenu menu, int topSize, int playerInvIndex) {
+        if (menu == null || playerInvIndex < 0 || playerInvIndex >= 36) {
+            return -1;
+        }
+        for (int i = topSize; i < menu.slots.size(); i++) {
+            var slot = menu.getSlot(i);
+            if (slot.container instanceof Inventory && slot.getContainerSlot() == playerInvIndex) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void tickUnpackChestCloseWait() {
+        if (unpackBoxInvSlot < 0) {
+            unpackBoxInvSlot = findNewlyBorrowedBoxSlot();
+        }
+        if (unpackBoxInvSlot < 0) {
+            if (--waitTicksLeft > 0) {
+                return;
+            }
+            // 服务器未把潜影盒移入背包（原盒仍在箱内），拉黑该槽位避免反复尝试
+            failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
+            ContainerPosition chest = unpackOriginChest;
+            BlockPos blk = unpackOriginBlock;
+            clearUnpackState();
+            AbstractContainerMenu menu = mc.player.containerMenu;
+            if (chest != null && menu != null && menu != mc.player.inventoryMenu) {
+                currentTarget = chest;
+                currentTargetBlock = blk;
+                phase = Phase.WITHDRAW_ITEMS;
+            } else {
+                phase = Phase.PICK_NEXT;
+            }
+            return;
+        }
+        RemoteContainerOps.closeSilentContainerIfOpen(mc);
+        actionCooldown = Math.max(2, module.fetchPackDelayTicks.get());
+        phase = Phase.UNPACK_START;
+    }
+
+    private void tickUnpackStart() {
+        if (mc.player.containerMenu != mc.player.inventoryMenu) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            actionCooldown = 1;
+            return;
+        }
+        if (unpackBoxInvSlot < 0
+                || unpackBoxInvSlot >= 36
+                || !ShulkerBoxUtils.isNonEmptyShulkerBox(mc.player.getInventory().getItem(unpackBoxInvSlot))) {
+            unpackBoxInvSlot = findNewlyBorrowedBoxSlot();
+        }
+        if (unpackBoxInvSlot < 0) {
+            clearUnpackState();
+            phase = Phase.PICK_NEXT;
+            return;
+        }
+        if (module.fetchQuickShulkerEnabled.get()) {
+            QuickShulkerMode qsMode = module.fetchQuickShulkerMode.get();
+            if (quickShulker.canUseMode(qsMode) && quickShulker.tryOpenCarriedShulker(mc, unpackBoxInvSlot, qsMode)) {
+                unpackUsingQuickShulker = true;
+                sawOpenPacket = false;
+                sawContentPacket = false;
+                waitTicksLeft = module.fetchResponseTimeoutTicks.get();
+                phase = Phase.UNPACK_QS_WAIT_OPEN;
+                updateProgress("§b[LitematicaHelper] §d快捷开盒拆取精确材料...");
+                return;
+            }
+        }
+        tryPlaceBorrowedShulkerForUnpack();
+    }
+
+    private void tryPlaceBorrowedShulkerForUnpack() {
+        unpackUsingQuickShulker = false;
+        BlockHitResult hit = ShulkerBoxUtils.findPlacementTarget(mc, badPlacePositions);
+        if (hit == null) {
+            failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
+            Debug.chat("§e[LitematicaHelper] 附近找不到可放置潜影盒的空位，正在把潜影盒放回原箱...");
+            beginReturnUnpackedShulkerToChest();
+            return;
+        }
+        BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
+        if (!ShulkerBoxUtils.placeFromSlot(mc, unpackBoxInvSlot, hit, ShulkerBoxUtils::isNonEmptyShulkerBox)) {
+            badPlacePositions.add(placePos);
+            failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
+            beginReturnUnpackedShulkerToChest();
+            return;
+        }
+        unpackShulkerPos = placePos;
+        waitTicksLeft = 15;
+        phase = Phase.UNPACK_PLACE_WAIT;
+        updateProgress("§b[LitematicaHelper] §d放置潜影盒拆取精确材料...");
+    }
+
+    private void tickUnpackQsWaitOpen() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+            phase = Phase.UNPACK_MOVE_ITEMS;
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            quickShulker.recoverIfOpenFailed(mc);
+            unpackUsingQuickShulker = false;
+            tryPlaceBorrowedShulkerForUnpack();
+        }
+    }
+
+    private void tickUnpackPlaceWait() {
+        if (unpackShulkerPos == null) {
+            beginReturnUnpackedShulkerToChest();
+            return;
+        }
+        if (ShulkerBoxUtils.isShulkerBlockAt(mc, unpackShulkerPos)) {
+            sawOpenPacket = false;
+            sawContentPacket = false;
+            waitTicksLeft = module.fetchResponseTimeoutTicks.get();
+            phase = Phase.UNPACK_OPEN_WAIT;
+            mc.gameMode.useItemOn(
+                    mc.player, InteractionHand.MAIN_HAND, ShulkerBoxUtils.openHitResult(unpackShulkerPos));
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            badPlacePositions.add(unpackShulkerPos);
+            unpackShulkerPos = null;
+            failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
+            beginReturnUnpackedShulkerToChest();
+        }
+    }
+
+    private void tickUnpackOpenWait() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+            phase = Phase.UNPACK_MOVE_ITEMS;
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            if (unpackShulkerPos != null) {
+                badPlacePositions.add(unpackShulkerPos);
+            }
+            failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
+            startBreakUnpackShulker();
+        }
+    }
+
+    private void tickUnpackMoveItems() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu) {
+            packClosePendingTicks = 0;
+            phase = Phase.UNPACK_CLOSE_WAIT;
+            return;
+        }
+        int topSize = RemoteContainerOps.countTopSlots(menu);
+        for (int slotIdx = 0; slotIdx < topSize && slotIdx < menu.slots.size(); slotIdx++) {
+            ItemStack st = menu.getSlot(slotIdx).getItem();
+            if (st.isEmpty() || ShulkerBoxUtils.isShulkerBox(st)) {
+                continue;
+            }
+            String key = ItemMatchUtils.toCacheKey(st);
+            ActiveGoal prepGoal = prepGoals.get(key);
+            ActiveGoal goal = packAfterPrepGoals ? null : goals.get(key);
+            int prepNeed = prepGoal != null ? Math.max(0, prepGoal.remaining) : 0;
+            int mainNeed = goal != null ? Math.max(0, goal.remaining) : 0;
+            int totalNeed = prepNeed + mainNeed;
+            if (totalNeed <= 0) {
+                continue;
+            }
+            if (!playerMenuCanAccept(menu, topSize, st)) {
+                unpackBlockedByFull = true;
+                continue;
+            }
+            int moved = transferUpToAmount(menu, topSize, slotIdx, st, totalNeed, key);
+            if (moved <= 0) {
+                unpackBlockedByFull = true;
+                continue;
+            }
+            unpackMovedTotal += moved;
+            recordWithdrawnAmount(key, moved, prepGoal, prepNeed, goal, mainNeed);
+            actionCooldown = module.fetchClickDelayTicks.get();
+            return;
+        }
+        unpackExpectedRemaining = snapshotNonEmptyTopStacks(menu, topSize);
+        packClosePendingTicks = 1;
+        phase = Phase.UNPACK_CLOSE_WAIT;
+    }
+
+    private void tickUnpackCloseWait() {
+        if (packClosePendingTicks > 0) {
+            packClosePendingTicks--;
+            return;
+        }
+        if (unpackUsingQuickShulker && unpackBoxInvSlot >= 0 && unpackBoxInvSlot < 36) {
+            ItemStack box = mc.player.getInventory().getItem(unpackBoxInvSlot);
+            qsCloseBeforeContents = box.isEmpty() ? null : box.get(DataComponents.CONTAINER);
+        } else {
+            qsCloseBeforeContents = null;
+        }
+        RemoteContainerOps.closeSilentContainerIfOpen(mc);
+        if (unpackUsingQuickShulker) {
+            unpackUsingQuickShulker = false;
+            if (unpackMovedTotal > 0) {
+                qsPostCloseTicksLeft = 10;
+                qsPostCloseElapsed = 0;
+                phase = Phase.UNPACK_QS_POST_CLOSE_SYNC;
+                return;
+            }
+            qsCloseBeforeContents = null;
+            beginReturnUnpackedShulkerToChest();
+            return;
+        }
+        if (unpackShulkerPos != null && ShulkerBoxUtils.isShulkerBlockAt(mc, unpackShulkerPos)) {
+            startBreakUnpackShulker();
+            return;
+        }
+        unpackShulkerPos = null;
+        beginReturnUnpackedShulkerToChest();
+    }
+
+    private void tickUnpackQsPostCloseSync() {
+        qsPostCloseElapsed++;
+        boolean synced = false;
+        if (unpackBoxInvSlot >= 0 && unpackBoxInvSlot < 36) {
+            ItemStack st = mc.player.getInventory().getItem(unpackBoxInvSlot);
+            ItemContainerContents nowContents = st.isEmpty() ? null : st.get(DataComponents.CONTAINER);
+            if (!Objects.equals(nowContents, qsCloseBeforeContents)) {
+                synced = true;
+            }
+        }
+        if ((synced && qsPostCloseElapsed >= 2) || --qsPostCloseTicksLeft <= 0) {
+            qsCloseBeforeContents = null;
+            beginReturnUnpackedShulkerToChest();
+        }
+    }
+
+    private void startBreakUnpackShulker() {
+        // 破坏前快照 36 格背包（此时已拆出的散装材料都在背包内，唯一缺少的就是地上的潜影盒），便于回收后精准定位
+        unpackInvSnapshotBeforeBreak = snapshotMainInventory(mc.player.getInventory());
+        shulkerBreakStarted = false;
+        shulkerCountBeforeBreak = ShulkerBoxUtils.countAllShulkerBoxes(mc);
+        phaseStartTick = mc.level.getGameTime();
+        deadlineTick = phaseStartTick + 160L;
+        phase = Phase.UNPACK_BREAK_SHULKER;
+        updateProgress("§b[LitematicaHelper] §d正在挖起潜影盒准备放回原箱...");
+    }
+
+    private void tickUnpackBreakShulker() {
+        if (unpackShulkerPos == null || !ShulkerBoxUtils.isShulkerBlockAt(mc, unpackShulkerPos)) {
+            if (unpackShulkerPos != null) {
+                sawDroppedShulkerEntity = false;
+                phaseStartTick = mc.level.getGameTime();
+                deadlineTick = phaseStartTick + (BaritoneContainerHelper.isBaritoneAvailable() ? 120L : 25L);
+                phase = Phase.UNPACK_PICKUP_SHULKER;
+                return;
+            }
+            unpackShulkerPos = null;
+            beginReturnUnpackedShulkerToChest();
+            return;
+        }
+        if (mc.level.getGameTime() >= deadlineTick) {
+            BlockPos pos = unpackShulkerPos;
+            clearUnpackState();
+            pauseDueToFullInventory("挖起拆盒潜影盒超时（坐标 " + pos.toShortString() + "），请手动回收后继续");
+            return;
+        }
+        BaritoneContainerHelper.selectAndEquipBestTool(mc, unpackShulkerPos);
+        Direction face = BaritoneContainerHelper.bestBreakFace(mc.player, unpackShulkerPos);
+        if (!shulkerBreakStarted) {
+            shulkerBreakStarted = mc.gameMode.startDestroyBlock(unpackShulkerPos, face);
+        } else if (!mc.gameMode.continueDestroyBlock(unpackShulkerPos, face)) {
+            shulkerBreakStarted = mc.gameMode.startDestroyBlock(unpackShulkerPos, face);
+        }
+        ClientUtils.swing(mc.player, InteractionHand.MAIN_HAND);
+    }
+
+    private void tickUnpackPickupShulker() {
+        BlockPos anchor = unpackShulkerPos != null ? unpackShulkerPos : mc.player.blockPosition();
+        ItemEntity drop = BaritoneContainerHelper.findDroppedShulker(mc.level, anchor, 6.0D);
+        if (drop != null) {
+            sawDroppedShulkerEntity = true;
+            if (BaritoneContainerHelper.isBaritoneAvailable()) {
+                setBaritoneGoal(new GoalBlockPos(drop.blockPosition()));
+            }
+            if (mc.level.getGameTime() < deadlineTick) {
+                return;
+            }
+        }
+        long now = mc.level.getGameTime();
+        boolean pickedUp = ShulkerBoxUtils.countAllShulkerBoxes(mc) > shulkerCountBeforeBreak;
+        boolean spawnWindowPassed = now - phaseStartTick >= 15L;
+        if (pickedUp || (drop == null && (sawDroppedShulkerEntity || spawnWindowPassed)) || now >= deadlineTick) {
+            cancelBaritone();
+            unpackShulkerPos = null;
+            unpackBoxInvSlot = findReturnedUnpackBoxSlot();
+            beginReturnUnpackedShulkerToChest();
+        }
+    }
+
+    private void beginReturnUnpackedShulkerToChest() {
+        int slot = findReturnedUnpackBoxSlot();
+        if (slot < 0) {
+            clearUnpackState();
+            pauseDueToFullInventory("未在背包中定位到拆出的潜影盒，已暂停以免丢失，请检查背包与地面后继续");
+            return;
+        }
+        unpackBoxInvSlot = slot;
+        if (unpackOriginChest == null || !SelectionChestFinder.isValidOpenableContainer(mc, unpackOriginChest)) {
+            int slotNum = unpackBoxInvSlot + 1;
+            clearUnpackState();
+            pauseDueToFullInventory("原箱已不可访问，拆出的潜影盒保留在背包第 " + slotNum + " 格，请手动放回后继续");
+            return;
+        }
+        BlockPos closer = pickCloserBlock(unpackOriginChest);
+        unpackOriginBlock = closer;
+        if (mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(closer)) <= BARITONE_CONTAINER_REACH_SQR) {
+            beginOpenUnpackReturnChest(closer);
+            return;
+        }
+        Vec3 curPos = mc.player.position();
+        if (module.fetchTravelMode.get() == FetchTravelMode.TELEPORT_THEN_BARITONE) {
+            double maxDist = module.fetchMaxTeleportDistance.get();
+            if (unpackOriginChest.getCenterPosition().distanceToSqr(curPos) <= (maxDist + 6.0D) * (maxDist + 6.0D)) {
+                Vec3 standPos = SelectionChestFinder.findHoverStandPos(mc, closer, curPos);
+                if (standPos != null) {
+                    if (RemoteContainerOps.executeDirectTeleport(mc, curPos, standPos, maxDist)) {
+                        RemoteContainerOps.keepAnchoredAtStandPos(mc);
+                        if (standPos.distanceToSqr(curPos) > 1.0E-4D) {
+                            setActiveRoute(TeleportRoute.verifying(mc, standPos, maxDist));
+                            phase = Phase.UNPACK_RETURN_ROUTE;
+                            phaseStartTick = mc.level.getGameTime();
+                            updateProgress("§b[LitematicaHelper] §d传送返回原箱放回潜影盒...");
+                            return;
+                        }
+                        beginOpenUnpackReturnChest(closer);
+                        return;
+                    }
+                    TeleportRoute planned = TeleportRoute.plan(mc, curPos, standPos, maxDist);
+                    if (planned != null) {
+                        setActiveRoute(planned);
+                        phase = Phase.UNPACK_RETURN_ROUTE;
+                        phaseStartTick = mc.level.getGameTime();
+                        updateProgress("§b[LitematicaHelper] §d传送返回原箱放回潜影盒...");
+                        return;
+                    }
+                }
+            }
+        }
+        if (BaritoneContainerHelper.isBaritoneAvailable()) {
+            long now = mc.level.getGameTime();
+            double dist = Math.sqrt(unpackOriginChest.getCenterPosition().distanceToSqr(curPos));
+            phaseStartTick = now;
+            deadlineTick = now + Math.max(120L, (long) (dist * 14.0D));
+            setBaritoneGoal(buildContainerBaritoneGoal(unpackOriginChest, closer));
+            phase = Phase.UNPACK_RETURN_BARITONE;
+            updateProgress("§b[LitematicaHelper] §d返回原箱放回潜影盒...");
+            return;
+        }
+        int slotNum = unpackBoxInvSlot + 1;
+        clearUnpackState();
+        pauseDueToFullInventory("超出原箱交互距离且未安装 Baritone，潜影盒保留在背包第 " + slotNum + " 格，请手动放回后继续");
+    }
+
+    private void tickUnpackReturnBaritone() {
+        if (unpackOriginChest == null || unpackOriginBlock == null) {
+            cancelBaritone();
+            clearUnpackState();
+            pauseDueToFullInventory("放回潜影盒时原箱状态丢失，已暂停以免丢失物品");
+            return;
+        }
+        BlockPos closer = pickCloserBlock(unpackOriginChest);
+        if (mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(closer)) <= BARITONE_CONTAINER_REACH_SQR) {
+            unpackOriginBlock = closer;
+            cancelBaritone();
+            beginOpenUnpackReturnChest(closer);
+            return;
+        }
+        long now = mc.level.getGameTime();
+        boolean stalled = now - phaseStartTick >= 6L && !BaritonePathGuard.isPathingActive();
+        if (now >= deadlineTick || stalled) {
+            cancelBaritone();
+            int slotNum = unpackBoxInvSlot + 1;
+            clearUnpackState();
+            pauseDueToFullInventory("无法走回原箱放回潜影盒，盒子保留在背包第 " + slotNum + " 格，请手动放回后继续");
+        }
+    }
+
+    private void tickUnpackReturnRoute() {
+        if (activeRoute == null || unpackOriginChest == null || unpackOriginBlock == null) {
+            cancelRoute();
+            clearUnpackState();
+            pauseDueToFullInventory("传送返回原箱失败，拆出的潜影盒仍在背包中，请手动放回后继续");
+            return;
+        }
+        TeleportRoute.State state = activeRoute.tick();
+        if (state == TeleportRoute.State.RUNNING) {
+            return;
+        }
+        cancelRoute();
+        if (state == TeleportRoute.State.FAILED) {
+            int slotNum = unpackBoxInvSlot + 1;
+            clearUnpackState();
+            pauseDueToFullInventory("传送返回原箱失败，拆出的潜影盒保留在背包第 " + slotNum + " 格，请手动放回后继续");
+            return;
+        }
+        beginOpenUnpackReturnChest(unpackOriginBlock);
+    }
+
+    private void beginOpenUnpackReturnChest(BlockPos blockPos) {
+        sawOpenPacket = false;
+        sawContentPacket = false;
+        openedScreenTitle = null;
+        waitTicksLeft = module.fetchResponseTimeoutTicks.get();
+        phase = Phase.UNPACK_RETURN_OPEN_WAIT;
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(blockPos), Direction.UP, blockPos, false);
+        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+    }
+
+    private void tickUnpackReturnOpenWait() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+            phase = Phase.UNPACK_RETURN_DEPOSIT;
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            int slotNum = unpackBoxInvSlot + 1;
+            clearUnpackState();
+            pauseDueToFullInventory("重新打开原箱超时，拆出的潜影盒保留在背包第 " + slotNum + " 格，请手动放回后继续");
+        }
+    }
+
+    private void tickUnpackReturnDeposit() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu || unpackOriginChest == null) {
+            int slotNum = unpackBoxInvSlot + 1;
+            clearUnpackState();
+            pauseDueToFullInventory("放回潜影盒时原箱意外关闭，盒子保留在背包第 " + slotNum + " 格，请手动放回后继续");
+            return;
+        }
+        int topSize = RemoteContainerOps.countTopSlots(menu);
+        int menuSlot = findPlayerMenuSlotForInvIndex(menu, topSize, unpackBoxInvSlot);
+        if (menuSlot < 0
+                || !ShulkerBoxUtils.isShulkerBox(menu.getSlot(menuSlot).getItem())
+                || menu.getSlot(menuSlot).getItem().getItem() != unpackOriginalBoxSnapshot.getItem()) {
+            unpackBoxInvSlot = findReturnedUnpackBoxSlot();
+            menuSlot = findPlayerMenuSlotForInvIndex(menu, topSize, unpackBoxInvSlot);
+        }
+        if (menuSlot < 0) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            clearUnpackState();
+            pauseDueToFullInventory("未在背包中找到待放回原箱的潜影盒，已暂停请核对背包");
+            return;
+        }
+        if (!SilentContainerUtils.hasEmptyTopSlot(menu, topSize)) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            int slotNum = unpackBoxInvSlot + 1;
+            clearUnpackState();
+            pauseDueToFullInventory("原箱已满无法放回潜影盒，盒子保留在背包第 " + slotNum + " 格，请手动处理后继续");
+            return;
+        }
+        mc.gameMode.handleContainerInput(menu.containerId, menuSlot, 0, ContainerInput.QUICK_MOVE, mc.player);
+        unpackReturnMenuSlot = menuSlot;
+        unpackReturnWaitTicks = 12;
+        packClosePendingTicks = Math.max(2, module.fetchClickDelayTicks.get());
+        phase = Phase.UNPACK_RETURN_CLOSE_SYNC;
+        updateProgress("§b[LitematicaHelper] §d已将潜影盒放回原箱...");
+    }
+
+    private void tickUnpackReturnCloseSync() {
+        if (packClosePendingTicks > 0) {
+            packClosePendingTicks--;
+            return;
+        }
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu || unpackOriginChest == null) {
+            clearUnpackState();
+            phase = Phase.PICK_NEXT;
+            return;
+        }
+        if (unpackReturnMenuSlot >= 0
+                && unpackReturnMenuSlot < menu.slots.size()
+                && !menu.getSlot(unpackReturnMenuSlot).getItem().isEmpty()) {
+            if (--unpackReturnWaitTicks > 0) {
+                return;
+            }
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            int slotNum = unpackBoxInvSlot + 1;
+            clearUnpackState();
+            pauseDueToFullInventory("服务器未确认潜影盒放回原箱，盒子仍在背包第 " + slotNum + " 格，请手动放回后继续");
+            return;
+        }
+        int topSize = RemoteContainerOps.countTopSlots(menu);
+        if (topSize > 0) {
+            FetchWhitelistStore.writeToChestHistory(mc, unpackOriginChest, menu, topSize, openedScreenTitle);
+        }
+        boolean wasBlocked = unpackBlockedByFull;
+        int movedTotal = unpackMovedTotal;
+        ContainerPosition originChest = unpackOriginChest;
+        BlockPos originBlock = unpackOriginBlock;
+        int originSlot = unpackOriginChestSlot;
+        if (movedTotal == 0 && !wasBlocked) {
+            failedUnpackChestSlots.add(unpackSlotKey(originChest, originSlot));
+        }
+        clearUnpackState();
+
+        boolean needPackNow = wasBlocked
+                || (!packAfterPrepGoals
+                        && module.fetchAutoPackEmptyShulker.get()
+                        && countEmptyMainSlots() <= module.fetchReserveEmptySlots.get()
+                        && hasPackableCollectedItemsInInv());
+        if (needPackNow) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            if (wasBlocked && !packAfterPrepGoals) {
+                packNeededAfterWithdraw = true;
+            }
+            currentTarget = null;
+            currentTargetBlock = null;
+            phase = Phase.PICK_NEXT;
+            return;
+        }
+        // 原箱仍处于打开状态且背包尚有空位，直接继续检查该箱其余潜影盒/散装槽位，免去重复开关箱
+        currentTarget = originChest;
+        currentTargetBlock = originBlock;
+        actionCooldown = module.fetchClickDelayTicks.get();
+        phase = Phase.WITHDRAW_ITEMS;
+    }
+
     private void pauseDueToFullInventory(String msg) {
         cancelBaritone();
         cancelRoute();
@@ -3766,6 +4593,24 @@ public final class MaterialFetchEngine {
         sawDroppedShulkerEntity = false;
         packMovedInCurrentBox = 0;
         packClosePendingTicks = 0;
+        clearUnpackState();
+    }
+
+    private void clearUnpackState() {
+        unpackOriginChest = null;
+        unpackOriginBlock = null;
+        unpackOriginChestSlot = -1;
+        unpackBoxInvSlot = -1;
+        unpackReturnMenuSlot = -1;
+        unpackOriginalBoxSnapshot = ItemStack.EMPTY;
+        unpackInvSnapshotBeforeBorrow = null;
+        unpackInvSnapshotBeforeBreak = null;
+        unpackExpectedRemaining = null;
+        unpackUsingQuickShulker = false;
+        unpackShulkerPos = null;
+        unpackMovedTotal = 0;
+        unpackBlockedByFull = false;
+        unpackReturnWaitTicks = 0;
     }
 
     private void clearAllState() {
@@ -3820,6 +4665,9 @@ public final class MaterialFetchEngine {
         exhaustedPartialPackSlots.clear();
         dumpTargetPos = null;
         dumpMovedCount = 0;
+        packNeededAfterWithdraw = false;
+        failedUnpackChestSlots.clear();
+        clearUnpackState();
     }
 
     public static String formatRadius(double radius) {
