@@ -2,7 +2,9 @@ package me.zuogeren.slimefunhelperplus.module.patches;
 
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
+import me.matl114.managers.Configs;
 import me.matl114.managers.config.Config;
+import me.matl114.managers.config.DoubleRef;
 import me.matl114.managers.config.FlagRef;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
 
@@ -49,6 +51,13 @@ public class HostPatchesModule extends BaseModule {
             .defaultValue(false)
             .build();
 
+    /** 限制宿主 Flight「飞行挖掘修复」的最大离地高度（格）；超过该高度时跳过着地伪装以防坠机，0 表示不限制。 */
+    public final DoubleRef flightMineFixMaxGroundDistance = doubleBuilder(
+                    root.add("flight-mine-fix-max-ground-distance"))
+            .defaultValue(0.0D)
+            .validator(Configs.doubleRange(0.0D, 256.0D))
+            .build();
+
     /** 为宿主与插件 GenericScreen 界面中的输入框补齐右键快速清空并聚焦支持。 */
     public final FlagRef editBoxRightClickClear = flagBuilder(root.add("edit-box-right-click-clear"))
             .defaultValue(true)
@@ -90,6 +99,14 @@ public class HostPatchesModule extends BaseModule {
         return module != null
                 && module.vanillaCreativeFlight != null
                 && module.vanillaCreativeFlight.get();
+    }
+
+    public static double getFlightMineFixMaxGroundDistance() {
+        HostPatchesModule module = INSTANCE;
+        if (module == null || module.flightMineFixMaxGroundDistance == null) {
+            return 0.0D;
+        }
+        return module.flightMineFixMaxGroundDistance.get();
     }
 
     public static boolean isEditBoxRightClickClearEnabled() {

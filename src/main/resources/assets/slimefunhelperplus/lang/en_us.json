@@ -66,6 +66,8 @@
   "host-patches.server-storage-save-on-leave.tooltips": "Flushes dirty ServerStorage entries synchronously on game exit so container caches scanned in the last ~15 seconds are not lost before JVM shutdown.",
   "host-patches.vanilla-creative-flight": "Rewrite Host Creative Flight",
   "host-patches.vanilla-creative-flight.tooltips": "Replace host Flight CREATIVE mode with vanilla creative flight physics (retains anti-kick and on-ground mining fix).\nWhen host 'Override Fly Speed' is off, flying speed is no longer overwritten, allowing other mods such as Tweakeroo to adjust it.",
+  "host-patches.flight-mine-fix-max-ground-distance": "Flight Mine Fix Max Ground Height",
+  "host-patches.flight-mine-fix-max-ground-distance.tooltips": "Limits the maximum height above ground (in blocks) where host Flight 'On-Ground When Mine' takes effect; 0 disables the limit.\nSkips ground spoofing and clears carry-over ticks when the player's feet are farther than this distance above solid ground (or over void) to prevent mid-air flight drops.",
   "host-patches.edit-box-right-click-clear": "Right-Click Clear EditBox",
   "host-patches.edit-box-right-click-clear.tooltips": "Allows right-clicking text fields inside host and plugin GenericScreen menus to quickly clear and focus them without affecting vanilla screens.",
   "host-patches.sdl-key-guard": "26.3+ SDL Keycode Guard",

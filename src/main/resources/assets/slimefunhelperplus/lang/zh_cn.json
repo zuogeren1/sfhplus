@@ -66,6 +66,8 @@
   "host-patches.server-storage-save-on-leave.tooltips": "修复直接退出客户端时宿主异步保存线程尚未落盘就被关闭，导致最后十余秒内打开或扫描的容器缓存丢失的问题。",
   "host-patches.vanilla-creative-flight": "重写宿主创造飞行",
   "host-patches.vanilla-creative-flight.tooltips": "使用原版创造飞行物理重写宿主 Flight 的 CREATIVE 模式（保留防踢与飞行挖掘修复）。\n未开启宿主「覆写飞行速度」时不再强行覆盖飞行速度，允许 Tweakeroo 等其他 mod 自由调节。",
+  "host-patches.flight-mine-fix-max-ground-distance": "飞行挖掘修复最大离地高度",
+  "host-patches.flight-mine-fix-max-ground-distance.tooltips": "限制宿主 Flight「飞行挖掘修复」生效的最大离地高度（格），0 表示不限制。\n当玩家脚底距离下方最近碰撞地面大于该值（或下方悬空）时跳过着地伪装并清零延续刻，避免高空发包着地导致坠机或摔落判定异常。",
   "host-patches.edit-box-right-click-clear": "输入框右键快速清空",
   "host-patches.edit-box-right-click-clear.tooltips": "为宿主与插件界面（GenericScreen）中的输入框补齐右键快速清空并聚焦支持，不影响原版铁砧或命令方块界面。",
   "host-patches.sdl-key-guard": "26.3+ 越界键码崩溃兜底",

@@ -17,6 +17,7 @@
 		"HotbarHudMixin",
 		"AbilitiesFlyingSpeedAccessor",
 		"FlightCreativeRewriteMixin",
+		"FlightMineFixGroundGuardMixin",
 		"EditBoxRightClickClearMixin",
 		"ChatProgressBarMixin",
 		"CameraLockMixin",
