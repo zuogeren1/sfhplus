@@ -5,6 +5,7 @@ import me.matl114.gui.interfaces.ElementFactory;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.modules.task.ConfigManager;
 import me.zuogeren.slimefunhelperplus.hostgui.HostEditors;
+import me.zuogeren.slimefunhelperplus.module.afkbot.AfkBotModule;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
 import me.zuogeren.slimefunhelperplus.module.custommodel.ModelCatalog;
@@ -42,6 +43,29 @@ public final class PageActions {
                             "读取",
                             "选一个快照文件读回来：文件里的配置会整份套到当前配置上。",
                             () -> HostEditors.openSnapshot(manager, popupFactory, false)));
+        }
+        if (module instanceof AfkBotModule afk) {
+            int online = afk.manager.onlineCount();
+            int running = afk.manager.runningCount();
+            int total = afk.manager.totalCount();
+            return List.of(
+                    new Action(
+                            "管理挂机小号",
+                            "在线 " + online + " / 运行 " + running + " / 共 " + total + " 个",
+                            "管理",
+                            "打开多小号管理界面：新增/编辑/删除小号档案、单独或一键启停、查看日志与代发消息；也可在「打开管理界面热键」绑定快捷键。",
+                            afk::openManagerScreen),
+                    new Action(
+                            "一键全部断开",
+                            running > 0 ? "当前运行中 " + running + " 个小号" : "当前无运行中小号",
+                            "全停",
+                            "立即断开并停止所有在线、连接中、排队中或重连中的挂机小号。",
+                            () -> {
+                                afk.manager.stopAll(false);
+                                if (afk.enable.get()) {
+                                    afk.enable.set(false);
+                                }
+                            }));
         }
         if (module instanceof CustomModelModule custom) {
             String current = custom.model.get();

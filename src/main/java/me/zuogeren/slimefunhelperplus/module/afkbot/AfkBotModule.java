@@ -3,10 +3,11 @@ package me.zuogeren.slimefunhelperplus.module.afkbot;
 import me.matl114.events.Listener;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
+import me.matl114.hacks.utils.ClientUtils;
+import me.matl114.hacks.utils.HotKeyUtils;
 import me.matl114.managers.Configs;
 import me.matl114.managers.config.Config;
 import me.matl114.managers.config.ConfigEnum;
-import me.matl114.managers.config.EnumRef;
 import me.matl114.managers.config.FlagRef;
 import me.matl114.managers.config.IntRef;
 import me.matl114.managers.config.KeyBindRef;
@@ -15,7 +16,7 @@ import me.matl114.managers.input.MultiKeyBind;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
 
 /**
- * 后台挂机小号模块：在同一个游戏进程中建立独立轻量协议连接，支持离线/IAS 正版账号、自动重连、进服命令与聊天日志。
+ * 后台挂机小号模块：支持同一游戏进程下多个轻量协议小号同时在线，各小号独立配置与启停，总开关关闭时一键断开全部小号。
  */
 public final class AfkBotModule extends BaseModule {
     public static AfkBotModule INSTANCE;
@@ -31,24 +32,17 @@ public final class AfkBotModule extends BaseModule {
     public final KeyBindRef hotkey = moduleEntry(root.addHotkey(), new MultiKeyBind(), root.addEnable())
             .build();
 
+    public final KeyBindRef openManagerHotkey = hotkey(root.add("open-manager-hotkey"), new MultiKeyBind())
+            .registerHotkey(HotKeyUtils.wrapAsHandler(this::onOpenManagerHotkey))
+            .build();
+
     public final StringRef serverAddress = builder(root.add("server-address"), String.class)
             .defaultValue("")
             .build();
 
-    public final EnumRef<AccountMode> accountMode = builder(root.add("account-mode"), AccountMode.class)
-            .defaultValue(AccountMode.OFFLINE)
-            .build();
-
-    public final StringRef offlineUsername = builder(root.add("offline-username"), String.class)
-            .defaultValue("AfkBot")
-            .build();
-
-    public final StringRef iasAccount = builder(root.add("ias-account"), String.class)
-            .defaultValue("")
-            .build();
-
-    public final StringRef iasPassword = builder(root.add("ias-password"), String.class)
-            .defaultValue("")
+    public final IntRef startIntervalSeconds = intBuilder(root.add("start-interval-seconds"))
+            .defaultValue(5)
+            .validator(Configs.intRange(0, 60))
             .build();
 
     public final FlagRef autoReconnect = flagBuilder(root.add("auto-reconnect"))
@@ -86,17 +80,18 @@ public final class AfkBotModule extends BaseModule {
             .defaultValue(true)
             .build();
 
-    public final AfkBotSession session = new AfkBotSession(this);
-    private String pendingStartAddress;
+    public final AfkBotManager manager = new AfkBotManager(this);
 
     public AfkBotModule() {
         super("AfkBot");
         INSTANCE = this;
+        bindFlag(enable);
     }
 
     @Override
     public void registerAll() {
         super.registerAll();
+        manager.init();
         registerListener(Listener.getPreGameTick(), this::onPreGameTick);
         registerCommandBootstrap(mainCommand -> {
             mainCommand.getMainCommand().getSubCommands().removeIf(sub -> "afkbot".equals(sub.getName()));
@@ -106,36 +101,36 @@ public final class AfkBotModule extends BaseModule {
 
     @Override
     public void unregisterAll() {
-        session.stop(true);
+        manager.stopAll(true);
         super.unregisterAll();
     }
 
-    public void startWithAddress(String address) {
-        String target = address == null || address.isBlank() ? null : address.trim();
-        if (!enable.get()) {
-            pendingStartAddress = target;
-            enable.set(true);
-            return;
+    public void openManagerScreen() {
+        AfkBotManagerScreen.open();
+    }
+
+    private boolean onOpenManagerHotkey() {
+        if (ClientUtils.getScreen() != null) {
+            return false;
         }
-        session.start(target);
+        openManagerScreen();
+        return true;
     }
 
     @Override
     public void onEnableModule() {
-        String target = pendingStartAddress;
-        pendingStartAddress = null;
-        session.start(target);
+        super.onEnableModule();
+        // 各小号在管理界面或命令中独立启停；开启总开关时不自动批量建连
     }
 
     @Override
     public void onDisableModule() {
-        session.stop(false);
+        super.onDisableModule();
+        manager.stopAll(false);
     }
 
     private void onPreGameTick() {
-        if (enable.get() || session.isWantRunning() || session.connection() != null) {
-            session.tick();
-        }
+        manager.tickAll();
     }
 
     public enum AccountMode implements ConfigEnum {

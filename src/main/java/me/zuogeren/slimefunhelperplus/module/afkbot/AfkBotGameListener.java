@@ -12,21 +12,23 @@ import net.minecraft.network.protocol.game.ClientGamePacketListener;
  */
 final class AfkBotGameListener implements ClientGamePacketListener, AfkBotConnections.BotPacketListener {
     private final AfkBotSession session;
+    private final int gen;
 
-    AfkBotGameListener(AfkBotSession session) {
+    AfkBotGameListener(AfkBotSession session, int gen) {
         this.session = session;
+        this.gen = gen;
     }
 
     @Override
     public boolean isAcceptingMessages() {
         Connection conn = session.connection();
-        return conn != null && conn.isConnected();
+        return session.currentGeneration() == gen && conn != null && conn.isConnected();
     }
 
     @Override
     public void onDisconnect(DisconnectionDetails details) {
         AfkBotConnections.unregister(session.connection());
-        session.onConnectionClosed(details);
+        session.onConnectionClosed(gen, details);
     }
 
     @Override
@@ -58,7 +60,7 @@ final class AfkBotGameListener implements ClientGamePacketListener, AfkBotConnec
 
     @Override
     public void handleDisconnect(net.minecraft.network.protocol.common.ClientboundDisconnectPacket p0) {
-        session.onRemoteDisconnect(p0.reason());
+        session.onRemoteDisconnect(gen, p0.reason());
     }
 
     @Override

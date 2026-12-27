@@ -3,6 +3,7 @@ package me.zuogeren.slimefunhelperplus.module.quickmenu;
 import java.util.List;
 import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.utils.Debug;
+import me.zuogeren.slimefunhelperplus.module.afkbot.AfkBotManagerScreen;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
 import me.zuogeren.slimefunhelperplus.module.custommodel.ui.ModelPickerScreen;
@@ -29,6 +30,7 @@ public final class QuickMenuIntegration {
     public static final String SCREEN_NEW_CLICK_GUI = "open_new_click_gui";
     public static final String SCREEN_MODEL_PICKER = "open_model_picker";
     public static final String SCREEN_MODEL_ROULETTE = "open_model_roulette";
+    public static final String SCREEN_AFKBOT_MANAGER = "open_afkbot_manager";
 
     public record ScreenEntry(String id, String moduleTag, String translationKey, String fallbackName) {}
 
@@ -52,7 +54,12 @@ public final class QuickMenuIntegration {
                     SCREEN_MODEL_ROULETTE,
                     "CustomModel",
                     "sfhplus.quickmenu.screen.open_model_roulette",
-                    "CustomModel: 打开动作轮盘界面"));
+                    "CustomModel: 打开动作轮盘界面"),
+            new ScreenEntry(
+                    SCREEN_AFKBOT_MANAGER,
+                    "AfkBot",
+                    "sfhplus.quickmenu.screen.open_afkbot_manager",
+                    "AfkBot: 打开多小号管理界面"));
 
     private QuickMenuIntegration() {}
 
@@ -147,6 +154,7 @@ public final class QuickMenuIntegration {
                 }
                 ModelRouletteScreen.open();
             }
+            case SCREEN_AFKBOT_MANAGER -> AfkBotManagerScreen.open();
             default -> {}
         }
     }

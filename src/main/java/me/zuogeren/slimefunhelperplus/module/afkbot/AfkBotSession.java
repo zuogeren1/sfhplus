@@ -23,24 +23,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.crypto.SecretKey;
-import com.mojang.blaze3d.platform.InputConstants;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.utils.Debug;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
-import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.dialog.DialogConnectionAccess;
-import net.minecraft.client.gui.screens.dialog.DialogScreen;
-import net.minecraft.client.gui.screens.dialog.DialogScreens;
-import net.minecraft.client.gui.screens.dialog.WaitingForResponseScreen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ClientRegistryLayer;
 import net.minecraft.client.multiplayer.KnownPacksManager;
@@ -52,7 +40,6 @@ import net.minecraft.client.multiplayer.resolver.ServerNameResolver;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -75,7 +62,6 @@ import net.minecraft.network.protocol.common.ClientboundTransferPacket;
 import net.minecraft.network.protocol.common.ClientboundUpdateTagsPacket;
 import net.minecraft.network.protocol.common.ClientboundClearDialogPacket;
 import net.minecraft.network.protocol.common.ServerboundClientInformationPacket;
-import net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket;
 import net.minecraft.network.protocol.common.ServerboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ServerboundPongPacket;
 import net.minecraft.network.protocol.common.ServerboundResourcePackPacket;
@@ -129,8 +115,6 @@ import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.network.protocol.login.ServerboundKeyPacket;
 import net.minecraft.network.protocol.login.ServerboundLoginAcknowledgedPacket;
-import net.minecraft.resources.Identifier;
-import net.minecraft.server.ServerLinks;
 import net.minecraft.server.dialog.Dialog;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.network.EventLoopGroupHolder;
@@ -145,6 +129,7 @@ import org.jetbrains.annotations.Nullable;
 public final class AfkBotSession {
     public enum State {
         IDLE("未启动"),
+        QUEUED("排队连接中"),
         CONNECTING("连接中"),
         LOGIN("登录中"),
         CONFIGURING("配置同步中"),
@@ -176,8 +161,6 @@ public final class AfkBotSession {
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final AtomicInteger THREAD_SEQ = new AtomicInteger();
-    private static final AtomicBoolean DIALOG_HOOK_REGISTERED = new AtomicBoolean();
-    private static volatile @Nullable AfkBotSession ACTIVE_DIALOG_OWNER;
     private static final Pattern LEGACY_CODE_PATTERN = Pattern.compile("§.");
     private static final Pattern PRIVATE_TAG_PATTERN =
             Pattern.compile("\\[(?:私聊|密语|私信|msg|pm|whisper)\\]", Pattern.CASE_INSENSITIVE);
@@ -195,6 +178,7 @@ public final class AfkBotSession {
             "mail", "shop", "afkbot");
 
     private final AfkBotModule module;
+    private volatile AfkBotProfile profile;
     private final Object lock = new Object();
     private final Deque<ChatLine> chatLog = new ArrayDeque<>();
     private final Deque<String> pendingJoinCommands = new ArrayDeque<>();
@@ -206,12 +190,10 @@ public final class AfkBotSession {
     private volatile @Nullable String activeAddress;
     private volatile @Nullable AfkBotIasHelper.BotCredentials activeCredentials;
     private volatile @Nullable String lastError;
-    private volatile @Nullable Screen activeDialogScreen;
-    private volatile long lastDialogActionMillis;
-    private volatile @Nullable Screen lastDialogPreviousScreen;
     private volatile long onlineSinceMillis;
     private final AtomicInteger joinCommandCooldownTicks = new AtomicInteger();
     private final AtomicInteger reconnectTicksLeft = new AtomicInteger();
+    private final AtomicInteger queuedStartTicksLeft = new AtomicInteger();
     private volatile boolean positionInitialized;
     private volatile double posX;
     private volatile double posY;
@@ -221,8 +203,27 @@ public final class AfkBotSession {
     private volatile float lastHealth = 20.0F;
     private volatile int entityId;
 
-    AfkBotSession(AfkBotModule module) {
+    AfkBotSession(AfkBotModule module, AfkBotProfile profile) {
         this.module = module;
+        this.profile = profile.normalized();
+    }
+
+    public String botId() {
+        return profile.id;
+    }
+
+    public AfkBotProfile profile() {
+        return profile.copy();
+    }
+
+    public void updateProfile(AfkBotProfile updated) {
+        if (updated != null) {
+            this.profile = updated.normalized();
+        }
+    }
+
+    public String prefix() {
+        return "[AfkBot:" + botId() + "]";
     }
 
     public State state() {
@@ -233,12 +234,33 @@ public final class AfkBotSession {
         return wantRunning;
     }
 
+    public boolean isActiveOrQueued() {
+        return wantRunning || state != State.IDLE || connection != null;
+    }
+
+    int currentGeneration() {
+        return generation;
+    }
+
     public @Nullable String activeAddress() {
         return activeAddress;
     }
 
-    public @Nullable String accountSummary() {
-        return AfkBotIasHelper.safeSummary(activeCredentials);
+    public @Nullable String previewResolvedAddress(@Nullable String override) {
+        return resolveServerAddress(override);
+    }
+
+    public @Nullable String activeUsername() {
+        AfkBotIasHelper.BotCredentials creds = activeCredentials;
+        return creds != null ? creds.name() : null;
+    }
+
+    public String accountSummary() {
+        AfkBotIasHelper.BotCredentials creds = activeCredentials;
+        if (creds != null) {
+            return AfkBotIasHelper.safeSummary(creds);
+        }
+        return profile.accountDisplay();
     }
 
     public @Nullable String lastError() {
@@ -252,6 +274,10 @@ public final class AfkBotSession {
 
     public int reconnectSecondsLeft() {
         return Math.max(0, (reconnectTicksLeft.get() + 19) / 20);
+    }
+
+    public int queuedSecondsLeft() {
+        return Math.max(0, (queuedStartTicksLeft.get() + 19) / 20);
     }
 
     public String positionText() {
@@ -277,17 +303,34 @@ public final class AfkBotSession {
         }
     }
 
+    public List<ChatLine> allChat() {
+        synchronized (lock) {
+            return new ArrayList<>(chatLog);
+        }
+    }
+
+    public void clearChatLog() {
+        synchronized (lock) {
+            chatLog.clear();
+        }
+    }
+
     public @Nullable Connection connection() {
         return connection;
     }
 
     public void start(@Nullable String overrideAddress) {
+        startDelayed(overrideAddress, 0);
+    }
+
+    public void startDelayed(@Nullable String overrideAddress, int delayTicks) {
         String address = resolveServerAddress(overrideAddress);
         if (address == null || address.isBlank()) {
-            notifyMainChat("§c[AfkBot] 未指定服务器地址，且当前未连接任何多人服务器。");
+            notifyMainChat("§c" + prefix() + " 未指定服务器地址，且当前未连接任何多人服务器。");
             lastError = "未指定服务器地址";
             return;
         }
+        int clampedDelay = Math.max(0, delayTicks);
         int gen;
         synchronized (lock) {
             disconnectLocked(null);
@@ -296,27 +339,36 @@ public final class AfkBotSession {
             activeAddress = address.trim();
             lastError = null;
             reconnectTicksLeft.set(0);
+            queuedStartTicksLeft.set(clampedDelay);
             pendingJoinCommands.clear();
             positionInitialized = false;
-            state = State.CONNECTING;
+            state = clampedDelay > 0 ? State.QUEUED : State.CONNECTING;
         }
-        connectAsync(gen, address.trim());
+        if (clampedDelay > 0) {
+            notifyMainChat("§b" + prefix() + " 已加入启动队列，" + queuedSecondsLeft() + " 秒后连接 §e" + address.trim());
+        } else {
+            connectAsync(gen, address.trim());
+        }
     }
 
-    public void stop(boolean silent) {
+    public boolean stop(boolean silent) {
+        boolean wasActive;
         synchronized (lock) {
+            wasActive = wantRunning || state != State.IDLE || connection != null;
             wantRunning = false;
             generation++;
             reconnectTicksLeft.set(0);
+            queuedStartTicksLeft.set(0);
             pendingJoinCommands.clear();
             disconnectLocked(Component.literal("AfkBot stopped"));
             state = State.IDLE;
             onlineSinceMillis = 0L;
         }
-        if (!silent) {
-            notifyMainChat("§e[AfkBot] 后台挂机小号已断开并停止。");
+        if (wasActive && !silent) {
+            notifyMainChat("§e" + prefix() + " 后台挂机小号已断开并停止。");
         }
         onClearDialog();
+        return wasActive;
     }
 
     public boolean sendChat(String rawText) {
@@ -356,11 +408,28 @@ public final class AfkBotSession {
                     conn.handleDisconnection();
                 }
             } catch (Throwable t) {
-                Debug.info("[SFH+][AfkBot] tick 异常: " + t.getMessage());
+                Debug.info("[SFH+]" + prefix() + " tick 异常: " + t.getMessage());
             }
         }
         if (state == State.ONLINE) {
             tickJoinCommands();
+        } else if (state == State.QUEUED && wantRunning) {
+            int left = queuedStartTicksLeft.decrementAndGet();
+            if (left <= 0) {
+                String addr = activeAddress;
+                if (addr != null && !addr.isBlank()) {
+                    int gen;
+                    synchronized (lock) {
+                        if (!wantRunning || state != State.QUEUED) {
+                            return;
+                        }
+                        disconnectLocked(null);
+                        gen = ++generation;
+                        state = State.CONNECTING;
+                    }
+                    connectAsync(gen, addr);
+                }
+            }
         } else if (state == State.RECONNECTING && wantRunning) {
             int left = reconnectTicksLeft.decrementAndGet();
             if (left <= 0) {
@@ -397,7 +466,8 @@ public final class AfkBotSession {
     }
 
     private void connectAsync(int gen, String address) {
-        Thread worker = new Thread(() -> doConnect(gen, address), "SFH+-AfkBot-" + THREAD_SEQ.incrementAndGet());
+        Thread worker = new Thread(
+                () -> doConnect(gen, address), "SFH+-AfkBot-" + botId() + "-" + THREAD_SEQ.incrementAndGet());
         worker.setDaemon(true);
         worker.start();
     }
@@ -420,7 +490,7 @@ public final class AfkBotSession {
                 return;
             }
 
-            notifyMainChat("§b[AfkBot] 正在以 §f" + credentials.name() + "§b 连接 §e" + rawAddress + "§b ...");
+            notifyMainChat("§b" + prefix() + " 正在以 §f" + credentials.name() + "§b 连接 §e" + rawAddress + "§b ...");
             Connection conn = Connection.connectToServer(socketAddr, EventLoopGroupHolder.remote(false), null);
             synchronized (lock) {
                 if (!isCurrentGen(gen)) {
@@ -450,23 +520,27 @@ public final class AfkBotSession {
             if (isCurrentGen(gen)) {
                 String msg = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
                 lastError = msg;
-                notifyMainChat("§c[AfkBot] 连接失败: " + msg);
+                notifyMainChat("§c" + prefix() + " 连接失败: " + msg);
                 scheduleReconnectOrIdle(gen, msg);
             }
         }
     }
 
     private AfkBotIasHelper.BotCredentials resolveCredentials() throws Exception {
-        if (module.accountMode.get() == AfkBotModule.AccountMode.IAS) {
-            return AfkBotIasHelper.resolveIasAccount(
-                    module.iasAccount.get(), module.iasPassword.get(), 30_000L);
+        AfkBotProfile snap = this.profile;
+        if (snap.accountMode == AfkBotModule.AccountMode.IAS) {
+            return AfkBotIasHelper.resolveIasAccount(snap.iasAccount, snap.iasPassword, 30_000L);
         }
-        return AfkBotIasHelper.offline(module.offlineUsername.get());
+        return AfkBotIasHelper.offline(snap.offlineUsername);
     }
 
     private @Nullable String resolveServerAddress(@Nullable String override) {
         if (override != null && !override.isBlank()) {
             return override.trim();
+        }
+        String botAddr = profile.serverAddress;
+        if (botAddr != null && !botAddr.isBlank()) {
+            return botAddr.trim();
         }
         String cfg = module.serverAddress.get();
         if (cfg != null && !cfg.isBlank()) {
@@ -523,13 +597,13 @@ public final class AfkBotSession {
                 int delaySec = Math.max(3, module.reconnectDelaySeconds.get());
                 reconnectTicksLeft.set(delaySec * 20);
                 state = State.RECONNECTING;
-                notifyMainChat("§e[AfkBot] 已断开"
+                notifyMainChat("§e" + prefix() + " 已断开"
                         + (reason != null && !reason.isBlank() ? "（" + reason + "）" : "")
                         + "，" + delaySec + " 秒后自动重连");
             } else {
                 wantRunning = false;
                 state = State.IDLE;
-                notifyMainChat("§e[AfkBot] 已断开"
+                notifyMainChat("§e" + prefix() + " 已断开"
                         + (reason != null && !reason.isBlank() ? "（" + reason + "）" : ""));
             }
         }
@@ -556,189 +630,11 @@ public final class AfkBotSession {
     }
 
     void onShowDialog(Holder<Dialog> dialogHolder) {
-        showDialog(dialogHolder, null);
-    }
-
-    private void showDialog(Holder<Dialog> dialogHolder, @Nullable Screen explicitPrevious) {
-        if (dialogHolder == null || !dialogHolder.isBound()) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        mc.execute(() -> {
-            if (!wantRunning) {
-                return;
-            }
-            try {
-                Screen current = ClientUtils.getScreen();
-                Screen previous = explicitPrevious != null ? explicitPrevious : current;
-                if (previous != null && previous == activeDialogScreen) {
-                    previous = unwrapDialogPrevious(previous);
-                }
-                DialogConnectionAccess access = new DialogConnectionAccess() {
-                    @Override
-                    public void disconnect(Component reason) {
-                        onRemoteDisconnect(reason);
-                    }
-
-                    @Override
-                    public void runCommand(String cmd, Screen prev) {
-                        if (cmd != null && !cmd.isBlank()) {
-                            String normalized = cmd.startsWith("/") ? cmd.substring(1).trim() : cmd.trim();
-                            if (!normalized.isEmpty()) {
-                                if (state == State.ONLINE) {
-                                    markDialogActionSubmitted();
-                                    send(new ServerboundChatCommandPacket(normalized));
-                                } else {
-                                    notifyMainChat("§e[AfkBot] 当前处于配置阶段，无法通过弹窗执行聊天命令: /" + normalized);
-                                }
-                            }
-                        }
-                    }
-
-                    @Override
-                    public void openDialog(Holder<Dialog> next, Screen prev) {
-                        showDialog(next, prev);
-                    }
-
-                    @Override
-                    public void sendCustomAction(Identifier id, Optional<Tag> payload) {
-                        if (id != null) {
-                            markDialogActionSubmitted();
-                            send(new ServerboundCustomClickActionPacket(id, payload));
-                        }
-                    }
-
-                    @Override
-                    public ServerLinks serverLinks() {
-                        return ServerLinks.EMPTY;
-                    }
-                };
-                DialogScreen<?> screen = DialogScreens.createFromData(dialogHolder.value(), previous, access);
-                if (screen == null) {
-                    Debug.info("[SFH+][AfkBot] 暂不支持该服务器弹窗类型: " + dialogHolder.value().getClass().getSimpleName());
-                    return;
-                }
-                ensureDialogScreenHook();
-                activeDialogScreen = screen;
-                ACTIVE_DIALOG_OWNER = this;
-                ClientUtils.setScreen(mc, screen);
-                Debug.info("[SFH+][AfkBot] 已转发服务器弹窗到主界面: " + dialogHolder.value().common().title().getString());
-                if (mc.player != null) {
-                    Debug.chat("§b[AfkBot] 收到服务器自定义弹窗（如登录/注册界面），操作将直接提交给小号。");
-                }
-            } catch (Throwable t) {
-                Debug.info("[SFH+][AfkBot] 打开服务器弹窗失败: " + t.getMessage());
-            }
-        });
-    }
-
-    private void markDialogActionSubmitted() {
-        Screen dialog = activeDialogScreen;
-        lastDialogActionMillis = System.currentTimeMillis();
-        lastDialogPreviousScreen = unwrapDialogPrevious(dialog);
-    }
-
-    private boolean matchesActiveWaitingScreen(Screen screen) {
-        if (!(screen instanceof WaitingForResponseScreen wrs) || activeDialogScreen == null) {
-            return false;
-        }
-        if (System.currentTimeMillis() - lastDialogActionMillis > 3000L) {
-            return false;
-        }
-        return wrs.previousScreen() == lastDialogPreviousScreen;
-    }
-
-    private static @Nullable Screen unwrapDialogPrevious(@Nullable Screen screen) {
-        if (screen instanceof DialogScreen<?> ds) {
-            return ds.previousScreen();
-        }
-        if (screen instanceof WaitingForResponseScreen wrs) {
-            return wrs.previousScreen();
-        }
-        return null;
-    }
-
-    private static void ensureDialogScreenHook() {
-        if (!DIALOG_HOOK_REGISTERED.compareAndSet(false, true)) {
-            return;
-        }
-        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-            AfkBotSession owner = ACTIVE_DIALOG_OWNER;
-            if (owner == null) {
-                return;
-            }
-            if (screen != owner.activeDialogScreen) {
-                // 提交弹窗按钮后原版会同步切到 WaitingForResponseScreen（默认前 5 秒禁 ESC 且隐藏返回按钮），一并接管收起入口
-                if (!owner.matchesActiveWaitingScreen(screen)) {
-                    return;
-                }
-                owner.activeDialogScreen = screen;
-            }
-            int btnW = 72;
-            int btnH = 20;
-            int btnX = Math.max(4, scaledWidth - btnW - 8);
-            int btnY = 8;
-            Button closeBtn = Button.builder(Component.literal("关闭 (ESC)"), b -> owner.closeActiveDialogOnly())
-                    .bounds(btnX, btnY, btnW, btnH)
-                    .build();
-            Screens.getWidgets(screen).add(closeBtn);
-            // 无论服务端 Dialog 是否设置 canCloseWithEscape=false，或等待屏仍在倒计时，都允许主号按 ESC 收起而不踢掉小号
-            ScreenKeyboardEvents.allowKeyPress(screen).register((s, keyEvent) -> {
-                if (s == owner.activeDialogScreen && keyEvent.key() == InputConstants.KEY_ESCAPE) {
-                    owner.closeActiveDialogOnly();
-                    return false;
-                }
-                return true;
-            });
-        });
-    }
-
-    void closeActiveDialogOnly() {
-        Minecraft mc = Minecraft.getInstance();
-        Runnable task = () -> {
-            Screen dialog = activeDialogScreen;
-            if (dialog == null) {
-                return;
-            }
-            activeDialogScreen = null;
-            lastDialogActionMillis = 0L;
-            lastDialogPreviousScreen = null;
-            if (ACTIVE_DIALOG_OWNER == this) {
-                ACTIVE_DIALOG_OWNER = null;
-            }
-            if (ClientUtils.getScreen() == dialog) {
-                Screen restore = unwrapDialogPrevious(dialog);
-                if (restore == dialog) {
-                    restore = null;
-                }
-                ClientUtils.setScreen(mc, restore);
-            }
-        };
-        if (mc.isSameThread()) {
-            task.run();
-        } else {
-            mc.execute(task);
-        }
+        AfkBotDialogRouter.showDialog(this, dialogHolder, null);
     }
 
     void onClearDialog() {
-        Minecraft mc = Minecraft.getInstance();
-        mc.execute(() -> {
-            Screen dialog = activeDialogScreen;
-            activeDialogScreen = null;
-            lastDialogActionMillis = 0L;
-            lastDialogPreviousScreen = null;
-            if (ACTIVE_DIALOG_OWNER == this) {
-                ACTIVE_DIALOG_OWNER = null;
-            }
-            if (dialog != null && ClientUtils.getScreen() == dialog) {
-                Screen restore = unwrapDialogPrevious(dialog);
-                if (restore == dialog) {
-                    restore = null;
-                }
-                ClientUtils.setScreen(mc, restore);
-            }
-        });
+        AfkBotDialogRouter.clearForSession(this);
     }
 
     void onPlayLogin(int id) {
@@ -747,11 +643,12 @@ public final class AfkBotSession {
         state = State.ONLINE;
         lastError = null;
         queueJoinCommands();
-        notifyMainChat("§a[AfkBot] 小号已上线并开始挂机（" + accountSummary() + "）");
+        notifyMainChat("§a" + prefix() + " 小号已上线并开始挂机（" + accountSummary() + "）");
     }
 
     private void queueJoinCommands() {
-        String raw = module.joinCommands.get();
+        String perBot = profile.joinCommands;
+        String raw = (perBot != null && !perBot.isBlank()) ? perBot : module.joinCommands.get();
         synchronized (lock) {
             pendingJoinCommands.clear();
             if (raw != null && !raw.isBlank()) {
@@ -943,17 +840,19 @@ public final class AfkBotSession {
             }
         }
         if (module.forwardChat.get() && !(module.ignoreOtherPlayerChat.get() && kind == ChatKind.PUBLIC_PLAYER)) {
-            Component formatted = Component.literal("[AfkBot] ")
+            Component formatted = Component.literal(prefix() + " ")
                     .withStyle(ChatFormatting.GRAY)
                     .append(Component.empty().withStyle(ChatFormatting.WHITE).append(copy.copy()));
             notifyMainChat(formatted);
         }
     }
 
-    void onRemoteDisconnect(Component reason) {
+    void onRemoteDisconnect(int gen, Component reason) {
+        if (gen != generation) {
+            return;
+        }
         String msg = reason != null ? reason.getString() : "服务器断开连接";
         lastError = msg;
-        int gen = generation;
         Connection conn = connection;
         if (conn != null) {
             conn.disconnect(reason != null ? reason : Component.literal(msg));
@@ -961,13 +860,16 @@ public final class AfkBotSession {
         scheduleReconnectOrIdle(gen, msg);
     }
 
-    void onConnectionClosed(DisconnectionDetails details) {
+    void onConnectionClosed(int gen, DisconnectionDetails details) {
+        if (gen != generation) {
+            return;
+        }
         String msg = details != null && details.reason() != null ? details.reason().getString() : "连接已关闭";
         lastError = msg;
-        scheduleReconnectOrIdle(generation, msg);
+        scheduleReconnectOrIdle(gen, msg);
     }
 
-    private void notifyMainChat(String message) {
+    void notifyMainChat(String message) {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> {
             if (mc.player != null) {
@@ -1041,7 +943,7 @@ public final class AfkBotSession {
         //$$                             scheduleReconnectOrIdle(gen, err);
         //$$                         }
         //$$                     },
-        //$$                     "SFH+-AfkBot-Auth");
+        //$$                     "SFH+-AfkBot-Auth-" + botId());
         //$$             authThread.setDaemon(true);
         //$$             authThread.start();
         //$$         } else {
@@ -1077,7 +979,7 @@ public final class AfkBotSession {
         //$$
         //$$ @Override
         //$$ public void handleDisconnect(ClientboundLoginDisconnectPacket packet) {
-        //$$     onRemoteDisconnect(packet.reason());
+        //$$     onRemoteDisconnect(gen, packet.reason());
         //$$ }
         //$$
         //$$ @Override
@@ -1168,7 +1070,7 @@ public final class AfkBotSession {
                                     scheduleReconnectOrIdle(gen, err);
                                 }
                             },
-                            "SFH+-AfkBot-Auth");
+                            "SFH+-AfkBot-Auth-" + botId());
                     authThread.setDaemon(true);
                     authThread.start();
                 } else {
@@ -1198,7 +1100,7 @@ public final class AfkBotSession {
 
         @Override
         public void handleDisconnect(ClientboundLoginDisconnectPacket packet) {
-            onRemoteDisconnect(packet.reason());
+            onRemoteDisconnect(gen, packet.reason());
         }
 
         @Override
@@ -1222,7 +1124,7 @@ public final class AfkBotSession {
         @Override
         public void onDisconnect(DisconnectionDetails details) {
             AfkBotConnections.unregister(conn);
-            onConnectionClosed(details);
+            onConnectionClosed(gen, details);
         }
 
         @Override
@@ -1292,7 +1194,7 @@ public final class AfkBotSession {
                 try (CloseableResourceManager rm = knownPacks.createResourceManager()) {
                     frozen = registryDataCollector.collectGameRegistries(rm, initialRegistries, false);
                 }
-                AfkBotGameListener gameListener = new AfkBotGameListener(AfkBotSession.this);
+                AfkBotGameListener gameListener = new AfkBotGameListener(AfkBotSession.this, gen);
                 GameProtocols.Context gameContext = new GameProtocols.Context() {
                     @Override
                     public boolean hasInfiniteMaterials() {
@@ -1313,7 +1215,7 @@ public final class AfkBotSession {
                 conn.setupOutboundProtocol(
                         GameProtocols.SERVERBOUND_TEMPLATE.bind(
                                 RegistryFriendlyByteBuf.decorator(frozen), gameContext));
-                Debug.info("[SFH+][AfkBot] 配置同步完成，进入 PLAY（profile=" + profile.name() + "）");
+                Debug.info("[SFH+]" + prefix() + " 配置同步完成，进入 PLAY（profile=" + profile.name() + "）");
             } catch (Throwable t) {
                 String err = "配置阶段切换失败: " + t.getMessage();
                 lastError = err;
@@ -1337,7 +1239,7 @@ public final class AfkBotSession {
 
         @Override
         public void handleDisconnect(ClientboundDisconnectPacket packet) {
-            onRemoteDisconnect(packet.reason());
+            onRemoteDisconnect(gen, packet.reason());
         }
 
         @Override
@@ -1390,7 +1292,7 @@ public final class AfkBotSession {
         @Override
         public void onDisconnect(DisconnectionDetails details) {
             AfkBotConnections.unregister(conn);
-            onConnectionClosed(details);
+            onConnectionClosed(gen, details);
         }
 
         @Override
