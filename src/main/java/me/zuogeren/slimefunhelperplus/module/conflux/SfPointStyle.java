@@ -1,6 +1,7 @@
 package me.zuogeren.slimefunhelperplus.module.conflux;
 
 import me.zuogeren.slimefunhelperplus.module.conflux.probe.WaypointCaptureProbe.CapturedPoint;
+import net.minecraft.client.player.LocalPlayer;
 
 /**
  * 捕获点 → conflux 视觉/坐标的共用转换。
@@ -73,5 +74,16 @@ public final class SfPointStyle {
      */
     public static double coordinateScale(CapturedPoint point) {
         return point.preScaled() && point.coordinateScale() > 0 ? point.coordinateScale() : 1.0;
+    }
+
+    /** 捕获点在当前维度坐标系下与玩家的水平距离平方（用于按距离排序与截断上限）。 */
+    public static double distanceSquared(CapturedPoint point, LocalPlayer player) {
+        if (player == null) {
+            return 0.0;
+        }
+        double scale = coordinateScale(point);
+        double dx = point.x() / scale - player.getX();
+        double dz = point.z() / scale - player.getZ();
+        return dx * dx + dz * dz;
     }
 }

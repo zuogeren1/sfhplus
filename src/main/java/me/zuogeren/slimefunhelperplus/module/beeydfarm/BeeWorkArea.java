@@ -5,6 +5,8 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils.IntBox;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
@@ -19,7 +21,6 @@ import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -28,32 +29,6 @@ import org.jetbrains.annotations.Nullable;
  */
 final class BeeWorkArea {
     private static final int MAX_ENCLOSED_INTERIOR_BLOCKS = 32_768;
-
-    record IntBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        boolean contains(BlockPos pos) {
-            return pos != null
-                    && pos.getX() >= minX
-                    && pos.getX() <= maxX
-                    && pos.getY() >= minY
-                    && pos.getY() <= maxY
-                    && pos.getZ() >= minZ
-                    && pos.getZ() <= maxZ;
-        }
-
-        boolean containsVec(Vec3 vec) {
-            return vec != null
-                    && vec.x >= minX
-                    && vec.x <= maxX + 1.0D
-                    && vec.y >= minY
-                    && vec.y <= maxY + 1.0D
-                    && vec.z >= minZ
-                    && vec.z <= maxZ + 1.0D;
-        }
-
-        AABB toAabb() {
-            return new AABB(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
-        }
-    }
 
     enum Status {
         VALID,
@@ -87,13 +62,13 @@ final class BeeWorkArea {
 
     static BeeWorkArea resolve(Level level, BlockPos playerFeetPos, BeeAreaMode configuredMode, int enclosedRadius) {
         BeeAreaMode effectiveMode = configuredMode;
-        if (effectiveMode == BeeAreaMode.LITEMATICA_SELECTION && !LitematicaSelectionBridge.isLitematicaLoaded()) {
+        if (effectiveMode == BeeAreaMode.LITEMATICA_SELECTION && !LitematicaSelectionUtils.isLitematicaLoaded()) {
             // 未安装投影模组时强制回退到密闭空间检测，避免因缺少选区能力导致模块完全不可用
             effectiveMode = BeeAreaMode.ENCLOSED_ROOM;
         }
 
         if (effectiveMode == BeeAreaMode.LITEMATICA_SELECTION) {
-            List<IntBox> boxes = LitematicaSelectionBridge.collectWoodenStickSelectionBoxes();
+            List<IntBox> boxes = LitematicaSelectionUtils.collectWoodenStickSelectionBoxes();
             if (boxes.isEmpty()) {
                 return new BeeWorkArea(
                         effectiveMode, Status.NO_SELECTION, List.of(), Set.of(), Set.of(), null);
@@ -256,12 +231,12 @@ final class BeeWorkArea {
         int maxY = Integer.MIN_VALUE;
         int maxZ = Integer.MIN_VALUE;
         for (IntBox box : boxes) {
-            if (box.minX < minX) minX = box.minX;
-            if (box.minY < minY) minY = box.minY;
-            if (box.minZ < minZ) minZ = box.minZ;
-            if (box.maxX > maxX) maxX = box.maxX;
-            if (box.maxY > maxY) maxY = box.maxY;
-            if (box.maxZ > maxZ) maxZ = box.maxZ;
+            if (box.minX() < minX) minX = box.minX();
+            if (box.minY() < minY) minY = box.minY();
+            if (box.minZ() < minZ) minZ = box.minZ();
+            if (box.maxX() > maxX) maxX = box.maxX();
+            if (box.maxY() > maxY) maxY = box.maxY();
+            if (box.maxZ() > maxZ) maxZ = box.maxZ();
         }
         return new IntBox(minX, minY, minZ, maxX, maxY, maxZ);
     }

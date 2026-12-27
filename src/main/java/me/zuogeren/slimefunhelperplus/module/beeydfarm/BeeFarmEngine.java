@@ -15,11 +15,11 @@ import me.matl114.hacks.utils.RenderUtils;
 import me.matl114.hacks.utils.move.goal.GoalBlockPos;
 import me.matl114.hacks.utils.move.goal.GoalNear;
 import me.matl114.hacks.utils.move.goal.IPathGoal;
-import me.matl114.hooks.BaritoneHooks;
 import me.matl114.versioned.api.VPacket;
 import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
 import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils.IntBox;
 import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -111,7 +111,6 @@ final class BeeFarmEngine {
     private boolean pressedMoveUp;
     private boolean pressedMoveJump;
 
-    private boolean baritoneGoalActive;
     private long baritoneStartTick;
     private long baritoneDeadlineTick;
 
@@ -250,7 +249,7 @@ final class BeeFarmEngine {
                 && area.isValid()
                 && area.mode() == BeeAreaMode.ENCLOSED_ROOM
                 && area.bounds() != null) {
-            BeeWorkArea.IntBox b = area.bounds();
+            IntBox b = area.bounds();
             Vec3 from = new Vec3(b.minX(), b.minY(), b.minZ());
             Vec3 to = new Vec3(b.maxX() + 1.0D, b.maxY() + 1.0D, b.maxZ() + 1.0D);
             RenderUtils.drawOutlinedBox(stack, from, to, new Color(80, 220, 140, 180));
@@ -840,7 +839,7 @@ final class BeeFarmEngine {
         if (area.mode() != BeeAreaMode.LITEMATICA_SELECTION || area.selectionBoxes().size() != 1) {
             return false;
         }
-        BeeWorkArea.IntBox box = area.selectionBoxes().getFirst();
+        IntBox box = area.selectionBoxes().getFirst();
         return box.minX() == 0
                 && box.minY() == 0
                 && box.minZ() == 0
@@ -873,35 +872,15 @@ final class BeeFarmEngine {
         if (now - baritoneStartTick < 6) {
             return false;
         }
-        try {
-            BaritoneHooks hooks = BaritoneHooks.getInstance();
-            return hooks == null
-                    || (!hooks.isBaritoneGoalPathingActive() && !hooks.isBaritoneControllingMovement());
-        } catch (Throwable ignored) {
-            return true;
-        }
+        return !BaritonePathGuard.isPathingActive();
     }
 
     private void setBaritoneGoal(IPathGoal goal) {
-        try {
-            baritoneGuard.engage();
-            BaritoneHooks.getInstance().setBaritoneCurrentGoal(goal);
-            baritoneGoalActive = true;
-        } catch (Throwable ignored) {
-            baritoneGoalActive = false;
-            baritoneGuard.release();
-        }
+        baritoneGuard.setGoal(goal);
     }
 
     private void cancelBaritone() {
-        if (baritoneGoalActive) {
-            try {
-                BaritoneHooks.getInstance().cancelBaritone();
-            } catch (Throwable ignored) {
-            }
-            baritoneGoalActive = false;
-        }
-        baritoneGuard.release();
+        baritoneGuard.cancel();
     }
 
     private void forceStop(boolean clearBar) {

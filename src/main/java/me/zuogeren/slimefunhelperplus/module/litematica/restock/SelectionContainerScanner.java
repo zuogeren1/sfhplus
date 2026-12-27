@@ -10,15 +10,15 @@ import me.aleksilassila.litematica.printer.runtime.PrinterRuntime;
 import me.aleksilassila.litematica.printer.runtime.RuntimeAccess;
 import me.matl114.accessors.access.KeyBindAccess;
 import me.matl114.events.Event;
-import me.matl114.hooks.BaritoneHooks;
 import me.matl114.hacks.utils.move.goal.GoalBlockPos;
 import me.matl114.hacks.utils.move.goal.GoalNear;
+import me.matl114.hacks.utils.move.goal.IPathGoal;
 import me.matl114.utils.world.ContainerPosition;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
-import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.IntBox;
 import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
 import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils.IntBox;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -91,7 +91,6 @@ public final class SelectionContainerScanner {
     @Nullable
     private Component openedScreenTitle;
 
-    private boolean baritoneGoalActive;
     private long baritoneStartTick;
     private long baritoneDeadlineTick;
     private boolean printerLeaseAcquired;
@@ -395,9 +394,7 @@ public final class SelectionContainerScanner {
             return;
         }
         long now = mc.level.getGameTime();
-        boolean stalled = now - baritoneStartTick >= 4
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        boolean stalled = now - baritoneStartTick >= 4 && !BaritonePathGuard.isPathingActive();
         if (now >= baritoneDeadlineTick || stalled) {
             cancelBaritone();
             if (canStartLocalFallback(mc.player.position(), Vec3.atCenterOf(currentTargetBlock))) {
@@ -626,9 +623,7 @@ public final class SelectionContainerScanner {
             return;
         }
         long now = mc.level.getGameTime();
-        boolean stalled = now - baritoneStartTick >= 4
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        boolean stalled = now - baritoneStartTick >= 4 && !BaritonePathGuard.isPathingActive();
         if (now >= baritoneDeadlineTick || stalled) {
             cancelBaritone();
             if (scanAnchorPos != null
@@ -867,26 +862,12 @@ public final class SelectionContainerScanner {
         progressBar.update(text);
     }
 
-    private void setBaritoneGoal(me.matl114.hacks.utils.move.goal.IPathGoal goal) {
-        try {
-            baritoneGuard.engage();
-            BaritoneHooks.getInstance().setBaritoneCurrentGoal(goal);
-            baritoneGoalActive = true;
-        } catch (Throwable ignored) {
-            baritoneGoalActive = false;
-            baritoneGuard.release();
-        }
+    private void setBaritoneGoal(IPathGoal goal) {
+        baritoneGuard.setGoal(goal);
     }
 
     private void cancelBaritone() {
-        if (baritoneGoalActive) {
-            try {
-                BaritoneHooks.getInstance().cancelBaritone();
-            } catch (Throwable ignored) {
-            }
-            baritoneGoalActive = false;
-        }
-        baritoneGuard.release();
+        baritoneGuard.cancel();
     }
 
     private void tryAcquirePrinterLease() {

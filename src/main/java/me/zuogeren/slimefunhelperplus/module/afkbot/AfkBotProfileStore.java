@@ -1,10 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.afkbot;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -15,15 +11,13 @@ import me.matl114.hacks.api.ModulePath;
 import me.matl114.managers.config.Config;
 import me.matl114.managers.config.Ref;
 import me.matl114.utils.Debug;
-import net.fabricmc.loader.api.FabricLoader;
+import me.zuogeren.slimefunhelperplus.util.JsonStorageUtils;
 import org.jetbrains.annotations.Nullable;
 
 /**
  * 持久化管理 {@code config/slimefunhelper-plus/afkbot/bots.json}，并在首次升级时自动迁移旧版单小号配置。
  */
 public final class AfkBotProfileStore {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-
     private static final class StorageRoot {
         int version = 1;
         List<AfkBotProfile> bots = new ArrayList<>();
@@ -33,20 +27,14 @@ public final class AfkBotProfileStore {
     private final Map<String, AfkBotProfile> profiles = new LinkedHashMap<>();
 
     public AfkBotProfileStore() {
-        this.filePath = FabricLoader.getInstance()
-                .getConfigDir()
-                .resolve("slimefunhelper-plus")
-                .resolve("afkbot")
-                .resolve("bots.json");
+        this.filePath = JsonStorageUtils.pluginConfigPath("afkbot", "bots.json");
     }
 
     public synchronized void loadOrMigrate(@Nullable Config legacyConfig, @Nullable ModulePath legacyRoot) {
         profiles.clear();
-        if (Files.exists(filePath)) {
-            loadFromDisk();
-            if (!profiles.isEmpty()) {
-                return;
-            }
+        loadFromDisk();
+        if (!profiles.isEmpty()) {
+            return;
         }
         AfkBotProfile migrated = buildMigratedProfile(legacyConfig, legacyRoot);
         profiles.put(keyOf(migrated.id), migrated);
@@ -55,8 +43,11 @@ public final class AfkBotProfileStore {
 
     private void loadFromDisk() {
         try {
-            String raw = Files.readString(filePath, StandardCharsets.UTF_8);
-            StorageRoot root = GSON.fromJson(raw, StorageRoot.class);
+            String raw = JsonStorageUtils.readStringIfRegularFile(filePath);
+            if (raw == null) {
+                return;
+            }
+            StorageRoot root = JsonStorageUtils.GSON.fromJson(raw, StorageRoot.class);
             if (root == null || root.bots == null) {
                 return;
             }
@@ -210,8 +201,7 @@ public final class AfkBotProfileStore {
         StorageRoot root = new StorageRoot();
         root.bots = new ArrayList<>(profiles.values());
         try {
-            Files.createDirectories(filePath.getParent());
-            Files.writeString(filePath, GSON.toJson(root), StandardCharsets.UTF_8);
+            JsonStorageUtils.writeJsonAtomic(filePath, root);
         } catch (IOException e) {
             Debug.info("[SFH+][AfkBot] 保存小号列表失败: " + e.getMessage());
         }

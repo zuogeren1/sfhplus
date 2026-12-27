@@ -12,6 +12,7 @@ import me.matl114.managers.config.IntRef;
 import me.matl114.managers.config.KeyBindRef;
 import me.matl114.managers.input.MultiKeyBind;
 import me.zuogeren.slimefunhelperplus.config.PluginConfig;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils;
 import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 
@@ -33,7 +34,7 @@ public class AutoBeeydFarmModule extends BaseModule {
 
     /** 工作区模式：未安装 Litematica 时默认密闭空间；安装了投影时默认投影选区，可随时切换。 */
     public final EnumRef<BeeAreaMode> areaMode = builder(root.add("area-mode"), BeeAreaMode.class)
-            .defaultValue(LitematicaSelectionBridge.isLitematicaLoaded()
+            .defaultValue(LitematicaSelectionUtils.isLitematicaLoaded()
                     ? BeeAreaMode.LITEMATICA_SELECTION
                     : BeeAreaMode.ENCLOSED_ROOM)
             .build();

@@ -1,6 +1,7 @@
 package me.zuogeren.slimefunhelperplus.module.beeydfarm;
 
-import me.matl114.accessors.hacks.PlayerInteractionAccess;
+import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
+import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.entity.player.Inventory;
@@ -116,53 +117,8 @@ final class BeeFarmInventoryHelper {
 
     /** 将玩家背包槽位（0..35）装备到主手；成功返回 true。 */
     static boolean equipInventorySlot(Minecraft mc, int invSlot) {
-        if (mc == null || mc.player == null || mc.gameMode == null || invSlot < 0 || invSlot >= 36) {
-            return false;
-        }
-        Inventory inv = mc.player.getInventory();
-        int currentHotbar = inv.getSelectedSlot();
-        if (invSlot < 9) {
-            if (invSlot != currentHotbar) {
-                inv.setSelectedSlot(invSlot);
-                syncHotbar(mc, invSlot);
-            }
-            return true;
-        }
-        int hotbarTarget = pickSafeHotbarSlot(inv, currentHotbar);
-        inv.setSelectedSlot(hotbarTarget);
-        mc.gameMode.handleContainerInput(
-                mc.player.inventoryMenu.containerId,
-                invSlot,
-                hotbarTarget,
-                ContainerInput.SWAP,
-                mc.player);
-        syncHotbar(mc, hotbarTarget);
-        return true;
-    }
-
-    private static int pickSafeHotbarSlot(Inventory inv, int currentHotbar) {
-        for (int i = 0; i < 9; i++) {
-            if (inv.getItem(i).isEmpty()) {
-                return i;
-            }
-        }
-        for (int i = 0; i < 9; i++) {
-            ItemStack s = inv.getItem(i);
-            if (!isEnchanted(s) && !s.is(Items.SHEARS) && !s.is(Items.GLASS_BOTTLE)) {
-                return i;
-            }
-        }
-        return (currentHotbar >= 0 && currentHotbar < 9) ? currentHotbar : 0;
-    }
-
-    private static void syncHotbar(Minecraft mc, int slot) {
-        if (mc.gameMode == null) {
-            return;
-        }
-        PlayerInteractionAccess access = PlayerInteractionAccess.of(mc.gameMode);
-        if (access != null) {
-            access.syncSelectedHotbar(slot);
-        }
+        return BaritoneContainerHelper.equipInventorySlot(
+                mc, invSlot, s -> isEnchanted(s) || s.is(Items.SHEARS) || s.is(Items.GLASS_BOTTLE));
     }
 
     static int countEmptyMainSlots(Inventory inv) {
@@ -283,7 +239,7 @@ final class BeeFarmInventoryHelper {
         }
         boolean sawProducts = topContainsAnyProduct(menu, topSize);
         if (!containerFull) {
-            containerFull = !topHasAnyEmptySlot(menu, topSize);
+            containerFull = !SilentContainerUtils.hasEmptyTopSlot(menu, topSize);
         }
         return new DepositResult(moved, containerFull, sawProducts);
     }
@@ -372,16 +328,6 @@ final class BeeFarmInventoryHelper {
                 return true;
             }
             if (ItemStack.isSameItemSameComponents(s, sample) && s.getCount() < s.getMaxStackSize()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean topHasAnyEmptySlot(AbstractContainerMenu menu, int topSize) {
-        int limit = Math.min(topSize, menu.slots.size());
-        for (int i = 0; i < limit; i++) {
-            if (menu.getSlot(i).getItem().isEmpty()) {
                 return true;
             }
         }

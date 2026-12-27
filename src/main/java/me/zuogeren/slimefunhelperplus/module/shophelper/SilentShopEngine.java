@@ -21,7 +21,6 @@ import me.matl114.hacks.utils.move.goal.GoalBlockPos;
 import me.matl114.hacks.utils.move.goal.GoalNear;
 import me.matl114.hacks.utils.move.goal.GoalNearBlockPos;
 import me.matl114.hacks.utils.move.goal.IPathGoal;
-import me.matl114.hooks.BaritoneHooks;
 import me.matl114.managers.Tasks;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.module.shophelper.adapter.DynamicShopAdapter;
@@ -261,7 +260,6 @@ public final class SilentShopEngine {
     private boolean collectBreakStarted = false;
     private boolean collectPickupDetected = false;
     private boolean collectAllowFallbackEmpty = false;
-    private boolean baritoneCollectGoalActive = false;
     private int shulkerCountBeforeBreak = 0;
     private int collectStartTick = 0;
     private int collectDeadlineTick = -1;
@@ -2285,7 +2283,6 @@ public final class SilentShopEngine {
         collectBreakStarted = false;
         collectPickupDetected = false;
         collectAllowFallbackEmpty = false;
-        baritoneCollectGoalActive = false;
         shulkerCountBeforeBreak = 0;
         collectStartTick = 0;
         collectDeadlineTick = -1;
@@ -2823,7 +2820,7 @@ public final class SilentShopEngine {
         if (drop != null && minDelayPassed && BaritoneContainerHelper.isBaritoneAvailable()) {
             Vec3 dropPos = drop.position();
             if (dropPos.distanceToSqr(mc.player.position()) > 1.21D
-                    && (!baritoneCollectGoalActive
+                    && (!baritoneGuard.isGoalActive()
                             || lastBaritoneGoalVec == null
                             || dropPos.distanceToSqr(lastBaritoneGoalVec) > 0.36D)) {
                 setCollectBaritoneGoal(new GoalNear(dropPos, 0.95D), dropPos);
@@ -2978,7 +2975,7 @@ public final class SilentShopEngine {
             return;
         }
 
-        if (!baritoneCollectGoalActive) {
+        if (!baritoneGuard.isGoalActive()) {
             collectStartTick = now;
             collectDeadlineTick = now + 180;
         }
@@ -2990,13 +2987,12 @@ public final class SilentShopEngine {
         }
 
         Vec3 dropPos = drop.position();
-        boolean stalledNearDrop = baritoneCollectGoalActive
+        boolean stalledNearDrop = baritoneGuard.isGoalActive()
                 && now - collectStartTick >= 6
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+                && !BaritonePathGuard.isPathingActive();
         if (stalledNearDrop) {
             setCollectBaritoneGoal(new GoalBlockPos(drop.blockPosition()), dropPos);
-        } else if (!baritoneCollectGoalActive
+        } else if (!baritoneGuard.isGoalActive()
                 || lastBaritoneGoalVec == null
                 || dropPos.distanceToSqr(lastBaritoneGoalVec) > 0.36D) {
             setCollectBaritoneGoal(new GoalNear(dropPos, 1.15D), dropPos);
@@ -3086,9 +3082,7 @@ public final class SilentShopEngine {
             return;
         }
         int now = Tasks.getTick();
-        boolean stalled = now - collectStartTick >= 5
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        boolean stalled = now - collectStartTick >= 5 && !BaritonePathGuard.isPathingActive();
         if (now >= collectDeadlineTick || stalled) {
             cancelCollectBaritone();
             if (distSqr <= 20.25D) {
@@ -3202,9 +3196,7 @@ public final class SilentShopEngine {
             return;
         }
         int now = Tasks.getTick();
-        boolean stalled = now - collectStartTick >= 5
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        boolean stalled = now - collectStartTick >= 5 && !BaritonePathGuard.isPathingActive();
         if (now >= collectDeadlineTick || stalled) {
             cancelCollectBaritone();
             if (!BaritoneContainerHelper.isAtReturnPosition(mc.player, collectReturnPos)) {
@@ -3234,21 +3226,15 @@ public final class SilentShopEngine {
     }
 
     private void setCollectBaritoneGoal(IPathGoal goal, @Nullable Vec3 goalVec) {
-        baritoneGuard.engage();
-        BaritoneHooks.getInstance().setBaritoneCurrentGoal(goal);
-        baritoneCollectGoalActive = true;
-        lastBaritoneGoalVec = goalVec;
+        if (baritoneGuard.setGoal(goal)) {
+            lastBaritoneGoalVec = goalVec;
+        } else {
+            lastBaritoneGoalVec = null;
+        }
     }
 
     private void cancelCollectBaritone() {
-        if (baritoneCollectGoalActive) {
-            try {
-                BaritoneHooks.getInstance().cancelBaritone();
-            } catch (Throwable ignored) {
-            }
-            baritoneCollectGoalActive = false;
-        }
-        baritoneGuard.release();
+        baritoneGuard.cancel();
         lastBaritoneGoalVec = null;
     }
 
@@ -3311,9 +3297,7 @@ public final class SilentShopEngine {
             return;
         }
         int now = Tasks.getTick();
-        boolean stalled = now - collectStartTick >= 5
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        boolean stalled = now - collectStartTick >= 5 && !BaritonePathGuard.isPathingActive();
         if (now >= collectDeadlineTick || stalled) {
             cancelCollectBaritone();
             if (distSqr <= 20.25D) {
@@ -3404,9 +3388,7 @@ public final class SilentShopEngine {
             return;
         }
         int now = Tasks.getTick();
-        boolean stalled = now - collectStartTick >= 5
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        boolean stalled = now - collectStartTick >= 5 && !BaritonePathGuard.isPathingActive();
         if (now >= collectDeadlineTick || stalled) {
             cancelCollectBaritone();
             finishTask();

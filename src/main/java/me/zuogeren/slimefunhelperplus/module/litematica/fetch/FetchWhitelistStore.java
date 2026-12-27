@@ -1,9 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.litematica.fetch;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -19,10 +16,11 @@ import me.matl114.utils.Debug;
 import me.matl114.utils.collections.IndexEntry;
 import me.matl114.utils.world.ContainerPosition;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder;
-import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.IntBox;
+import me.zuogeren.slimefunhelperplus.util.JsonStorageUtils;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils.IntBox;
 import me.zuogeren.slimefunhelperplus.util.ServerKeyUtils;
 import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -34,14 +32,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.entity.BarrelBlockEntity;
-import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.ChestBlockEntity;
-import net.minecraft.world.level.block.entity.DispenserBlockEntity;
-import net.minecraft.world.level.block.entity.HopperBlockEntity;
-import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -49,7 +40,6 @@ import org.jetbrains.annotations.Nullable;
  * 投影助手 仓库容器白名单存储：按「服务器 + 维度」持久化到 JSON，并复用宿主 {@link ChestHistory} 记录容器内容。
  */
 public final class FetchWhitelistStore {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     public record AddResult(int added, int alreadyPresent, int totalInDim, int unrecordedInDim) {}
 
@@ -97,9 +87,7 @@ public final class FetchWhitelistStore {
     private boolean loaded = false;
 
     public FetchWhitelistStore() {
-        Path dir = FabricLoader.getInstance()
-                .getConfigDir()
-                .resolve("slimefunhelper-plus");
+        Path dir = JsonStorageUtils.pluginConfigDir();
         this.filePath = dir.resolve("litematica-helper-whitelist.json");
         this.legacyFilePath = dir.resolve("litefetch-whitelist.json");
     }
@@ -116,12 +104,12 @@ public final class FetchWhitelistStore {
         cache.clear();
         dumpCache.clear();
         Path readPath = Files.exists(filePath) ? filePath : legacyFilePath;
-        if (!Files.exists(readPath)) {
-            return;
-        }
         try {
-            String raw = Files.readString(readPath, StandardCharsets.UTF_8);
-            StoredFile data = GSON.fromJson(raw, StoredFile.class);
+            String raw = JsonStorageUtils.readStringIfRegularFile(readPath);
+            if (raw == null) {
+                return;
+            }
+            StoredFile data = JsonStorageUtils.GSON.fromJson(raw, StoredFile.class);
             if (data == null) {
                 return;
             }
@@ -165,7 +153,6 @@ public final class FetchWhitelistStore {
 
     private synchronized void saveToDisk() {
         try {
-            Files.createDirectories(filePath.getParent());
             StoredFile data = new StoredFile();
             for (Map.Entry<String, Map<ResourceKey<Level>, Set<ContainerPosition>>> serverEntry : cache.entrySet()) {
                 List<StoredEntry> list = new ArrayList<>();
@@ -187,7 +174,7 @@ public final class FetchWhitelistStore {
                     data.dumpChests.put(serverEntry.getKey(), map);
                 }
             }
-            Files.writeString(filePath, GSON.toJson(data), StandardCharsets.UTF_8);
+            JsonStorageUtils.writeJsonAtomic(filePath, data);
         } catch (IOException e) {
             Debug.info("[LitematicaHelper] 保存白名单文件失败: " + e.getMessage());
         }
@@ -436,56 +423,6 @@ public final class FetchWhitelistStore {
     }
 
     private static List<ContainerPosition> collectContainersInBoxes(Minecraft mc, List<IntBox> selectionBoxes) {
-        List<ContainerPosition> result = new ArrayList<>();
-        if (mc.level == null || selectionBoxes.isEmpty()) {
-            return result;
-        }
-        Set<ContainerPosition> seen = new LinkedHashSet<>();
-        Set<Long> visitedChunks = new LinkedHashSet<>();
-        for (IntBox box : selectionBoxes) {
-            int minCx = box.minX() >> 4;
-            int maxCx = box.maxX() >> 4;
-            int minCz = box.minZ() >> 4;
-            int maxCz = box.maxZ() >> 4;
-            for (int cx = minCx; cx <= maxCx; cx++) {
-                for (int cz = minCz; cz <= maxCz; cz++) {
-                    long chunkKey = ((long) cx << 32) | (cz & 0xFFFFFFFFL);
-                    if (!visitedChunks.add(chunkKey)) {
-                        continue;
-                    }
-                    LevelChunk chunk = mc.level.getChunkSource().getChunkNow(cx, cz);
-                    if (chunk == null) {
-                        continue;
-                    }
-                    for (BlockEntity be : chunk.getBlockEntities().values()) {
-                        if (!(be instanceof ChestBlockEntity
-                                || be instanceof BarrelBlockEntity
-                                || be instanceof ShulkerBoxBlockEntity
-                                || be instanceof DispenserBlockEntity
-                                || be instanceof HopperBlockEntity)) {
-                            continue;
-                        }
-                        BlockPos pos = be.getBlockPos();
-                        if (!isPosInAnyBox(pos, selectionBoxes)) {
-                            continue;
-                        }
-                        ContainerPosition resolved = ContainerPosition.resolve(mc.level, pos);
-                        if (seen.add(resolved)) {
-                            result.add(resolved);
-                        }
-                    }
-                }
-            }
-        }
-        return result;
-    }
-
-    private static boolean isPosInAnyBox(BlockPos pos, List<IntBox> boxes) {
-        for (IntBox box : boxes) {
-            if (box.contains(pos)) {
-                return true;
-            }
-        }
-        return false;
+        return LitematicaSelectionUtils.collectContainersInBoxes(mc, selectionBoxes);
     }
 }

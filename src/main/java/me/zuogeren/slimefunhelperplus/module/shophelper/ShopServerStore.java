@@ -1,10 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.shophelper;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -17,8 +13,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import me.matl114.utils.Debug;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
+import me.zuogeren.slimefunhelperplus.util.JsonStorageUtils;
 import me.zuogeren.slimefunhelperplus.util.ServerKeyUtils;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -28,18 +24,13 @@ import net.minecraft.world.item.ItemStack;
  * 下生成独立的 JSON 文件，保证入口录制、自定义出售名单与商店缓存互不串服。
  */
 public final class ShopServerStore {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Pattern TITLE_PAGE_PATTERN =
             Pattern.compile("^(.*?)(\\d+)(?:\\s*(?:/\\s*\\d+|页))?\\s*$");
     private final Path serversDir;
     private final Map<String, ShopServerProfile> cache = new ConcurrentHashMap<>();
 
     public ShopServerStore() {
-        this.serversDir = FabricLoader.getInstance()
-                .getConfigDir()
-                .resolve("slimefunhelper-plus")
-                .resolve("shophelper")
-                .resolve("servers");
+        this.serversDir = JsonStorageUtils.pluginConfigPath("shophelper", "servers");
     }
 
     public String currentServerKey() {
@@ -72,8 +63,7 @@ public final class ShopServerStore {
         cache.put(key, profile);
         Path file = serversDir.resolve(key + ".json");
         try {
-            Files.createDirectories(serversDir);
-            Files.writeString(file, GSON.toJson(profile), StandardCharsets.UTF_8);
+            JsonStorageUtils.writeJsonAtomic(file, profile);
         } catch (IOException e) {
             Debug.info("[ShopHelper] 保存服务器缓存失败: " + file + " -> " + e.getMessage());
         }
@@ -229,17 +219,17 @@ public final class ShopServerStore {
 
     private ShopServerProfile loadFromDisk(String key) {
         Path file = serversDir.resolve(key + ".json");
-        if (Files.isRegularFile(file)) {
-            try {
-                String json = Files.readString(file, StandardCharsets.UTF_8);
-                ShopServerProfile loaded = GSON.fromJson(json, ShopServerProfile.class);
+        try {
+            String json = JsonStorageUtils.readStringIfRegularFile(file);
+            if (json != null) {
+                ShopServerProfile loaded = JsonStorageUtils.GSON.fromJson(json, ShopServerProfile.class);
                 if (loaded != null) {
                     normalize(loaded, key);
                     return loaded;
                 }
-            } catch (Exception e) {
-                Debug.info("[ShopHelper] 读取服务器缓存失败，已重建: " + file + " -> " + e.getMessage());
             }
+        } catch (Exception e) {
+            Debug.info("[ShopHelper] 读取服务器缓存失败，已重建: " + file + " -> " + e.getMessage());
         }
         ShopServerProfile created = new ShopServerProfile();
         created.serverKey = key;

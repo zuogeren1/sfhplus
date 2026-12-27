@@ -1,8 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.litematica.fetch;
 
 import fi.dy.masa.litematica.materials.MaterialListBase;
-import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
-
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -12,18 +10,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import me.matl114.events.Event;
 import me.matl114.hacks.InvTasks;
 import me.matl114.hacks.modules.inv.ChestHistory;
 import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.hacks.utils.move.goal.GoalBlockPos;
 import me.matl114.hacks.utils.move.goal.GoalNear;
-import me.matl114.hooks.BaritoneHooks;
+import me.matl114.hacks.utils.move.goal.IPathGoal;
 import me.matl114.utils.Debug;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.ContainerSource;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.ItemStock;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.MatchKind;
+import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.WarehouseEmptyShulker;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.RemoteContainerOps;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.TeleportRoute;
@@ -219,7 +220,6 @@ public final class MaterialFetchEngine {
     private BlockPos currentTargetBlock;
     @Nullable
     private TeleportRoute activeRoute;
-    private boolean baritoneGoalActive;
     private long phaseStartTick;
     private long deadlineTick;
     private int waitTicksLeft;
@@ -898,7 +898,7 @@ public final class MaterialFetchEngine {
         return true;
     }
 
-    private me.matl114.hacks.utils.move.goal.IPathGoal buildContainerBaritoneGoal(
+    private IPathGoal buildContainerBaritoneGoal(
             @Nullable ContainerPosition target, BlockPos fallbackPos) {
         BlockPos first = target != null ? target.getFirst().getPos() : fallbackPos;
         BlockPos second = (target != null && target.isDouble()) ? target.getSecond().getPos() : null;
@@ -925,9 +925,7 @@ public final class MaterialFetchEngine {
             return;
         }
         long now = mc.level.getGameTime();
-        boolean stalled = now - phaseStartTick >= 6L
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        boolean stalled = now - phaseStartTick >= 6L && !BaritonePathGuard.isPathingActive();
         if (now >= deadlineTick || stalled) {
             cancelBaritone();
             handleTargetFailed();
@@ -1711,71 +1709,42 @@ public final class MaterialFetchEngine {
                 module.fetchDumpEnabled.get() ? module.getWhitelist().getDumpChest(mc.level.dimension()) : null;
         List<ContainerPosition> candidates =
                 module.getWhitelist().queryInRadius(mc.level.dimension(), lockedAnchorPos, lockedRadius);
-
-        Map<String, Integer> emptyCounts = new LinkedHashMap<>();
-        Map<String, ItemStack> emptySamples = new LinkedHashMap<>();
-        Map<String, Set<ContainerPosition>> emptyContainers = new LinkedHashMap<>();
-
-        for (ContainerPosition pos : candidates) {
-            if (failedContainers.contains(pos)
-                    || (dumpPos != null && dumpPos.equals(pos))
-                    || !SelectionChestFinder.isValidOpenableContainer(mc, pos)) {
-                continue;
-            }
-            ChestHistory.Entry entry = ChestHistory.INSTANCE.getEntry(pos);
-            if (entry == null || entry.getInventory() == null) {
-                continue;
-            }
-            Container inv = entry.getInventory();
-            for (int i = 0; i < inv.getContainerSize(); i++) {
-                ItemStack stack = inv.getItem(i);
-                if (stack == null
-                        || stack.isEmpty()
-                        || ItemMatchUtils.getSlimefunId(stack) != null
-                        || !ShulkerBoxUtils.isEmptyShulkerBox(stack)) {
-                    continue;
-                }
-                String key = ItemMatchUtils.toCacheKey(stack);
-                if (key.isEmpty()) {
-                    continue;
-                }
-                emptyCounts.merge(key, Math.max(1, stack.getCount()), Integer::sum);
-                emptySamples.putIfAbsent(key, stack.copyWithCount(1));
-                emptyContainers.computeIfAbsent(key, k -> new HashSet<>()).add(pos);
-            }
-        }
-        if (emptyCounts.isEmpty()) {
+        List<WarehouseEmptyShulker> emptyList = FetchInventoryIndex.collectWarehouseEmptyShulkers(
+                mc,
+                candidates,
+                pos -> !failedContainers.contains(pos)
+                        && (dumpPos == null || !dumpPos.equals(pos))
+                        && SelectionChestFinder.isValidOpenableContainer(mc, pos));
+        if (emptyList.isEmpty()) {
             return false;
         }
 
         // 扣除尚未取完的投影潜影盒目标数量，并优先挑选投影未使用的潜影盒颜色
-        String bestKey = null;
+        WarehouseEmptyShulker best = null;
         boolean bestIsSchematicColor = true;
         int bestSpareCount = 0;
-        for (Map.Entry<String, Integer> e : emptyCounts.entrySet()) {
-            String key = e.getKey();
+        for (WarehouseEmptyShulker item : emptyList) {
+            String key = item.cacheKey();
             ActiveGoal mainGoal = goals.get(key);
             int remainingMainNeed = mainGoal != null ? Math.max(0, mainGoal.remaining) : 0;
-            int spare = e.getValue() - remainingMainNeed;
+            int spare = item.count() - remainingMainNeed;
             if (spare <= 0) {
                 continue;
             }
             boolean isSchematicColor = mainGoal != null || schematicShulkerReserved.containsKey(key);
-            if (bestKey == null
+            if (best == null
                     || (bestIsSchematicColor && !isSchematicColor)
                     || (bestIsSchematicColor == isSchematicColor && spare > bestSpareCount)) {
-                bestKey = key;
+                best = item;
                 bestIsSchematicColor = isSchematicColor;
                 bestSpareCount = spare;
             }
         }
-        if (bestKey == null) {
+        if (best == null || best.sample() == null) {
             return false;
         }
-        ItemStack sample = emptySamples.get(bestKey);
-        if (sample == null) {
-            return false;
-        }
+        String bestKey = best.cacheKey();
+        ItemStack sample = best.sample();
         ActiveGoal existing = prepGoals.get(bestKey);
         if (existing != null) {
             existing.remaining += 1;
@@ -1784,7 +1753,7 @@ public final class MaterialFetchEngine {
                     bestKey,
                     new ActiveGoal(new FetchGoalRequest(bestKey, sample, ItemMatchUtils.displayLabel(sample), 1)));
         }
-        for (ContainerPosition pos : emptyContainers.getOrDefault(bestKey, Set.of())) {
+        for (ContainerPosition pos : best.containers()) {
             if (!failedContainers.contains(pos) && (dumpPos == null || !dumpPos.equals(pos))) {
                 depletedOrFailed.remove(pos);
             }
@@ -1851,7 +1820,7 @@ public final class MaterialFetchEngine {
 
     @Nullable
     private CarriedPrepMatch findCarriedPrepCandidate(
-            java.util.function.Predicate<ItemStack> predicate, int neededCount, boolean requireInvSpace) {
+            Predicate<ItemStack> predicate, int neededCount, boolean requireInvSpace) {
         Inventory inv = mc.player.getInventory();
         for (int i = 0; i < 36; i++) {
             ItemStack st = inv.getItem(i);
@@ -2527,9 +2496,7 @@ public final class MaterialFetchEngine {
             return;
         }
         long now = mc.level.getGameTime();
-        boolean stalled = now - phaseStartTick >= 6L
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        boolean stalled = now - phaseStartTick >= 6L && !BaritonePathGuard.isPathingActive();
         if (now >= deadlineTick || stalled) {
             cancelBaritone();
             dumpTargetPos = null;
@@ -3508,9 +3475,7 @@ public final class MaterialFetchEngine {
             return;
         }
         long now = mc.level.getGameTime();
-        boolean stalled = now - phaseStartTick >= 6L
-                && !BaritoneHooks.getInstance().isBaritoneGoalPathingActive()
-                && !BaritoneHooks.getInstance().isBaritoneControllingMovement();
+        boolean stalled = now - phaseStartTick >= 6L && !BaritonePathGuard.isPathingActive();
         if (now >= deadlineTick || stalled) {
             cancelBaritone();
             onArrivedAtHome();
@@ -3753,26 +3718,12 @@ public final class MaterialFetchEngine {
         return count;
     }
 
-    private void setBaritoneGoal(me.matl114.hacks.utils.move.goal.IPathGoal goal) {
-        try {
-            baritoneGuard.engage();
-            BaritoneHooks.getInstance().setBaritoneCurrentGoal(goal);
-            baritoneGoalActive = true;
-        } catch (Throwable ignored) {
-            baritoneGoalActive = false;
-            baritoneGuard.release();
-        }
+    private void setBaritoneGoal(IPathGoal goal) {
+        baritoneGuard.setGoal(goal);
     }
 
     private void cancelBaritone() {
-        if (baritoneGoalActive) {
-            try {
-                BaritoneHooks.getInstance().cancelBaritone();
-            } catch (Throwable ignored) {
-            }
-            baritoneGoalActive = false;
-        }
-        baritoneGuard.release();
+        baritoneGuard.cancel();
     }
 
     private void setActiveRoute(TeleportRoute route) {

@@ -1,15 +1,10 @@
 package me.zuogeren.slimefunhelperplus.favorites;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -21,7 +16,7 @@ import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModuleGroup;
 import me.matl114.hacks.modules.HackModules;
 import me.matl114.utils.Debug;
-import net.fabricmc.loader.api.FabricLoader;
+import me.zuogeren.slimefunhelperplus.util.JsonStorageUtils;
 
 /**
  * 模块收藏状态管理与持久化。
@@ -34,11 +29,7 @@ public final class ModuleFavorites {
     /** 收藏聚合视图分组的内部名称（显示名由语言键与 NewClickGui 映射为「收藏」）。 */
     public static final String GROUP_NAME = "Favorites";
 
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path STORE_FILE = FabricLoader.getInstance()
-            .getConfigDir()
-            .resolve("slimefunhelper-plus")
-            .resolve("favorites.json");
+    private static final Path STORE_FILE = JsonStorageUtils.pluginConfigPath("favorites.json");
 
     private static final Object LOCK = new Object();
     private static final Set<String> FAVORITES = new LinkedHashSet<>();
@@ -182,10 +173,10 @@ public final class ModuleFavorites {
 
     private static void loadFromDisk() {
         try {
-            if (!Files.isRegularFile(STORE_FILE)) {
+            String raw = JsonStorageUtils.readStringIfRegularFile(STORE_FILE);
+            if (raw == null) {
                 return;
             }
-            String raw = Files.readString(STORE_FILE, StandardCharsets.UTF_8);
             JsonElement root = JsonParser.parseString(raw);
             if (!root.isJsonObject()) {
                 return;
@@ -209,7 +200,6 @@ public final class ModuleFavorites {
 
     private static synchronized void saveSnapshot(List<String> keys) {
         try {
-            Files.createDirectories(STORE_FILE.getParent());
             JsonObject root = new JsonObject();
             root.addProperty("version", 1);
             JsonArray arr = new JsonArray();
@@ -217,13 +207,7 @@ public final class ModuleFavorites {
                 arr.add(key);
             }
             root.add("favorites", arr);
-            Path tmp = STORE_FILE.resolveSibling(STORE_FILE.getFileName() + ".tmp");
-            Files.writeString(tmp, GSON.toJson(root), StandardCharsets.UTF_8);
-            try {
-                Files.move(tmp, STORE_FILE, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (Throwable ignored) {
-                Files.move(tmp, STORE_FILE, StandardCopyOption.REPLACE_EXISTING);
-            }
+            JsonStorageUtils.writeJsonAtomic(STORE_FILE, root);
         } catch (Throwable e) {
             Debug.getLogger().warn("[SFH+] failed to save module favorites", e);
         }

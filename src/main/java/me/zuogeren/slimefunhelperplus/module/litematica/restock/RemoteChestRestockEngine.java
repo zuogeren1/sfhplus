@@ -15,7 +15,7 @@ import me.matl114.hacks.MovTasks;
 import me.matl114.utils.world.ContainerPosition;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.FetchCandidate;
-import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.IntBox;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils.IntBox;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.ReturnCandidate;
 import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
 import me.zuogeren.slimefunhelperplus.util.ChatProgressBar;

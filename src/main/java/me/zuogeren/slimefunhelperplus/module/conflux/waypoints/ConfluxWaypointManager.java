@@ -142,7 +142,7 @@ public final class ConfluxWaypointManager {
             wanted.add(point);
         }
         if (wanted.size() > MAX_POINTS) {
-            wanted.sort(Comparator.comparingDouble(point -> distanceSquared(point, player)));
+            wanted.sort(Comparator.comparingDouble(point -> SfPointStyle.distanceSquared(point, player)));
             wanted = new ArrayList<>(wanted.subList(0, MAX_POINTS));
         }
 
@@ -296,16 +296,6 @@ public final class ConfluxWaypointManager {
 
     private static boolean applied(WaypointMutation mutation) {
         return mutation != null && mutation.result() == WaypointMutation.Result.APPLIED;
-    }
-
-    private static double distanceSquared(CapturedPoint point, LocalPlayer player) {
-        if (player == null) {
-            return 0.0;
-        }
-        double scale = SfPointStyle.coordinateScale(point);
-        double dx = point.x() / scale - player.getX();
-        double dz = point.z() / scale - player.getZ();
-        return dx * dx + dz * dz;
     }
 
     private void warnOnce(Throwable e) {

@@ -123,11 +123,11 @@ public final class ConfluxMarkerSource implements MarkerApi.CustomMarkerProvider
             return List.of();
         }
         if (visible.size() > MAX_MARKERS) {
-            visible.sort(Comparator.comparingDouble(point -> distanceSquared(point, player)));
+            visible.sort(Comparator.comparingDouble(point -> SfPointStyle.distanceSquared(point, player)));
             visible = new ArrayList<>(visible.subList(0, MAX_MARKERS));
         }
         // priority 相同的时候 conflux 按列表顺序画；把远的排前面，近的压在上面
-        visible.sort(Comparator.comparingDouble((CapturedPoint point) -> distanceSquared(point, player))
+        visible.sort(Comparator.comparingDouble((CapturedPoint point) -> SfPointStyle.distanceSquared(point, player))
                 .reversed());
 
         List<ApiMarker> markers = new ArrayList<>(visible.size());
@@ -156,16 +156,6 @@ public final class ConfluxMarkerSource implements MarkerApi.CustomMarkerProvider
                 true,
                 true,
                 0);
-    }
-
-    private static double distanceSquared(CapturedPoint point, LocalPlayer player) {
-        if (player == null) {
-            return 0.0;
-        }
-        double scale = SfPointStyle.coordinateScale(point);
-        double dx = point.x() / scale - player.getX();
-        double dz = point.z() / scale - player.getZ();
-        return dx * dx + dz * dz;
     }
 
     private void warnOnce(Throwable e) {

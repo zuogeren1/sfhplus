@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils.IntBox;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -53,7 +54,7 @@ final class BeeFarmScanner {
             long nowTick) {
         List<BlockPos> ready = new ArrayList<>();
         int skippedNoCampfire = 0;
-        BeeWorkArea.IntBox bounds = area.bounds();
+        IntBox bounds = area.bounds();
         if (level == null || !area.isValid() || bounds == null || (!includeBeehives && !includeBeeNests)) {
             return new HiveScanResult(ready, 0);
         }
@@ -129,7 +130,7 @@ final class BeeFarmScanner {
      */
     static List<BlockPos> scanOpenableContainers(Level level, Vec3 playerPos, BeeWorkArea area) {
         List<BlockPos> result = new ArrayList<>();
-        BeeWorkArea.IntBox bounds = area.bounds();
+        IntBox bounds = area.bounds();
         if (level == null || !area.isValid() || bounds == null) {
             return result;
         }
@@ -205,7 +206,7 @@ final class BeeFarmScanner {
             BeeWorkArea area,
             @Nullable Map<Integer, Long> dropCooldownUntil,
             long nowTick) {
-        BeeWorkArea.IntBox bounds = area.bounds();
+        IntBox bounds = area.bounds();
         if (level == null || !area.isValid() || bounds == null) {
             return null;
         }

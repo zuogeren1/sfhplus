@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import me.matl114.hacks.modules.inv.ChestHistory;
 import me.matl114.utils.world.ContainerPosition;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
@@ -144,7 +145,8 @@ public final class FetchInventoryIndex {
         }
     }
 
-    public record WarehouseEmptyShulker(String cacheKey, ItemStack sample, int count) {}
+    public record WarehouseEmptyShulker(
+            String cacheKey, ItemStack sample, int count, Set<ContainerPosition> containers) {}
 
     public record PlanSnapshot(
             int totalWhitelistInDim,
@@ -566,14 +568,27 @@ public final class FetchInventoryIndex {
             Vec3 anchorPos,
             double radius,
             @Nullable Set<ContainerPosition> excluded) {
-        if (mc.level == null || ChestHistory.INSTANCE == null) {
+        if (mc.level == null) {
             return List.of();
         }
         List<ContainerPosition> candidates = whitelist.queryInRadius(mc.level.dimension(), anchorPos, radius);
+        return collectWarehouseEmptyShulkers(
+                mc, candidates, pos -> excluded == null || !excluded.contains(pos));
+    }
+
+    /** 遍历指定容器集合在 {@link ChestHistory} 中的缓存，汇总可用空潜影盒的种类、数量与来源容器。 */
+    public static List<WarehouseEmptyShulker> collectWarehouseEmptyShulkers(
+            Minecraft mc,
+            List<ContainerPosition> candidates,
+            @Nullable Predicate<ContainerPosition> containerFilter) {
+        if (mc == null || mc.level == null || ChestHistory.INSTANCE == null || candidates == null || candidates.isEmpty()) {
+            return List.of();
+        }
         Map<String, Integer> counts = new LinkedHashMap<>();
         Map<String, ItemStack> samples = new LinkedHashMap<>();
+        Map<String, Set<ContainerPosition>> containers = new LinkedHashMap<>();
         for (ContainerPosition pos : candidates) {
-            if (excluded != null && excluded.contains(pos)) {
+            if (pos == null || (containerFilter != null && !containerFilter.test(pos))) {
                 continue;
             }
             ChestHistory.Entry entry = ChestHistory.INSTANCE.getEntry(pos);
@@ -595,6 +610,7 @@ public final class FetchInventoryIndex {
                 }
                 counts.merge(key, Math.max(1, stack.getCount()), Integer::sum);
                 samples.putIfAbsent(key, stack.copyWithCount(1));
+                containers.computeIfAbsent(key, k -> new HashSet<>()).add(pos);
             }
         }
         if (counts.isEmpty()) {
@@ -602,7 +618,9 @@ public final class FetchInventoryIndex {
         }
         List<WarehouseEmptyShulker> out = new ArrayList<>(counts.size());
         for (Map.Entry<String, Integer> e : counts.entrySet()) {
-            out.add(new WarehouseEmptyShulker(e.getKey(), samples.get(e.getKey()), e.getValue()));
+            Set<ContainerPosition> locs = containers.getOrDefault(e.getKey(), Set.of());
+            out.add(new WarehouseEmptyShulker(
+                    e.getKey(), samples.get(e.getKey()), e.getValue(), Set.copyOf(locs)));
         }
         return List.copyOf(out);
     }

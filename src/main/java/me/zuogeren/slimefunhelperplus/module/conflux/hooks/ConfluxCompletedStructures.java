@@ -1,15 +1,10 @@
 package me.zuogeren.slimefunhelperplus.module.conflux.hooks;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -17,7 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import me.matl114.utils.Debug;
-import net.fabricmc.loader.api.FabricLoader;
+import me.zuogeren.slimefunhelperplus.util.JsonStorageUtils;
 
 /**
  * Conflux 种子预测结构标点的「已完成」状态存储与持久化。
@@ -29,12 +24,8 @@ import net.fabricmc.loader.api.FabricLoader;
  * <p>本类不引用任何 conflux 类型，确保未安装 conflux 时类加载安全。
  */
 public final class ConfluxCompletedStructures {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path STORE_FILE = FabricLoader.getInstance()
-            .getConfigDir()
-            .resolve("slimefunhelper-plus")
-            .resolve("conflux")
-            .resolve("completed-structures.json");
+    private static final Path STORE_FILE =
+            JsonStorageUtils.pluginConfigPath("conflux", "completed-structures.json");
 
     private static final Map<String, Set<String>> COMPLETED_BY_WORLD = new ConcurrentHashMap<>();
     private static volatile boolean loaded;
@@ -140,10 +131,10 @@ public final class ConfluxCompletedStructures {
 
     private static void loadFromDisk() {
         try {
-            if (!Files.isRegularFile(STORE_FILE)) {
+            String raw = JsonStorageUtils.readStringIfRegularFile(STORE_FILE);
+            if (raw == null) {
                 return;
             }
-            String raw = Files.readString(STORE_FILE, StandardCharsets.UTF_8);
             JsonElement root = JsonParser.parseString(raw);
             if (!root.isJsonObject()) {
                 return;
@@ -176,7 +167,6 @@ public final class ConfluxCompletedStructures {
 
     private static synchronized void saveAsyncSafe() {
         try {
-            Files.createDirectories(STORE_FILE.getParent());
             JsonObject root = new JsonObject();
             root.addProperty("version", 1);
             JsonObject worlds = new JsonObject();
@@ -196,13 +186,7 @@ public final class ConfluxCompletedStructures {
                 worlds.add(worldKey, arr);
             }
             root.add("worlds", worlds);
-            Path tmp = STORE_FILE.resolveSibling(STORE_FILE.getFileName() + ".tmp");
-            Files.writeString(tmp, GSON.toJson(root), StandardCharsets.UTF_8);
-            try {
-                Files.move(tmp, STORE_FILE, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (Throwable ignored) {
-                Files.move(tmp, STORE_FILE, StandardCopyOption.REPLACE_EXISTING);
-            }
+            JsonStorageUtils.writeJsonAtomic(STORE_FILE, root);
         } catch (Throwable e) {
             Debug.getLogger().warn("[ConfluxMapHelper] failed to save completed structure markers", e);
         }

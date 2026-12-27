@@ -1,23 +1,17 @@
 package me.zuogeren.slimefunhelperplus.module.litematica.restock;
 
-import fi.dy.masa.litematica.data.DataManager;
-import fi.dy.masa.litematica.selection.AreaSelection;
-import fi.dy.masa.litematica.selection.AreaSelectionSimple;
-import fi.dy.masa.litematica.selection.Box;
-import fi.dy.masa.litematica.selection.SelectionManager;
-import fi.dy.masa.litematica.selection.SelectionMode;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import me.aleksilassila.litematica.printer.integration.inventory.MaterialRequest;
 import me.matl114.hacks.MovTasks;
 import me.matl114.hacks.modules.interact.InteractExtra;
 import me.matl114.hacks.utils.survival.StorageManager;
 import me.matl114.utils.MathUtils;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils;
+import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils.IntBox;
 import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -27,14 +21,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
-import net.minecraft.world.level.block.entity.BarrelBlockEntity;
-import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.ChestBlockEntity;
-import net.minecraft.world.level.block.entity.DispenserBlockEntity;
-import net.minecraft.world.level.block.entity.HopperBlockEntity;
-import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -46,18 +33,6 @@ import org.jetbrains.annotations.Nullable;
 public final class SelectionChestFinder {
     private SelectionChestFinder() {}
 
-    public record IntBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        public boolean contains(BlockPos pos) {
-            return pos != null
-                    && pos.getX() >= minX
-                    && pos.getX() <= maxX
-                    && pos.getY() >= minY
-                    && pos.getY() <= maxY
-                    && pos.getZ() >= minZ
-                    && pos.getZ() <= maxZ;
-        }
-    }
-
     public enum MatchKind {
         LOOSE,
         SHULKER_WITH_ITEM
@@ -68,55 +43,7 @@ public final class SelectionChestFinder {
     public record ReturnCandidate(ContainerPosition position, int priorityTier, double distSqr) {}
 
     public static List<IntBox> collectWoodenStickSelectionBoxes() {
-        List<IntBox> boxes = new ArrayList<>();
-        try {
-            SelectionManager selectionManager = DataManager.getSelectionManager();
-            if (selectionManager == null) {
-                return boxes;
-            }
-            AreaSelection selection = selectionManager.getCurrentSelection();
-            if (selection == null) {
-                return boxes;
-            }
-            if (selectionManager.getSelectionMode() == SelectionMode.NORMAL) {
-                List<Box> regionBoxes = selection.getAllSubRegionBoxes();
-                if (regionBoxes != null) {
-                    for (Box box : regionBoxes) {
-                        IntBox parsed = toIntBox(box);
-                        if (parsed != null) {
-                            boxes.add(parsed);
-                        }
-                    }
-                }
-            } else {
-                AreaSelectionSimple simpleArea = DataManager.getSimpleArea();
-                if (simpleArea != null) {
-                    IntBox parsed = toIntBox(selection.getSubRegionBox(simpleArea.getName()));
-                    if (parsed != null) {
-                        boxes.add(parsed);
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-            return List.of();
-        }
-        return boxes;
-    }
-
-    @Nullable
-    private static IntBox toIntBox(@Nullable Box box) {
-        if (box == null || box.getPos1() == null || box.getPos2() == null) {
-            return null;
-        }
-        BlockPos p1 = box.getPos1();
-        BlockPos p2 = box.getPos2();
-        return new IntBox(
-                Math.min(p1.getX(), p2.getX()),
-                Math.min(p1.getY(), p2.getY()),
-                Math.min(p1.getZ(), p2.getZ()),
-                Math.max(p1.getX(), p2.getX()),
-                Math.max(p1.getY(), p2.getY()),
-                Math.max(p1.getZ(), p2.getZ()));
+        return LitematicaSelectionUtils.collectWoodenStickSelectionBoxes();
     }
 
     public static boolean isContainerInSelection(
@@ -161,62 +88,18 @@ public final class SelectionChestFinder {
         if (mc == null || mc.level == null || mc.player == null || selectionBoxes.isEmpty()) {
             return targets;
         }
-        Set<ContainerPosition> seen = new HashSet<>();
-        Set<Long> visitedChunks = new HashSet<>();
-        for (IntBox box : selectionBoxes) {
-            int minCx = box.minX() >> 4;
-            int maxCx = box.maxX() >> 4;
-            int minCz = box.minZ() >> 4;
-            int maxCz = box.maxZ() >> 4;
-            for (int cx = minCx; cx <= maxCx; cx++) {
-                for (int cz = minCz; cz <= maxCz; cz++) {
-                    long chunkKey = ((long) cx << 32) | (cz & 0xFFFFFFFFL);
-                    if (!visitedChunks.add(chunkKey)) {
-                        continue;
-                    }
-                    LevelChunk chunk = mc.level.getChunkSource().getChunkNow(cx, cz);
-                    if (chunk == null) {
-                        continue;
-                    }
-                    for (BlockEntity be : chunk.getBlockEntities().values()) {
-                        if (!(be instanceof ChestBlockEntity
-                                || be instanceof BarrelBlockEntity
-                                || be instanceof ShulkerBoxBlockEntity
-                                || be instanceof DispenserBlockEntity
-                                || be instanceof HopperBlockEntity)) {
-                            continue;
-                        }
-                        BlockPos bePos = be.getBlockPos();
-                        if (!isPosInAnyBox(bePos, selectionBoxes)) {
-                            continue;
-                        }
-                        ContainerPosition resolved = ContainerPosition.resolve(mc.level, bePos);
-                        if (!seen.add(resolved)) {
-                            continue;
-                        }
-                        if (!isValidOpenableContainer(mc, resolved)) {
-                            continue;
-                        }
-                        if (!rescanCached && cache != null && cache.contains(resolved)) {
-                            continue;
-                        }
-                        targets.add(resolved);
-                    }
-                }
+        for (ContainerPosition resolved : LitematicaSelectionUtils.collectContainersInBoxes(mc, selectionBoxes)) {
+            if (!isValidOpenableContainer(mc, resolved)) {
+                continue;
             }
+            if (!rescanCached && cache != null && cache.contains(resolved)) {
+                continue;
+            }
+            targets.add(resolved);
         }
         Vec3 playerPos = mc.player.position();
         targets.sort(Comparator.comparingDouble(p -> p.getCenterPosition().distanceToSqr(playerPos)));
         return targets;
-    }
-
-    private static boolean isPosInAnyBox(BlockPos pos, List<IntBox> boxes) {
-        for (IntBox box : boxes) {
-            if (box.contains(pos)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public static List<FetchCandidate> findFetchCandidates(

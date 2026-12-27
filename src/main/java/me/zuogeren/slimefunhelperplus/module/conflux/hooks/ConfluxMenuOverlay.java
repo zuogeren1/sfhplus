@@ -104,18 +104,8 @@ public class ConfluxMenuOverlay {
         return index >= 0 && index < MAX_ENTRIES ? index : -1;
     }
 
-    /** 绘制一段文字，参数与 {@code GuiDraw#drawTextWithShadow(Font, String, float, float, int)} 对齐 */
-    public interface TextDrawer {
-        void draw(String text, float x, float y, int color);
-    }
-
-    /** 画一块矩形，参数与 {@code GuiDraw#fill(int, int, int, int, int)} 对齐 */
-    public interface PanelFiller {
-        void fill(int x1, int y1, int x2, int y2, int color);
-    }
-
     /** 画面板背景 + 1px 边框，与 conflux 的 {@code drawPanel} 同一个画法 */
-    private static void drawBox(int left, int top, int right, int bottom, PanelFiller filler) {
+    private static void drawBox(int left, int top, int right, int bottom, ConfluxMapOverlay.RectFiller filler) {
         filler.fill(left, top, right, bottom, PANEL_BACKGROUND);
         filler.fill(left, top, right, top + BORDER, PANEL_BORDER);
         filler.fill(left, bottom - BORDER, right, bottom, PANEL_BORDER);
@@ -191,7 +181,7 @@ public class ConfluxMenuOverlay {
             int nativeHeight,
             int nativeCount,
             int ourRows,
-            PanelFiller filler) {
+            ConfluxMapOverlay.RectFiller filler) {
         if (filler == null || panelWidth <= 0 || nativeHeight <= 0 || ourRows <= 0) {
             return false;
         }
@@ -351,7 +341,7 @@ public class ConfluxMenuOverlay {
             int rows,
             int nativeHotkeySlots,
             Font font,
-            TextDrawer drawer) {
+            ConfluxMapOverlay.TextDrawer drawer) {
         if (rows <= 0 || panelWidth <= 0 || font == null || drawer == null) {
             return;
         }

@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import me.matl114.accessors.hacks.PlayerInteractionAccess;
 import me.matl114.hacks.utils.move.goal.GoalBlockPos;
 import me.matl114.hacks.utils.move.goal.GoalList;
@@ -81,32 +82,51 @@ public final class BaritoneContainerHelper {
         if (bestSpeed <= 1.0F) {
             return;
         }
-        if (bestSlot < 9) {
-            if (bestSlot != currentHotbar) {
-                inv.setSelectedSlot(bestSlot);
-                PlayerInteractionAccess access = PlayerInteractionAccess.of(mc.gameMode);
-                if (access != null) {
-                    access.syncSelectedHotbar(bestSlot);
-                }
-            }
-            return;
-        }
+        equipInventorySlot(
+                mc,
+                bestSlot,
+                s -> ShulkerBoxUtils.isShulkerBox(s) || s.is(Items.CRAFTING_TABLE));
+    }
 
-        int hotbarTarget = pickSafeToolHotbarSlot(inv, currentHotbar);
+    /** 将玩家背包槽位（0..35）装备到主手并同步选格；优先借用空快捷栏或非保护槽位。 */
+    public static boolean equipInventorySlot(
+            Minecraft mc, int invSlot, @Nullable Predicate<ItemStack> protectedHotbarItem) {
+        if (mc == null || mc.player == null || mc.gameMode == null || invSlot < 0 || invSlot >= 36) {
+            return false;
+        }
+        Inventory inv = mc.player.getInventory();
+        int currentHotbar = inv.getSelectedSlot();
+        if (invSlot < 9) {
+            if (invSlot != currentHotbar) {
+                inv.setSelectedSlot(invSlot);
+                syncSelectedHotbar(mc, invSlot);
+            }
+            return true;
+        }
+        int hotbarTarget = pickSafeHotbarSlot(inv, currentHotbar, protectedHotbarItem);
         inv.setSelectedSlot(hotbarTarget);
         mc.gameMode.handleContainerInput(
                 mc.player.inventoryMenu.containerId,
-                bestSlot,
+                invSlot,
                 hotbarTarget,
                 ContainerInput.SWAP,
                 mc.player);
+        syncSelectedHotbar(mc, hotbarTarget);
+        return true;
+    }
+
+    public static void syncSelectedHotbar(Minecraft mc, int slot) {
+        if (mc == null || mc.gameMode == null) {
+            return;
+        }
         PlayerInteractionAccess access = PlayerInteractionAccess.of(mc.gameMode);
         if (access != null) {
-            access.syncSelectedHotbar(hotbarTarget);
+            access.syncSelectedHotbar(slot);
         }
     }
 
-    private static int pickSafeToolHotbarSlot(Inventory inv, int currentHotbar) {
+    private static int pickSafeHotbarSlot(
+            Inventory inv, int currentHotbar, @Nullable Predicate<ItemStack> protectedHotbarItem) {
         for (int i = 0; i < 9; i++) {
             if (inv.getItem(i).isEmpty()) {
                 return i;
@@ -114,7 +134,7 @@ public final class BaritoneContainerHelper {
         }
         for (int i = 0; i < 9; i++) {
             ItemStack s = inv.getItem(i);
-            if (!ShulkerBoxUtils.isShulkerBox(s) && !s.is(Items.CRAFTING_TABLE)) {
+            if (protectedHotbarItem == null || !protectedHotbarItem.test(s)) {
                 return i;
             }
         }
