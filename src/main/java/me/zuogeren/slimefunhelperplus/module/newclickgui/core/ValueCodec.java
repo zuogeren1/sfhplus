@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import me.matl114.hacks.utils.config.BoundedPrimitiveFlagMap;
 import me.matl114.hacks.utils.config.BoundedPrimitiveMap;
 import me.matl114.hacks.utils.config.EnumPrimitiveList;
@@ -419,6 +420,32 @@ public final class ValueCodec {
             return "映射";
         }
         return String.valueOf(value);
+    }
+
+    /**
+     * 判断一条配置项当前值是否偏离其默认值。
+     *
+     * <p>相比直接调 {@link Ref#isValueDifferent()}，额外按 NBT 结构比较 {@link ItemStackTemplate}
+     * （宿主该类未覆写 {@code equals}），并把浮点 {@code -0.0} 与 {@code 0.0} 视为相等。
+     */
+    public static boolean isModified(Ref<?> ref) {
+        if (ref == null || !ref.hasDefaultValue()) {
+            return false;
+        }
+        Object def = ref.getDefaultValue();
+        Object cur = ref.getValue();
+        if (def instanceof ItemStackTemplate defTpl && cur instanceof ItemStackTemplate curTpl) {
+            return !Objects.equals(defTpl.nbt(), curTpl.nbt());
+        }
+        if ((def instanceof Double || def instanceof Float) && cur instanceof Number curNum) {
+            double d = ((Number) def).doubleValue();
+            double c = curNum.doubleValue();
+            if (d == 0.0D && c == 0.0D) {
+                return false;
+            }
+            return Double.compare(d, c) != 0;
+        }
+        return !Objects.equals(def, cur);
     }
 
     /** 取集合/键值/枚举映射类配置的条目数，不匹配时返回 -1。 */

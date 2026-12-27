@@ -1076,14 +1076,18 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         Ef.text(ctx, Ef.ellipsis(label(ref), labelW), contentLeft, y + 5, p.ink());
         Ef.rule(ctx, contentLeft - 4, y + rowH - 1, contentWidth + 8, Ef.alpha(p.rule(), 0.55F));
 
-        // 行尾的重置：宿主自带图标，只有带默认值的项才画
+        // 行尾的重置：宿主自带图标，只有带默认值的项才画；偏离默认值时铺当前位置色高亮
         if (value.hasDefaultValue()) {
             int iconX = contentLeft + contentWidth - 13;
-            boolean hot = mouseX >= iconX - 2 && mouseX <= iconX + 12 && mouseY >= y && mouseY < y + 12;
-            if (hot) {
-                Ef.cutFill(ctx, iconX - 1, y + 3, 12, 12, p.chip(), Ef.CUT);
+            boolean hot = mouseX >= iconX - 2 && mouseX <= iconX + 12 && mouseY >= y && mouseY < y + 16;
+            boolean modified = ValueCodec.isModified(value);
+            if (modified) {
+                Ef.cutFill(ctx, iconX - 1, y + 3, 12, 12, p.trace(), p.cut());
+            } else if (hot) {
+                Ef.cutFill(ctx, iconX - 1, y + 3, 12, 12, p.chip(), p.cut());
             }
-            Ef.icon(ctx, HostControls.resetIcon(), iconX + 1, y + 4, 9, hot ? p.ink() : p.ink2());
+            int fg = modified ? p.onTrace() : (hot ? p.ink() : p.ink2());
+            Ef.icon(ctx, HostControls.resetIcon(), iconX + 1, y + 4, 9, fg);
         }
 
         Object[] parts = recordParts(raw);
@@ -2577,7 +2581,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             if (row.ref().ref().hasDefaultValue()
                     && mx >= resetX
                     && mx <= resetX + 14
-                    && my < row.y + 12
+                    && my < row.y + 16
                     && !inCountChip(row.ref().ref(), mx, my, row.y)) {
                 setValue(row.ref().ref(), row.ref().ref().getDefaultValue());
                 return true;
