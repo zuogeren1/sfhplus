@@ -57,8 +57,10 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     private static final int BAR_H = 22;
     private static final int FOOT_H = 14;
     private static final int HEAD_H = 34;
+    private static final int RAIL_LIST_TOP = 42;
     private static final int CHIP_H = 15;
     private static final int CHIP_GAP = 4;
+    private static final int RAIL_STEP = CHIP_H + CHIP_GAP;
     /** 记录行悬停时整行右移的距离。 */
     private static final int ROW_SHIFT = 6;
     /** 眉标与字标的横向拉伸：界面字体没有宽度轴，靠这一步做宽体拉丁。 */
@@ -66,6 +68,8 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     private final Settings settings;
     private List<String> groupNames;
     private final Map<String, Integer> scrollTop = new HashMap<>();
+    private int railScroll;
+    private boolean railScrollInitialized;
     private final Map<String, List<BaseModule>> moduleCache = new HashMap<>();
     private final Map<BaseModule, List<String>> tipCache = new HashMap<>();
     private int cachedFavVersion = -1;
@@ -381,6 +385,39 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return Math.max(1, (bodyHeight() - HEAD_H) / rowH());
     }
 
+    private int railViewHeight() {
+        return Math.max(1, bodyHeight() - RAIL_LIST_TOP - 2);
+    }
+
+    private int railContentHeight() {
+        int count = groupNames().size();
+        return count == 0 ? 0 : count * RAIL_STEP - CHIP_GAP + 4;
+    }
+
+    private int maxRailScroll() {
+        return Math.max(0, railContentHeight() - railViewHeight());
+    }
+
+    private void ensureSelectedGroupVisible() {
+        int max = maxRailScroll();
+        if (max <= 0) {
+            railScroll = 0;
+            return;
+        }
+        int idx = groupNames().indexOf(group);
+        if (idx >= 0) {
+            int itemTop = idx * RAIL_STEP;
+            int itemBottom = itemTop + CHIP_H;
+            int viewH = railViewHeight();
+            if (itemTop < railScroll) {
+                railScroll = itemTop;
+            } else if (itemBottom > railScroll + viewH) {
+                railScroll = itemBottom - viewH;
+            }
+        }
+        railScroll = Math.max(0, Math.min(max, railScroll));
+    }
+
     // ------------------------------------------------------------------ 控件
 
     @Override
@@ -404,6 +441,12 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         winX = (this.width - winW) / 2;
         winY = (this.height - winH) / 2;
         barH = tabBar.measure(winW, light());
+        if (!railScrollInitialized) {
+            railScrollInitialized = true;
+            ensureSelectedGroupVisible();
+        } else {
+            railScroll = Math.max(0, Math.min(maxRailScroll(), railScroll));
+        }
 
         int railW = railWidth();
         int detailW = detailWidth();
@@ -415,6 +458,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
 
         EfWidget.of(winX, winY + barH, railW, bodyHeight(), this::paintRail)
                 .click(this::clickRail)
+                .scroll(this::scrollRail)
                 .addTo(this);
 
         EfWidget.of(winX + railW, winY + barH, mainW, bodyHeight(), this::paintMain)
@@ -507,26 +551,41 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         String total = realGroupNames().size() + " 组";
         Ef.text(ctx, total, 8, 29, p.ink2());
 
-        int y = 42;
-        for (String name : groupNames()) {
-            if (y + CHIP_H > h - 4) {
-                break;
-            }
-            boolean current = name.equals(group);
-            boolean hover = mx >= 6 && mx <= w - 8 && my >= y && my < y + CHIP_H;
-            int bg = current ? p.signal() : (hover ? Ef.mix(p.chip(), p.ink(), 0.12f) : p.chip());
-            int fg = current ? p.onSignal() : p.ink();
-            int cut = p.cutWide();
-            int chipW = w - 14;
-            Ef.cutFill(ctx, 6, y, chipW, CHIP_H, bg, cut);
+        int maxScroll = maxRailScroll();
+        railScroll = Math.max(0, Math.min(maxScroll, railScroll));
+        int listBottom = Math.max(RAIL_LIST_TOP, h - 2);
+        int chipW = Math.max(24, w - (maxScroll > 0 ? 17 : 14));
+        boolean inList = my >= RAIL_LIST_TOP && my < listBottom;
 
-            List<BaseModule> modules = modulesOf(name);
-            Ef.text(ctx, displayGroupName(name), 11, y + 4, fg);
-            String count = enabledOf(modules) + "/" + modules.size();
-            // 切角会啃掉右下角，文字右边缘必须退出切角宽度，否则末位数字会画到背景上
-            int countX = 6 + chipW - cut - 3 - Ef.textWidth(count);
-            Ef.text(ctx, count, countX, y + 4, current ? p.onSignal() : p.ink2());
-            y += CHIP_H + CHIP_GAP;
+        ctx.enableScissor(0, RAIL_LIST_TOP, Math.max(1, w - 1), listBottom);
+        try {
+            int y = RAIL_LIST_TOP - railScroll;
+            for (String name : groupNames()) {
+                if (y + CHIP_H >= RAIL_LIST_TOP && y < listBottom) {
+                    boolean current = name.equals(group);
+                    boolean hover = inList && mx >= 6 && mx <= 6 + chipW && my >= y && my < y + CHIP_H;
+                    int bg = current ? p.signal() : (hover ? Ef.mix(p.chip(), p.ink(), 0.12f) : p.chip());
+                    int fg = current ? p.onSignal() : p.ink();
+                    int cut = p.cutWide();
+                    Ef.cutFill(ctx, 6, y, chipW, CHIP_H, bg, cut);
+
+                    List<BaseModule> modules = modulesOf(name);
+                    String count = enabledOf(modules) + "/" + modules.size();
+                    // 切角会啃掉右下角，文字右边缘必须退出切角宽度，否则末位数字会画到背景上
+                    int countX = 6 + chipW - cut - 3 - Ef.textWidth(count);
+                    int labelMaxW = Math.max(12, countX - 14);
+                    Ef.text(ctx, Ef.ellipsis(displayGroupName(name), labelMaxW), 11, y + 4, fg);
+                    Ef.text(ctx, count, countX, y + 4, current ? p.onSignal() : p.ink2());
+                }
+                y += RAIL_STEP;
+            }
+        } finally {
+            ctx.disableScissor();
+        }
+
+        if (maxScroll > 0) {
+            int viewH = railViewHeight();
+            Ef.scrollbar(ctx, w - 4, RAIL_LIST_TOP, viewH, railScroll, railContentHeight(), viewH, p.rule(), p.ink2());
         }
     }
 
@@ -555,12 +614,14 @@ public class EndfieldClickGuiScreen extends GenericScreen {
 
     private boolean clickRail(EfWidget self, double mouseX, double mouseY, int button) {
         int w = self.getTextureWidth();
+        int h = self.getTextureHeight();
         int mx = (int) (mouseX - self.x());
         int my = (int) (mouseY - self.y());
-        if (mx < 6 || mx > w - 8) {
+        int chipW = Math.max(24, w - (maxRailScroll() > 0 ? 17 : 14));
+        if (mx < 6 || mx > 6 + chipW || my < RAIL_LIST_TOP || my >= h - 2) {
             return false;
         }
-        int y = 42;
+        int y = RAIL_LIST_TOP - railScroll;
         for (String name : groupNames()) {
             if (my >= y && my < y + CHIP_H) {
                 if (!name.equals(group)) {
@@ -578,9 +639,19 @@ public class EndfieldClickGuiScreen extends GenericScreen {
                 }
                 return true;
             }
-            y += CHIP_H + CHIP_GAP;
+            y += RAIL_STEP;
         }
         return false;
+    }
+
+    private boolean scrollRail(EfWidget self, double mouseX, double mouseY, double amount) {
+        int max = maxRailScroll();
+        if (max <= 0 || amount == 0.0D) {
+            return false;
+        }
+        int step = (int) Math.round(Math.signum(amount) * RAIL_STEP);
+        railScroll = Math.max(0, Math.min(max, railScroll - step));
+        return true;
     }
 
     // ------------------------------------------------------------------ 模块列表
