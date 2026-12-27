@@ -29,5 +29,6 @@ replay_*.log
 *.hprof
 *.jfr
 
-# AI agent 规则（本地文件，不进版本库）
+# AI agent 规则与技能（本地文件，不进版本库）
 AGENTS.md
+.agents/

@@ -1,0 +1,13 @@
+{
+	"required": false,
+	"minVersion": "0.8",
+	"package": "me.zuogeren.slimefunhelperplus.module.malilib.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"plugin": "me.zuogeren.slimefunhelperplus.module.malilib.mixin.MalilibMixinPlugin",
+	"client": [
+		"GuiStringListEditMixin"
+	],
+	"injectors": {
+		"defaultRequire": 0
+	}
+}

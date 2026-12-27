@@ -4,6 +4,7 @@ import fi.dy.masa.litematica.gui.GuiMaterialList;
 import fi.dy.masa.litematica.materials.MaterialListBase;
 import fi.dy.masa.litematica.materials.MaterialListEntry;
 import fi.dy.masa.malilib.gui.GuiListBase;
+import fi.dy.masa.malilib.gui.widgets.WidgetListBase;
 import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import java.util.List;
@@ -25,7 +26,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Pseudo
 @Mixin(value = GuiMaterialList.class, remap = false)
 public abstract class LitematicaMaterialListMixin
-        extends GuiListBase<MaterialListEntry, Object, Object> {
+        extends GuiListBase<MaterialListEntry, Object, WidgetListBase<MaterialListEntry, Object>> {
     @Shadow
     private MaterialListBase materialList;
 

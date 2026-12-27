@@ -28,6 +28,7 @@
 		"slimefunhelperplus.model.mixins.json",
 		"slimefunhelperplus.quickmenu.mixins.json",
 		"slimefunhelperplus.litematica.mixins.json",
+		"slimefunhelperplus.malilib.mixins.json",
 		"slimefunhelperplus.jei.mixins.json"
 	],
 	"depends": {

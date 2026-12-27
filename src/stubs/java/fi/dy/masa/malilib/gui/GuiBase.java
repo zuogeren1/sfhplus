@@ -10,10 +10,17 @@ import net.minecraft.network.chat.Component;
 
 public abstract class GuiBase extends Screen implements IMessageConsumer, IStringConsumer {
     private List<ButtonBase> buttons;
+    protected String title;
 
     protected GuiBase() {
         super(Component.empty());
     }
+
+    public Screen getParent() {
+        return null;
+    }
+
+    public void initGui() {}
 
     public int getScreenHeight() {
         return 0;

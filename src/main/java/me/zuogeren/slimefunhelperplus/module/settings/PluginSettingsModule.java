@@ -45,6 +45,12 @@ public class PluginSettingsModule extends BaseModule {
             .show(() -> FabricLoader.getInstance().isModLoaded("jei"))
             .build();
 
+    /** 是否在 MaLiLib 文本列表编辑窗口右上角显示「快捷填充」按钮（仅安装 MaLiLib 时显示）。 */
+    public final FlagRef malilibListQuickFill = flagBuilder(root.add("malilib-list-quick-fill"))
+            .defaultValue(true)
+            .show(() -> FabricLoader.getInstance().isModLoaded("malilib"))
+            .build();
+
     private static volatile Boolean cachedHanaPrinterBranch;
 
     public PluginSettingsModule() {
@@ -83,6 +89,13 @@ public class PluginSettingsModule extends BaseModule {
                 && module.jeiClientTransfer != null
                 && module.jeiClientTransfer.get()
                 && FabricLoader.getInstance().isModLoaded("jei");
+    }
+
+    /** 当前是否应在 MaLiLib 文本列表编辑窗口显示「快捷填充」按钮。 */
+    public static boolean isMalilibListQuickFillEnabled() {
+        PluginSettingsModule module = INSTANCE;
+        return (module == null || module.malilibListQuickFill == null || module.malilibListQuickFill.get())
+                && FabricLoader.getInstance().isModLoaded("malilib");
     }
 
     /** 判断当前运行环境是否安装了移除 PRINT_USE_PACKET 后的 Hana/Yur1Ca 分支 Litematica-Printer。 */
