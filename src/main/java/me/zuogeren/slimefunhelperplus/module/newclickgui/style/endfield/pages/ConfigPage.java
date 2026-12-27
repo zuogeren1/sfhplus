@@ -118,13 +118,17 @@ public class ConfigPage extends GenericScreen {
 
     /** 每份配置解析出来的条目：Ref 是活的，值每帧现读，只有路径与 Ref 关系是缓存。 */
     private final Map<Config, List<Item>> itemCache = new IdentityHashMap<>();
+    private List<Item> allItemsCache;
 
+    /** 是否选中左侧顶部的 ALL 汇总分组；为 true 时 {@link #selected} 为 null。 */
+    private boolean allSelected = true;
     private Config selected;
     private String query = "";
     private int railScroll;
     private int itemScroll;
 
     /** 搜索结果的缓存：拼音转换不便宜，同一个词每帧对全表重算会拖慢界面。 */
+    private boolean shownAll;
     private Config shownConfig;
     private String shownQuery = "";
     private List<Item> shownCache;
@@ -173,10 +177,14 @@ public class ConfigPage extends GenericScreen {
     private Item hovered;
 
     /** 一条可见路径：{@code ref} 可能为 null（路径解析不出 Ref，只能只读展示）。 */
-    private record Item(String path, String section, Ref<?> ref) {}
+    private record Item(Config owner, String path, String section, Ref<?> ref) {
+        String uniqueKey() {
+            return (owner == null ? "" : owner.getConfigName() + ":") + path;
+        }
+    }
 
     /** 分节标题行（item 为 null）或一条设置行。 */
-    private record Line(int y, int height, String section, Item item) {}
+    private record Line(int y, int height, Config owner, String section, Item item) {}
 
     /** 一块矩形：值槽与下拉面板共用，绘制与命中取同一份几何。 */
     private record Rect(int x, int y, int w, int h) {}
@@ -216,14 +224,20 @@ public class ConfigPage extends GenericScreen {
         palettePanel.close();
         this.roots.clear();
         this.itemCache.clear();
+        this.allItemsCache = null;
+        this.shownCache = null;
         for (Config config : Config.REGISTRY.stream().toList()) {
             if (config != null) {
                 roots.add(config);
             }
         }
-        // 配置可能被插件晚一步注册，选中的根失效时要重新落一个
-        if (selected == null || !roots.contains(selected)) {
-            selected = roots.isEmpty() ? null : roots.get(0);
+        // 配置可能被插件晚一步注册，选中的根失效时回到 ALL 分组
+        if (roots.isEmpty()) {
+            allSelected = false;
+            selected = null;
+        } else if (!allSelected && (selected == null || !roots.contains(selected))) {
+            allSelected = true;
+            selected = null;
         }
     }
 
@@ -343,14 +357,26 @@ public class ConfigPage extends GenericScreen {
                 continue;
             }
             String section = cut.length > 1 ? String.join(".", Arrays.copyOf(cut, cut.length - 1)) : "";
-            out.add(new Item(path, section, ref));
+            out.add(new Item(config, path, section, ref));
         }
         itemCache.put(config, out);
         return out;
     }
 
+    private List<Item> allRootItems() {
+        if (allItemsCache != null) {
+            return allItemsCache;
+        }
+        List<Item> out = new ArrayList<>();
+        for (Config config : roots) {
+            out.addAll(itemsOf(config));
+        }
+        allItemsCache = out;
+        return out;
+    }
+
     private List<Item> all() {
-        return itemsOf(selected);
+        return allSelected ? allRootItems() : itemsOf(selected);
     }
 
     /**
@@ -366,17 +392,19 @@ public class ConfigPage extends GenericScreen {
         if (q.isEmpty()) {
             return items;
         }
-        if (shownCache != null && shownConfig == selected && shownQuery.equals(q)) {
+        if (shownCache != null && shownAll == allSelected && shownConfig == selected && shownQuery.equals(q)) {
             return shownCache;
         }
         String needle = q.toLowerCase(Locale.ROOT);
         List<Item> out = new ArrayList<>();
         for (Item item : items) {
             if (item.path().toLowerCase(Locale.ROOT).contains(needle)
-                    || HostControls.nameMatch(labelOf(item), needle)) {
+                    || HostControls.nameMatch(labelOf(item), needle)
+                    || (allSelected && HostControls.nameMatch(rootName(item.owner()), needle))) {
                 out.add(item);
             }
         }
+        shownAll = allSelected;
         shownConfig = selected;
         shownQuery = q;
         shownCache = out;
@@ -386,7 +414,8 @@ public class ConfigPage extends GenericScreen {
     private static int sectionsOf(List<Item> items) {
         Set<String> seen = new LinkedHashSet<>();
         for (Item item : items) {
-            seen.add(item.section());
+            String prefix = item.owner() == null ? "" : item.owner().getConfigName();
+            seen.add(prefix + "\u0000" + item.section());
         }
         return seen.size();
     }
@@ -867,15 +896,17 @@ public class ConfigPage extends GenericScreen {
         lines.clear();
         List<Item> shown = shown();
         int y = listTop() - itemScroll;
+        Config currentOwner = null;
         String current = null;
         for (Item item : shown) {
-            if (!item.section().equals(current)) {
+            if (item.owner() != currentOwner || !item.section().equals(current)) {
+                currentOwner = item.owner();
                 current = item.section();
-                lines.add(new Line(y, SECTION_H, current, null));
+                lines.add(new Line(y, SECTION_H, currentOwner, current, null));
                 y += SECTION_H;
             }
             int height = ROW_H * rowParts(item.ref());
-            lines.add(new Line(y, height, current, item));
+            lines.add(new Line(y, height, currentOwner, current, item));
             y += height;
         }
         listHeight = (y + itemScroll) - listTop();
@@ -885,9 +916,13 @@ public class ConfigPage extends GenericScreen {
         return Math.max(0, listHeight + 8 - listViewH());
     }
 
+    private int railRowCount() {
+        return roots.isEmpty() ? 0 : roots.size() + 1;
+    }
+
     private int maxRailScroll() {
         int view = Math.max(1, bodyBottom() - railRowsTop());
-        return Math.max(0, roots.size() * RAIL_STEP + 4 - view);
+        return Math.max(0, railRowCount() * RAIL_STEP + 4 - view);
     }
 
     /** 控件区的左边界：绘制标签宽度和点击判定共用，两边不会错开。 */
@@ -1036,7 +1071,8 @@ public class ConfigPage extends GenericScreen {
 
         int avail = winX + winW - 8 - (boxX + boxW + 12);
         if (avail > 48) {
-            String right = Ef.ellipsis("当前配置  │  " + rootName(selected), avail);
+            String currentLabel = allSelected ? "ALL" : rootName(selected);
+            String right = Ef.ellipsis("当前配置  │  " + currentLabel, avail);
             Ef.text(ctx, right, winX + winW - 8 - Ef.textWidth(right), y + 7, p.ink2());
         }
     }
@@ -1064,21 +1100,14 @@ public class ConfigPage extends GenericScreen {
         int chipX = x + 8;
         int chipW = Math.max(40, railW - 16);
         int y = railRowsTop() - railScroll;
+        if (!roots.isEmpty()) {
+            paintRailChip(ctx, p, chipX, y, chipW, "ALL", allRootItems().size(), allSelected, mouseX, mouseY);
+            y += RAIL_STEP;
+        }
         for (Config config : roots) {
-            if (y + RAIL_CHIP_H >= bodyTop() && y <= bodyBottom()) {
-                boolean current = config == selected;
-                boolean hover = mouseX >= chipX && mouseX <= chipX + chipW && mouseY >= y && mouseY < y + RAIL_CHIP_H;
-                int bg = current ? p.signal() : (hover ? Ef.mix(p.chip(), p.ink(), 0.12F) : p.chip());
-                int fg = current ? p.onSignal() : p.ink();
-                Ef.cutFill(ctx, chipX, y, chipW, RAIL_CHIP_H, bg, p.cutWide());
-
-                String number = String.valueOf(itemsOf(config).size());
-                int numberW = Ef.textWidth(number);
-                // 切角会啃掉右下角，右侧数字必须让开切角宽度
-                int nameW = Math.max(20, chipW - 10 - numberW - p.cutWide());
-                Ef.text(ctx, Ef.ellipsis(rootName(config), nameW), chipX + 5, y + 3, fg);
-                Ef.text(ctx, number, chipX + chipW - p.cutWide() - 4 - numberW, y + 3, current ? p.onSignal() : p.ink2());
-            }
+            paintRailChip(
+                    ctx, p, chipX, y, chipW, rootName(config), itemsOf(config).size(),
+                    !allSelected && config == selected, mouseX, mouseY);
             y += RAIL_STEP;
         }
 
@@ -1092,11 +1121,30 @@ public class ConfigPage extends GenericScreen {
         Ef.rule(ctx, x + 8, bodyTop() + 32, Math.max(1, railW - 16), p.rule());
     }
 
+    private void paintRailChip(
+            VDrawContext ctx, EfCanvas.Palette p, int chipX, int y, int chipW,
+            String label, int count, boolean current, int mouseX, int mouseY) {
+        if (y + RAIL_CHIP_H < bodyTop() || y > bodyBottom()) {
+            return;
+        }
+        boolean hover = mouseX >= chipX && mouseX <= chipX + chipW && mouseY >= y && mouseY < y + RAIL_CHIP_H;
+        int bg = current ? p.signal() : (hover ? Ef.mix(p.chip(), p.ink(), 0.12F) : p.chip());
+        int fg = current ? p.onSignal() : p.ink();
+        Ef.cutFill(ctx, chipX, y, chipW, RAIL_CHIP_H, bg, p.cutWide());
+
+        String number = String.valueOf(count);
+        int numberW = Ef.textWidth(number);
+        // 切角会啃掉右下角，右侧数字必须让开切角宽度
+        int nameW = Math.max(20, chipW - 10 - numberW - p.cutWide());
+        Ef.text(ctx, Ef.ellipsis(label, nameW), chipX + 5, y + 3, fg);
+        Ef.text(ctx, number, chipX + chipW - p.cutWide() - 4 - numberW, y + 3, current ? p.onSignal() : p.ink2());
+    }
+
     private void paintItems(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
         int ix = itemsX();
         int right = itemsRight();
 
-        if (selected == null) {
+        if (roots.isEmpty() || (!allSelected && selected == null)) {
             Ef.text(ctx, "宿主还没有注册配置文件，这里暂时没有可编辑的设置。", ix, listTop() + 4, p.ink2());
             return;
         }
@@ -1122,13 +1170,15 @@ public class ConfigPage extends GenericScreen {
         // 标题块最后画：设置项滚上来时从它底下穿过去，不用再套一层裁剪
         int top = bodyTop() + 6;
         Ef.fill(ctx, winX + railW, bodyTop(), winW - railW, listTop() - bodyTop(), p.paper());
-        Ef.trackedWide(ctx, Ef.ellipsisWide("// " + codeOf(selected), itemsWidth(), 1, p.wide()), ix, top, p.ink2(), 1, p.wide());
+        String codeHeader = allSelected ? "ALL CONFIGS" : codeOf(selected);
+        String titleHeader = allSelected ? "ALL" : rootName(selected);
+        Ef.trackedWide(ctx, Ef.ellipsisWide("// " + codeHeader, itemsWidth(), 1, p.wide()), ix, top, p.ink2(), 1, p.wide());
         int titleY = top + Ef.lineH() + 2;
         List<Item> items = all();
         String meta = items.size() + " 项  │  " + sectionsOf(items) + " 组";
         int metaX = right - Ef.textWidth(meta);
         int titleW = Math.max(40, metaX - ix - 10);
-        Ef.text(ctx, Ef.ellipsis(rootName(selected), titleW), ix, titleY, p.ink());
+        Ef.text(ctx, Ef.ellipsis(titleHeader, titleW), ix, titleY, p.ink());
         Ef.text(ctx, meta, metaX, titleY, p.ink2());
         Ef.rule(ctx, ix, top + HEAD_H - 8, itemsWidth(), p.rule());
     }
@@ -1136,12 +1186,19 @@ public class ConfigPage extends GenericScreen {
     private void paintSection(VDrawContext ctx, EfCanvas.Palette p, Line line) {
         int ix = itemsX();
         String section = line.section();
-        String mark = section.isEmpty() ? "MAIN" : leaf(section).replace('-', ' ').toUpperCase(Locale.ROOT);
+        String mark = section.isEmpty()
+                ? (allSelected && line.owner() != null ? codeOf(line.owner()) : "MAIN")
+                : leaf(section).replace('-', ' ').toUpperCase(Locale.ROOT);
         String eyebrow = "// " + mark;
         Ef.trackedWide(ctx, eyebrow, ix, line.y() + 7, p.ink2(), 1, p.wide());
         int titleX = ix + Math.max(72, Ef.trackedWideWidth(eyebrow, 1, p.wide()) + 10);
         int titleW = Math.max(20, itemsWidth() - (titleX - ix));
-        Ef.text(ctx, Ef.ellipsis(sectionTitle(section), titleW), titleX, line.y() + 7, p.ink());
+        String title = allSelected && line.owner() != null
+                ? (section.isEmpty()
+                        ? rootName(line.owner())
+                        : rootName(line.owner()) + " · " + sectionTitle(section))
+                : sectionTitle(section);
+        Ef.text(ctx, Ef.ellipsis(title, titleW), titleX, line.y() + 7, p.ink());
         Ef.rule(ctx, ix, line.y() + SECTION_H - 5, itemsWidth(), p.rule());
     }
 
@@ -1568,7 +1625,7 @@ public class ConfigPage extends GenericScreen {
     /** 按键绑定：等待按键时整块换成强调色，其余时候是描边块；已注册回调时右侧附「运行一次」按钮。 */
     private void paintKeyBind(
             VDrawContext ctx, EfCanvas.Palette p, int y, int right, KeyBindRef ref, Item item, int mouseX, int mouseY) {
-        boolean listening = keyTarget != null && keyTarget.equals(item.path());
+        boolean listening = keyTarget != null && keyTarget.equals(item.uniqueKey());
         SimpleHotKey registered = EndfieldModuleConfigScreen.findRegisteredHotkey(ref);
         int chipRight = registered != null
                 ? right - EndfieldModuleConfigScreen.RUN_BTN_W - EndfieldModuleConfigScreen.RUN_BTN_GAP
@@ -1884,6 +1941,9 @@ public class ConfigPage extends GenericScreen {
         List<String> tip = new ArrayList<>();
         // 只写给人看的名字：翻译键取不到时才退回路径，内部键不该占一行
         tip.addAll(Ef.wrap(labelOf(hovered), 240));
+        if (allSelected && hovered.owner() != null) {
+            tip.add("所属配置: " + rootName(hovered.owner()));
+        }
         Ref<?> ref = hovered.ref();
         if (ref == null) {
             tip.add("这条路径解析不出配置项，只能看。");
@@ -1902,7 +1962,7 @@ public class ConfigPage extends GenericScreen {
 
     /** 行内编辑的身份：数值与文本各占一份，同一行同一用途的 key 不随帧变化。 */
     private static String editorKey(Item item) {
-        return editorKey(item.ref(), item.path());
+        return editorKey(item.ref(), item.uniqueKey());
     }
 
     private static String editorKey(Ref<?> ref, String path) {
@@ -1926,12 +1986,12 @@ public class ConfigPage extends GenericScreen {
 
     /** 枚举下拉的身份：芯片、候选与命中都认这一条路径。 */
     private static String enumKey(Item item) {
-        return "enum:" + item.path();
+        return "enum:" + item.uniqueKey();
     }
 
     /** 带候选字符串配置的下拉身份。 */
     private static String choicesKey(Item item) {
-        return "choices:" + item.path();
+        return "choices:" + item.uniqueKey();
     }
 
     /** 有限字符串候选的下拉身份：与枚举分开，两者候选来源不同。 */
@@ -1963,10 +2023,10 @@ public class ConfigPage extends GenericScreen {
         return true;
     }
 
-    /** 按路径找回当前列表里的那一项：列表重建后对象会换，路径不会。 */
-    private Item itemOfPath(String path) {
+    /** 按路径找回当前列表里的那一项：列表重建后对象会换，唯一键不会。 */
+    private Item itemOfPath(String key) {
         for (Line line : lines) {
-            if (line.item() != null && line.item().path().equals(path)) {
+            if (line.item() != null && line.item().uniqueKey().equals(key)) {
                 return line.item();
             }
         }
@@ -2107,12 +2167,12 @@ public class ConfigPage extends GenericScreen {
     }
 
     private boolean clickRail(int mx, int my) {
-        if (my < railRowsTop()) {
+        if (my < railRowsTop() || roots.isEmpty()) {
             return false;
         }
         int offset = my - railRowsTop() + railScroll;
         int index = offset / RAIL_STEP;
-        if (index < 0 || index >= roots.size() || offset % RAIL_STEP >= RAIL_CHIP_H) {
+        if (index < 0 || index >= railRowCount() || offset % RAIL_STEP >= RAIL_CHIP_H) {
             return false;
         }
         int chipX = winX + 8;
@@ -2120,9 +2180,20 @@ public class ConfigPage extends GenericScreen {
         if (mx < chipX || mx > chipX + chipW) {
             return false;
         }
-        Config target = roots.get(index);
-        if (target != selected) {
+        if (index == 0) {
+            if (!allSelected) {
+                allSelected = true;
+                selected = null;
+                keyTarget = null;
+                itemScroll = 0;
+            }
+            return true;
+        }
+        Config target = roots.get(index - 1);
+        if (allSelected || target != selected) {
+            allSelected = false;
             selected = target;
+            keyTarget = null;
             itemScroll = 0;
         }
         return true;
@@ -2738,7 +2809,7 @@ public class ConfigPage extends GenericScreen {
             int width = Ef.textWidth(keyText(bindRef)) + 12;
             if (mx >= chipRight - width && mx <= chipRight && my >= rowY + 3 && my < rowY + 15) {
                 if (button == 0) {
-                    keyTarget = item.path();
+                    keyTarget = item.uniqueKey();
                 }
                 return true;
             }
