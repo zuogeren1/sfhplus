@@ -14,6 +14,8 @@ import java.util.Set;
 import java.util.function.Predicate;
 import me.matl114.hacks.modules.inv.ChestHistory;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi;
+import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi.MissingItemNeed;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
 import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftRecipeDef;
@@ -413,22 +415,11 @@ public final class FetchInventoryIndex {
         List<PlanRow> pendingCraftRows = new ArrayList<>();
         List<PlanRow> craftRows = new ArrayList<>();
         List<PlanRow> missingRows = new ArrayList<>();
-        int multiplier = Math.max(1, materialList.getMultiplier());
-        List<MaterialListEntry> missing = materialList.getMaterialsMissingOnly(true);
-        for (MaterialListEntry entry : missing) {
-            if (entry == null || entry.getStack() == null || entry.getStack().isEmpty()) {
-                continue;
-            }
-            int targetMissing = multiplier == 1
-                    ? entry.getCountMissing()
-                    : entry.getCountTotal() * multiplier;
-            int invAvail = Math.max(0, entry.getCountAvailable());
-            int rawShortage = Math.max(0, targetMissing - invAvail);
-            if (rawShortage <= 0) {
-                continue;
-            }
-            ItemStack sample = entry.getStack();
-            String cacheKey = ItemMatchUtils.toCacheKey(sample);
+        for (MissingItemNeed need : LitematicaMaterialListUi.collectRawMissingNeeds(materialList)) {
+            int invAvail = need.invAvail();
+            int rawShortage = need.rawShortage();
+            ItemStack sample = need.sample();
+            String cacheKey = need.cacheKey();
             int dumpHave = dumpPool.getOrDefault(cacheKey, 0);
             int dumpUsed = Math.min(rawShortage, Math.max(0, dumpHave));
             if (dumpUsed > 0) {
