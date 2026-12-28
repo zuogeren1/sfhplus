@@ -19,6 +19,7 @@ import me.zuogeren.slimefunhelperplus.module.hotbar.HotbarModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.locator.LocatorTrackModule;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
+import me.zuogeren.slimefunhelperplus.module.packetlimiter.PacketLimiterModule;
 import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
 import me.zuogeren.slimefunhelperplus.module.settings.PluginSettingsModule;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopHelperModule;
@@ -93,6 +94,8 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Tasks", ShopHelperModule::new);
         // 后台挂机小号：同进程独立轻量协议连接，支持离线/IAS 正版账号、自动重连与进服命令
         registerInto(context, "Tasks", AfkBotModule::new);
+        // 数据包限流器：控制客户端出站发包速率，防止触发服务器 rate-limit / packet-limiter 被踢
+        registerInto(context, "Tasks", PacketLimiterModule::new);
         // 投影助手：统一托管自动收集、打印远程补货（需打印机）与投影商店补全入口（需安装 Litematica 与 MaLiLib）
         FabricLoader loader = FabricLoader.getInstance();
         if (loader.isModLoaded("litematica") && loader.isModLoaded("malilib")) {

@@ -93,7 +93,13 @@ public final class PluginModuleNames {
                     "module-toggle.afk-bot.enable",
                     "afk-bot.enable",
                     "AfkBot",
-                    "后台挂机"));
+                    "后台挂机"),
+            new ModuleNameSpec(
+                    "PacketLimiter",
+                    "module-toggle.packet-limiter.enable",
+                    "packet-limiter.enable",
+                    "PacketLimiter",
+                    "数据包限流器"));
 
     private static final Map<String, ModuleNameSpec> BY_MODULE_ID = new LinkedHashMap<>();
     private static final Map<String, ModuleNameSpec> BY_TOGGLE_KEY = new LinkedHashMap<>();

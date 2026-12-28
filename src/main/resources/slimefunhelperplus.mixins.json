@@ -27,6 +27,8 @@
 		"ServerStorageSaveOnLeaveMixin",
 		"MultiPlayerGameModeMiningFixMixin",
 		"PacketMineFixMixin",
+		"ConnectionChannelAccessor",
+		"PacketLimiterOutMixin",
 		"GuiGraphicsExtractorHudMixin"
 	],
 	"injectors": {
