@@ -26,7 +26,8 @@
 		"ChestHistoryPersistenceFixMixin",
 		"ServerStorageSaveOnLeaveMixin",
 		"MultiPlayerGameModeMiningFixMixin",
-		"PacketMineFixMixin"
+		"PacketMineFixMixin",
+		"GuiGraphicsExtractorHudMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
