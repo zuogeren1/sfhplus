@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import me.matl114.accessors.interfaces.TileInventory;
 import me.matl114.hacks.utils.CommonUtils;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchWhitelistStore;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.resources.ResourceKey;
@@ -26,8 +27,11 @@ public final class RemoteContainerCache {
     public record CachedContainer(
             ContainerPosition position, Container inventory, long updatedAtEpochMs) {}
 
+    private static final int PRUNE_INTERVAL_TICKS = 40;
+
     private final Map<ContainerPosition, CachedContainer> entries = new ConcurrentHashMap<>();
     private String lastServerKey = "";
+    private int pruneCooldown = 0;
 
     @Nullable
     private ContainerPosition activeManualPos;
@@ -42,10 +46,12 @@ public final class RemoteContainerCache {
             entries.clear();
             lastServerKey = serverKey;
         }
+        pruneCooldown = 0;
         clearManualTracking();
     }
 
     public synchronized void onLeaveOrWorldSwitch() {
+        pruneCooldown = 0;
         clearManualTracking();
     }
 
@@ -150,7 +156,32 @@ public final class RemoteContainerCache {
         }
     }
 
+    /** 清理当前维度已加载区块内被破坏或单双箱形态已变化的容器缓存，未加载区块与待确认方块保持不动。 */
+    public int pruneLoadedContainers(@Nullable Minecraft mc) {
+        if (mc == null || mc.level == null || entries.isEmpty()) {
+            return 0;
+        }
+        int removed = 0;
+        var it = entries.entrySet().iterator();
+        while (it.hasNext()) {
+            ContainerPosition pos = it.next().getKey();
+            if (FetchWhitelistStore.isConfirmedInvalidInLoadedWorld(mc.level, pos)) {
+                it.remove();
+                removed++;
+            }
+        }
+        return removed;
+    }
+
     public synchronized void onPreTick(Minecraft mc) {
+        if (mc != null && mc.level != null) {
+            if (pruneCooldown > 0) {
+                pruneCooldown--;
+            } else {
+                pruneCooldown = PRUNE_INTERVAL_TICKS;
+                pruneLoadedContainers(mc);
+            }
+        }
         if (activeManualPos == null) {
             return;
         }

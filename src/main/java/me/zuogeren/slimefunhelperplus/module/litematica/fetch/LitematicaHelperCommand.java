@@ -146,6 +146,7 @@ public final class LitematicaHelperCommand extends AbstractMainCommand {
         if (mc.level == null || mc.player == null) {
             return;
         }
+        module.getWhitelist().pruneLoadedContainers(mc);
         int total = module.getWhitelist().getForDimension(mc.level.dimension()).size();
         int unrecorded = module.getWhitelist().countUnrecorded(mc.level.dimension(), null, 0.0D);
         int radius = module.fetchDefaultRadius.get();
@@ -228,6 +229,7 @@ public final class LitematicaHelperCommand extends AbstractMainCommand {
             if (mc.level == null) {
                 return true;
             }
+            module.getWhitelist().pruneLoadedContainers(mc);
             var dump = module.getWhitelist().getDumpChest(mc.level.dimension());
             Debug.chat(dump == null
                     ? "§e[LitematicaHelper] 当前维度未设置卸货容器（准星对准容器执行 /!!lh dump set）"

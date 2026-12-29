@@ -215,9 +215,12 @@ public final class LitematicaHelperModule extends BaseModule {
     @Nullable public final KeyBindRef restockScanSelectionHotkey;
     @Nullable public final KeyBindRef restockClearCacheHotkey;
 
+    private static final int WHITELIST_PRUNE_INTERVAL_TICKS = 20;
+
     private final FetchWhitelistStore whitelist = new FetchWhitelistStore();
     private final MaterialFetchEngine fetchEngine = new MaterialFetchEngine(this);
     @Nullable private final RestockRuntime restockRuntime;
+    private int whitelistPruneCooldown = 0;
 
     public LitematicaHelperModule() {
         super("LitematicaHelper");
@@ -367,6 +370,7 @@ public final class LitematicaHelperModule extends BaseModule {
             return false;
         }
         try {
+            whitelist.pruneLoadedContainers(mc);
             ContainerPosition dumpChest =
                     fetchDumpEnabled.get() ? whitelist.getDumpChest(mc.level.dimension()) : null;
             java.util.Set<ContainerPosition> excluded =
@@ -603,6 +607,7 @@ public final class LitematicaHelperModule extends BaseModule {
         registerListener(
                 Listener.getPreTick(),
                 () -> {
+                    tickPruneWhitelist();
                     fetchEngine.onPreTick();
                     if (restockRuntime != null) {
                         restockRuntime.onPreTick();
@@ -612,6 +617,7 @@ public final class LitematicaHelperModule extends BaseModule {
         registerListener(
                 Listener.getGameJoinPoint(),
                 () -> {
+                    whitelistPruneCooldown = 0;
                     if (restockRuntime != null) {
                         restockRuntime.onServerJoin();
                     }
@@ -619,6 +625,7 @@ public final class LitematicaHelperModule extends BaseModule {
         registerListener(
                 Listener.getServerLeavePoint(),
                 () -> {
+                    whitelistPruneCooldown = 0;
                     fetchEngine.onLeaveOrWorldSwitch();
                     if (restockRuntime != null) {
                         restockRuntime.onLeaveOrWorldSwitch();
@@ -627,6 +634,7 @@ public final class LitematicaHelperModule extends BaseModule {
         registerListener(
                 Listener.getWorldSwitchPoint(),
                 () -> {
+                    whitelistPruneCooldown = 0;
                     fetchEngine.onLeaveOrWorldSwitch();
                     if (restockRuntime != null) {
                         restockRuntime.onLeaveOrWorldSwitch();
@@ -644,6 +652,18 @@ public final class LitematicaHelperModule extends BaseModule {
         });
     }
 
+    private void tickPruneWhitelist() {
+        if (!isActive()) {
+            return;
+        }
+        if (whitelistPruneCooldown > 0) {
+            whitelistPruneCooldown--;
+            return;
+        }
+        whitelistPruneCooldown = WHITELIST_PRUNE_INTERVAL_TICKS;
+        whitelist.pruneLoadedContainers(Minecraft.getInstance());
+    }
+
     private void onRender3D(Event<Render3D> event) {
         if (!isActive() || !fetchHighlightWhitelist.get()) {
             return;
@@ -658,6 +678,9 @@ public final class LitematicaHelperModule extends BaseModule {
         double radius = fetchEngine.getLockedAnchorPos() != null ? fetchEngine.getLockedRadius() : fetchDefaultRadius.get();
         List<ContainerPosition> positions = whitelist.queryInRadius(mc.level.dimension(), anchor, radius);
         for (ContainerPosition pos : positions) {
+            if (!FetchWhitelistStore.isPresentOrUnloaded(mc.level, pos)) {
+                continue;
+            }
             AABB box = pos.getBoundingBox();
             Vec3 from = new Vec3(box.minX, box.minY, box.minZ);
             Vec3 to = new Vec3(box.maxX, box.maxY, box.maxZ);
@@ -672,7 +695,7 @@ public final class LitematicaHelperModule extends BaseModule {
             }
         }
         ContainerPosition dumpChest = whitelist.getDumpChest(mc.level.dimension());
-        if (dumpChest != null) {
+        if (dumpChest != null && FetchWhitelistStore.isPresentOrUnloaded(mc.level, dumpChest)) {
             AABB dumpBox = dumpChest.getBoundingBox();
             Vec3 from = new Vec3(dumpBox.minX, dumpBox.minY, dumpBox.minZ);
             Vec3 to = new Vec3(dumpBox.maxX, dumpBox.maxY, dumpBox.maxZ);
@@ -684,6 +707,7 @@ public final class LitematicaHelperModule extends BaseModule {
     @Override
     public void onDisableModule() {
         super.onDisableModule();
+        whitelistPruneCooldown = 0;
         if (fetchEngine.isRunning() || fetchEngine.isPausedFull()) {
             fetchEngine.stop("模块已关闭");
         }

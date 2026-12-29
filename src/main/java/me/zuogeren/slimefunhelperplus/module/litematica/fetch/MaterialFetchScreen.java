@@ -231,6 +231,7 @@ public class MaterialFetchScreen extends GenericScreen {
         double previewRadius = mod.getFetchEngine().getLockedAnchorPos() != null
                 ? mod.getFetchEngine().getLockedRadius()
                 : radiusValue;
+        mod.getWhitelist().pruneLoadedContainers(mc);
         ContainerPosition dumpChest =
                 (mod.fetchDumpEnabled.get() && mc.level != null)
                         ? mod.getWhitelist().getDumpChest(mc.level.dimension())

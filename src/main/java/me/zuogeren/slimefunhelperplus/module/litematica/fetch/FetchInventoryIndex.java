@@ -363,6 +363,7 @@ public final class FetchInventoryIndex {
         if (mc == null || mc.level == null || mc.player == null) {
             return new PlanSnapshot(0, 0, 0, 0, List.of(), Map.of(), List.of(), 0);
         }
+        whitelist.pruneLoadedContainers(mc);
         int totalInDim = whitelist.getForDimension(mc.level.dimension()).size();
         List<ContainerPosition> inRadius = whitelist.queryInRadius(mc.level.dimension(), anchorPos, radius);
         int recorded = 0;

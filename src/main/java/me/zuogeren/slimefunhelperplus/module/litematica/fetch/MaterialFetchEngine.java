@@ -347,6 +347,7 @@ public final class MaterialFetchEngine {
         }
         Vec3 anchor = mc.player.position();
         double effectiveRadius = Math.max(0.0D, radius);
+        module.getWhitelist().pruneLoadedContainers(mc);
         List<ContainerPosition> targets = module.getWhitelist().collectUnrecorded(
                 mc.level.dimension(), anchor, effectiveRadius, includeRecorded);
         boolean includedDumpChest = false;

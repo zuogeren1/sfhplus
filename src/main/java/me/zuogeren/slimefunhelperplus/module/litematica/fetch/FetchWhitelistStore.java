@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import me.matl114.hacks.modules.interact.SequencedActionManager;
 import me.matl114.hacks.modules.inv.ChestHistory;
 import me.matl114.utils.Debug;
 import me.matl114.utils.collections.IndexEntry;
@@ -23,6 +24,7 @@ import me.zuogeren.slimefunhelperplus.util.ServerKeyUtils;
 import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -31,8 +33,14 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BarrelBlock;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.DispenserBlock;
+import net.minecraft.world.level.block.HopperBlock;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -219,6 +227,7 @@ public final class FetchWhitelistStore {
         if (mc == null || mc.level == null) {
             return new AddResult(0, 0, 0, 0);
         }
+        pruneLoadedContainers(mc);
         List<IntBox> boxes = SelectionChestFinder.collectWoodenStickSelectionBoxes();
         if (boxes.isEmpty()) {
             ResourceKey<Level> dim = mc.level.dimension();
@@ -350,6 +359,327 @@ public final class FetchWhitelistStore {
         }
         saveToDisk();
         return true;
+    }
+
+    private enum ResolutionKind {
+        FOUND,
+        MISSING,
+        PENDING
+    }
+
+    private record BlockResolution(ResolutionKind kind, @Nullable ContainerPosition pos) {
+        private static final BlockResolution MISSING = new BlockResolution(ResolutionKind.MISSING, null);
+        private static final BlockResolution PENDING = new BlockResolution(ResolutionKind.PENDING, null);
+
+        private static BlockResolution found(ContainerPosition pos) {
+            return new BlockResolution(ResolutionKind.FOUND, pos);
+        }
+
+        private boolean isPending() {
+            return kind == ResolutionKind.PENDING;
+        }
+    }
+
+    /** 与 {@link LitematicaSelectionUtils#collectContainersInBoxes} 保持一致的支持容器方块集合。 */
+    public static boolean isSupportedContainerBlock(@Nullable BlockState state) {
+        if (state == null) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return block instanceof ChestBlock
+                || block instanceof BarrelBlock
+                || block instanceof ShulkerBoxBlock
+                || block instanceof DispenserBlock
+                || block instanceof HopperBlock;
+    }
+
+    /**
+     * 只读存在性校验（供 3D 渲染帧过滤）：仅在目标区块已加载且确认容器已破坏/拆分时返回 {@code false}，
+     * 区块未加载时保守返回 {@code true}。
+     */
+    public static boolean isPresentOrUnloaded(@Nullable Level level, @Nullable ContainerPosition pos) {
+        if (level == null || pos == null) {
+            return false;
+        }
+        if (!level.dimension().equals(pos.world())) {
+            return false;
+        }
+        BlockPos first = pos.getFirst().getPos();
+        if (!pos.isDouble()) {
+            if (!isChunkLoaded(level, first)) {
+                return true;
+            }
+            return isSupportedContainerBlock(level.getBlockState(first));
+        }
+        BlockPos second = pos.getSecond().getPos();
+        if (!isChunkLoaded(level, first) || !isChunkLoaded(level, second)) {
+            return true;
+        }
+        return isConnectedDoubleChest(first, level.getBlockState(first), second, level.getBlockState(second));
+    }
+
+    /**
+     * 判断给定容器位置在当前已加载区块内是否已确认被破坏或形态变化（单双箱合并/拆分）。
+     * 区块未加载或仍处于客户端破坏/放置预测等待服务端确认期间一律保守返回 {@code false}。
+     */
+    public static boolean isConfirmedInvalidInLoadedWorld(
+            @Nullable Level level, @Nullable ContainerPosition pos) {
+        if (level == null || pos == null || !level.dimension().equals(pos.world())) {
+            return false;
+        }
+        BlockPos first = pos.getFirst().getPos();
+        if (!pos.isDouble()) {
+            if (!isChunkLoaded(level, first) || isWaitingBlockAck(first)) {
+                return false;
+            }
+            BlockResolution res = resolveLoadedBlock(level, first);
+            return res.kind() == ResolutionKind.MISSING
+                    || (res.kind() == ResolutionKind.FOUND && !pos.equals(res.pos()));
+        }
+        BlockPos second = pos.getSecond().getPos();
+        if (!isChunkLoaded(level, first) || !isChunkLoaded(level, second)) {
+            return false;
+        }
+        if (isWaitingBlockAck(first) || isWaitingBlockAck(second)) {
+            return false;
+        }
+        return !isConnectedDoubleChest(first, level.getBlockState(first), second, level.getBlockState(second));
+    }
+
+    /**
+     * 核对当前维度下处于已加载区块中的白名单与卸货容器：
+     * <ul>
+     *   <li>容器已被破坏（不再是容器方块）时自动移除，避免残留“未记录”提示与幽灵高亮框；</li>
+     *   <li>单箱与邻箱合并成大箱、或大箱被拆掉一半仅余半边箱子时自动同步为当前真实容器形态；</li>
+     *   <li>未加载区块、跨区块大箱任一半未加载、或尚在等待破坏/放置服务端确认的位置一律保留不误删。</li>
+     * </ul>
+     */
+    public synchronized int pruneLoadedContainers(@Nullable Minecraft mc) {
+        ensureLoaded();
+        if (mc == null || mc.level == null) {
+            return 0;
+        }
+        Level level = mc.level;
+        ResourceKey<Level> dim = level.dimension();
+        String serverKey = currentServerKey();
+        boolean changed = false;
+        int touched = 0;
+
+        Map<ResourceKey<Level>, Set<ContainerPosition>> dimMap = cache.get(serverKey);
+        if (dimMap != null) {
+            Set<ContainerPosition> set = dimMap.get(dim);
+            if (set != null && !set.isEmpty()) {
+                List<ContainerPosition> toRemove = null;
+                List<ContainerPosition> toAdd = null;
+                for (ContainerPosition entry : set) {
+                    if (entry == null || !dim.equals(entry.world())) {
+                        continue;
+                    }
+                    if (!entry.isDouble()) {
+                        BlockPos first = entry.getFirst().getPos();
+                        if (!isChunkLoaded(level, first) || isWaitingBlockAck(first)) {
+                            continue;
+                        }
+                        BlockResolution res = resolveLoadedBlock(level, first);
+                        if (res.kind() == ResolutionKind.MISSING) {
+                            if (toRemove == null) {
+                                toRemove = new ArrayList<>();
+                            }
+                            toRemove.add(entry);
+                        } else if (res.kind() == ResolutionKind.FOUND && !entry.equals(res.pos())) {
+                            if (toRemove == null) {
+                                toRemove = new ArrayList<>();
+                            }
+                            if (toAdd == null) {
+                                toAdd = new ArrayList<>();
+                            }
+                            toRemove.add(entry);
+                            toAdd.add(res.pos());
+                        }
+                    } else {
+                        BlockPos first = entry.getFirst().getPos();
+                        BlockPos second = entry.getSecond().getPos();
+                        if (!isChunkLoaded(level, first) || !isChunkLoaded(level, second)) {
+                            continue;
+                        }
+                        if (isWaitingBlockAck(first) || isWaitingBlockAck(second)) {
+                            continue;
+                        }
+                        BlockState s1 = level.getBlockState(first);
+                        BlockState s2 = level.getBlockState(second);
+                        if (isConnectedDoubleChest(first, s1, second, s2)) {
+                            continue;
+                        }
+                        // 大箱拆裂或破坏时，仅保留仍为箱子且状态稳定的半边，防止原箱拆除后改放漏斗等方块误留名单
+                        BlockResolution r1 = (s1.getBlock() instanceof ChestBlock)
+                                ? resolveLoadedBlock(level, first)
+                                : null;
+                        BlockResolution r2 = (s2.getBlock() instanceof ChestBlock)
+                                ? resolveLoadedBlock(level, second)
+                                : null;
+                        if ((r1 != null && r1.isPending()) || (r2 != null && r2.isPending())) {
+                            continue;
+                        }
+                        if (toRemove == null) {
+                            toRemove = new ArrayList<>();
+                        }
+                        toRemove.add(entry);
+                        if (r1 != null && r1.kind() == ResolutionKind.FOUND) {
+                            if (toAdd == null) {
+                                toAdd = new ArrayList<>();
+                            }
+                            toAdd.add(r1.pos());
+                        }
+                        if (r2 != null && r2.kind() == ResolutionKind.FOUND) {
+                            if (toAdd == null) {
+                                toAdd = new ArrayList<>();
+                            }
+                            toAdd.add(r2.pos());
+                        }
+                    }
+                }
+                if (toRemove != null && !toRemove.isEmpty()) {
+                    for (ContainerPosition dead : toRemove) {
+                        if (set.remove(dead)) {
+                            touched++;
+                            changed = true;
+                        }
+                    }
+                }
+                if (toAdd != null && !toAdd.isEmpty()) {
+                    for (ContainerPosition replacement : toAdd) {
+                        if (replacement == null) {
+                            continue;
+                        }
+                        if (replacement.isDouble()) {
+                            set.remove(ContainerPosition.ofPosition(replacement.getFirst()));
+                            set.remove(ContainerPosition.ofPosition(replacement.getSecond()));
+                        }
+                        if (set.add(replacement)) {
+                            changed = true;
+                        }
+                    }
+                }
+                if (set.isEmpty()) {
+                    dimMap.remove(dim);
+                    if (dimMap.isEmpty()) {
+                        cache.remove(serverKey);
+                    }
+                }
+            }
+        }
+
+        Map<ResourceKey<Level>, ContainerPosition> dumpDimMap = dumpCache.get(serverKey);
+        if (dumpDimMap != null) {
+            ContainerPosition dump = dumpDimMap.get(dim);
+            if (dump != null && dim.equals(dump.world())) {
+                if (!dump.isDouble()) {
+                    BlockPos first = dump.getFirst().getPos();
+                    if (isChunkLoaded(level, first) && !isWaitingBlockAck(first)) {
+                        BlockResolution res = resolveLoadedBlock(level, first);
+                        if (res.kind() == ResolutionKind.MISSING) {
+                            dumpDimMap.remove(dim);
+                            changed = true;
+                            touched++;
+                        } else if (res.kind() == ResolutionKind.FOUND && !dump.equals(res.pos())) {
+                            dumpDimMap.put(dim, res.pos());
+                            changed = true;
+                            touched++;
+                        }
+                    }
+                } else {
+                    BlockPos first = dump.getFirst().getPos();
+                    BlockPos second = dump.getSecond().getPos();
+                    if (isChunkLoaded(level, first)
+                            && isChunkLoaded(level, second)
+                            && !isWaitingBlockAck(first)
+                            && !isWaitingBlockAck(second)) {
+                        BlockState s1 = level.getBlockState(first);
+                        BlockState s2 = level.getBlockState(second);
+                        if (!isConnectedDoubleChest(first, s1, second, s2)) {
+                            BlockResolution r1 = (s1.getBlock() instanceof ChestBlock)
+                                    ? resolveLoadedBlock(level, first)
+                                    : null;
+                            BlockResolution r2 = (s2.getBlock() instanceof ChestBlock)
+                                    ? resolveLoadedBlock(level, second)
+                                    : null;
+                            if ((r1 == null || !r1.isPending()) && (r2 == null || !r2.isPending())) {
+                                ContainerPosition surviving = null;
+                                if (r1 != null && r1.kind() == ResolutionKind.FOUND) {
+                                    surviving = r1.pos();
+                                } else if (r2 != null && r2.kind() == ResolutionKind.FOUND) {
+                                    surviving = r2.pos();
+                                }
+                                if (surviving != null) {
+                                    dumpDimMap.put(dim, surviving);
+                                } else {
+                                    dumpDimMap.remove(dim);
+                                }
+                                changed = true;
+                                touched++;
+                            }
+                        }
+                    }
+                }
+                if (dumpDimMap.isEmpty()) {
+                    dumpCache.remove(serverKey);
+                }
+            }
+        }
+
+        if (changed) {
+            saveToDisk();
+        }
+        return touched;
+    }
+
+    private static boolean isChunkLoaded(Level level, BlockPos pos) {
+        return level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
+    private static boolean isWaitingBlockAck(BlockPos pos) {
+        SequencedActionManager manager = SequencedActionManager.INSTANCE;
+        return manager != null
+                && (manager.isWaitingBlockBreakResponse(pos) || manager.isWaitingBlockPlaceResponse(pos));
+    }
+
+    private static boolean isConnectedDoubleChest(
+            BlockPos first, BlockState s1, BlockPos second, BlockState s2) {
+        if (!(s1.getBlock() instanceof ChestBlock) || !(s2.getBlock() instanceof ChestBlock)) {
+            return false;
+        }
+        if (!s1.hasProperty(ChestBlock.TYPE) || !s2.hasProperty(ChestBlock.TYPE)) {
+            return false;
+        }
+        if (s1.getValue(ChestBlock.TYPE) == ChestType.SINGLE
+                || s2.getValue(ChestBlock.TYPE) == ChestType.SINGLE) {
+            return false;
+        }
+        Direction dir1 = ChestBlock.getConnectedDirection(s1);
+        Direction dir2 = ChestBlock.getConnectedDirection(s2);
+        return first.relative(dir1).equals(second) && second.relative(dir2).equals(first);
+    }
+
+    private static BlockResolution resolveLoadedBlock(Level level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (!isSupportedContainerBlock(state)) {
+            return BlockResolution.MISSING;
+        }
+        if (state.getBlock() instanceof ChestBlock
+                && state.hasProperty(ChestBlock.TYPE)
+                && state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
+            BlockPos other = pos.relative(ChestBlock.getConnectedDirection(state));
+            if (!isChunkLoaded(level, other) || isWaitingBlockAck(other)) {
+                return BlockResolution.PENDING;
+            }
+            BlockState otherState = level.getBlockState(other);
+            if (isConnectedDoubleChest(pos, state, other, otherState)) {
+                return BlockResolution.found(ContainerPosition.ofDouble(level, pos, other));
+            }
+            // 双箱另一半处于同步过渡态时暂不误删，等待下一次刷新再判
+            return BlockResolution.PENDING;
+        }
+        return BlockResolution.found(ContainerPosition.ofSingle(level, pos));
     }
 
     public int countUnrecorded(

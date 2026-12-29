@@ -164,6 +164,7 @@ public final class SelectionContainerScanner {
             return false;
         }
 
+        runtime.getCache().pruneLoadedContainers(mc);
         boolean rescan = module.restockRescanCachedContainers.get();
         List<ContainerPosition> targets =
                 SelectionChestFinder.collectScanTargets(mc, runtime.getCache(), boxes, rescan);
