@@ -30,9 +30,9 @@ import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryInde
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchTravelMode;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchWhitelistStore;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.LitematicaHelperCommand;
-import me.zuogeren.slimefunhelperplus.module.litematica.fetch.MaterialFetchEngine;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.QuickShulkerMode;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.WarehouseCraftPlanner;
+import me.zuogeren.slimefunhelperplus.module.litematica.fetch.engine.MaterialFetchEngine;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.RestockRuntime;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.ScanTravelMode;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialBuyScreen;

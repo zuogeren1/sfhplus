@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import me.matl114.hacks.modules.inv.ChestHistory;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.module.litematica.fetch.engine.MaterialFetchEngine;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi.MissingItemNeed;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;

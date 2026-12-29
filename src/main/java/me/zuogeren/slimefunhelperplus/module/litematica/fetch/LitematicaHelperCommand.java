@@ -1,6 +1,7 @@
 package me.zuogeren.slimefunhelperplus.module.litematica.fetch;
 
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
+import me.zuogeren.slimefunhelperplus.module.litematica.fetch.engine.MaterialFetchEngine;
 
 import java.util.stream.Stream;
 import me.matl114.utils.Debug;
