@@ -80,7 +80,7 @@ public final class MaterialFetchEngine {
         final String cacheKey;
         final ItemStack sample;
         final String displayName;
-        final int requested;
+        int requested;
         int remaining;
         int collected;
 
@@ -152,10 +152,22 @@ public final class MaterialFetchEngine {
         UNPACK_RETURN_OPEN_WAIT,
         UNPACK_RETURN_DEPOSIT,
         UNPACK_RETURN_CLOSE_SYNC,
+        STASH_BARITONE_APPROACH,
+        STASH_ROUTE_APPROACH,
+        STASH_OPEN_WAIT,
+        STASH_DEPOSIT_ITEMS,
+        STASH_CLOSE_WAIT,
+        RESTORE_BARITONE_APPROACH,
+        RESTORE_ROUTE_APPROACH,
+        RESTORE_OPEN_WAIT,
+        RESTORE_TAKE_ITEMS,
+        RESTORE_CLOSE_WAIT,
         RETURN_HOME_BARITONE,
         RETURN_HOME_ROUTE,
         PAUSED_FULL
     }
+
+    private record StashedSlotRecord(int originalInvSlot, int dumpChestSlot, ItemStack expectedStack) {}
 
     private final Minecraft mc = Minecraft.getInstance();
     private final LitematicaHelperModule module;
@@ -219,17 +231,31 @@ public final class MaterialFetchEngine {
     private boolean extractReturnToPack;
     private int craftPackRetriesForStep;
     private int extractZeroMoveRetriesForStep;
-    private boolean craftingDoneDumpAttempted;
+    private boolean finalDumpAttempted;
     private boolean returnedHomeForCraftTable;
     private boolean returnHomeForCraftTable;
     private final Set<String> exhaustedExtractSlots = new HashSet<>();
     private final Set<String> exhaustedPrepExtractSlots = new HashSet<>();
     private final Set<Integer> exhaustedPartialPackSlots = new HashSet<>();
 
-    // 二期：指定卸货容器
+    // 二期：指定卸货容器与任务前后暂存/还原原背包
     @Nullable
     private ContainerPosition dumpTargetPos;
+    private boolean dumpAllowPartial;
+    private boolean emergencyDumpAttempted;
     private int dumpMovedCount;
+    @Nullable
+    private ContainerPosition stashDumpPos;
+    private final List<StashedSlotRecord> stashedSlots = new ArrayList<>();
+    private final List<StashedSlotRecord> pendingRestoreSlots = new ArrayList<>();
+    private int stashedItemCount;
+    private int restoredItemCount;
+    private int stashOverflowToDumpCount;
+    private int stashUnrestoredCount;
+    private boolean stashRestoreAttempted;
+    private boolean finalPackingMode;
+    private boolean finalPackBlocked;
+    private int finalPackAttempts;
 
     @Nullable
     private ContainerPosition currentTarget;
@@ -261,6 +287,7 @@ public final class MaterialFetchEngine {
     private int shulkerCountBeforeBreak;
     private boolean sawDroppedShulkerEntity;
     private int packMovedInCurrentBox;
+    private int consecutiveZeroMovePartialPacks;
     private int packClosePendingTicks;
 
     // 箱内潜影盒借出拆取精确数量再放回原箱子状态
@@ -506,7 +533,21 @@ public final class MaterialFetchEngine {
         this.extractReturnToPack = false;
         this.craftPackRetriesForStep = 0;
         this.extractZeroMoveRetriesForStep = 0;
-        this.craftingDoneDumpAttempted = false;
+        this.finalDumpAttempted = false;
+        this.dumpAllowPartial = false;
+        this.emergencyDumpAttempted = false;
+        this.consecutiveZeroMovePartialPacks = 0;
+        this.stashDumpPos = null;
+        this.stashedSlots.clear();
+        this.pendingRestoreSlots.clear();
+        this.stashedItemCount = 0;
+        this.restoredItemCount = 0;
+        this.stashOverflowToDumpCount = 0;
+        this.stashUnrestoredCount = 0;
+        this.stashRestoreAttempted = false;
+        this.finalPackingMode = false;
+        this.finalPackBlocked = false;
+        this.finalPackAttempts = 0;
         this.pendingCraftSteps.clear();
         this.pendingCraftSteps.addAll(nextSteps);
         this.hadMissingOnStart = hasMissing;
@@ -520,6 +561,14 @@ public final class MaterialFetchEngine {
         this.totalCollectedItems = 0;
         this.totalCraftedItems = 0;
         this.phase = (nextGoals.isEmpty() && nextPrepGoals.isEmpty()) ? Phase.CRAFT_START : Phase.PICK_NEXT;
+        if (module.fetchStashInventoryInDump.get()) {
+            ContainerPosition dumpPos = module.getWhitelist().getDumpChest(mc.level.dimension());
+            if (dumpPos == null || !SelectionChestFinder.isValidOpenableContainer(mc, dumpPos)) {
+                Debug.chat("§e[LitematicaHelper] 已开启「开始前暂存背包到卸货箱」，但当前维度未设置可用卸货容器，本次跳过暂存");
+            } else if (hasAnyItemInMainInv()) {
+                beginStashInventoryToDump(dumpPos);
+            }
+        }
         int prepEmptyBoxCount = 0;
         int prepMaterialTypes = 0;
         for (ActiveGoal pg : nextPrepGoals.values()) {
@@ -559,6 +608,14 @@ public final class MaterialFetchEngine {
         this.extractReturnToPack = false;
         this.craftPackRetriesForStep = 0;
         this.extractZeroMoveRetriesForStep = 0;
+        this.finalDumpAttempted = false;
+        this.dumpAllowPartial = false;
+        this.emergencyDumpAttempted = false;
+        this.consecutiveZeroMovePartialPacks = 0;
+        this.stashRestoreAttempted = false;
+        this.finalPackingMode = false;
+        this.finalPackBlocked = false;
+        this.finalPackAttempts = 0;
         this.returnedHomeForCraftTable = false;
         this.returnHomeForCraftTable = false;
         this.exhaustedExtractSlots.clear();
@@ -584,11 +641,20 @@ public final class MaterialFetchEngine {
         quickShulker.recoverIfOpenFailed(mc);
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
         boolean wasRunning = isRunning() || mode == Mode.PAUSED_FULL;
+        int remainingStashCount = stashedSlots.size();
+        String stashPosText = stashDumpPos != null
+                ? stashDumpPos.getFirst().getPos().toShortString()
+                : "";
         clearAllState();
         if (wasRunning && reason != null && !reason.isBlank()) {
             progressBar.finish("§e[LitematicaHelper] " + reason);
         } else if (wasRunning) {
             progressBar.finish("§e[LitematicaHelper] 任务已停止");
+        }
+        if (wasRunning && remainingStashCount > 0) {
+            Debug.chat(String.format(
+                    "§e[LitematicaHelper] 提醒：你原有 %d 格背包物品仍暂存在卸货容器（%s）中，请记得自行取回",
+                    remainingStashCount, stashPosText));
         }
     }
 
@@ -712,6 +778,16 @@ public final class MaterialFetchEngine {
             case UNPACK_RETURN_OPEN_WAIT -> tickUnpackReturnOpenWait();
             case UNPACK_RETURN_DEPOSIT -> tickUnpackReturnDeposit();
             case UNPACK_RETURN_CLOSE_SYNC -> tickUnpackReturnCloseSync();
+            case STASH_BARITONE_APPROACH -> tickStashBaritoneApproach();
+            case STASH_ROUTE_APPROACH -> tickStashRouteApproach();
+            case STASH_OPEN_WAIT -> tickStashOpenWait();
+            case STASH_DEPOSIT_ITEMS -> tickStashDepositItems();
+            case STASH_CLOSE_WAIT -> tickStashCloseWait();
+            case RESTORE_BARITONE_APPROACH -> tickRestoreBaritoneApproach();
+            case RESTORE_ROUTE_APPROACH -> tickRestoreRouteApproach();
+            case RESTORE_OPEN_WAIT -> tickRestoreOpenWait();
+            case RESTORE_TAKE_ITEMS -> tickRestoreTakeItems();
+            case RESTORE_CLOSE_WAIT -> tickRestoreCloseWait();
             case RETURN_HOME_BARITONE -> tickReturnHomeBaritone();
             case RETURN_HOME_ROUTE -> tickReturnHomeRoute();
             case IDLE, PAUSED_FULL -> {}
@@ -742,7 +818,13 @@ public final class MaterialFetchEngine {
                     UNPACK_CLOSE_WAIT,
                     UNPACK_RETURN_OPEN_WAIT,
                     UNPACK_RETURN_DEPOSIT,
-                    UNPACK_RETURN_CLOSE_SYNC -> true;
+                    UNPACK_RETURN_CLOSE_SYNC,
+                    STASH_OPEN_WAIT,
+                    STASH_DEPOSIT_ITEMS,
+                    STASH_CLOSE_WAIT,
+                    RESTORE_OPEN_WAIT,
+                    RESTORE_TAKE_ITEMS,
+                    RESTORE_CLOSE_WAIT -> true;
             default -> false;
         };
     }
@@ -791,9 +873,12 @@ public final class MaterialFetchEngine {
             }
             ContainerPosition nextPrepChest = findBestNextChest();
             if (nextPrepChest == null) {
+                boolean wasEmptyBoxOnly = isPrepGoalsEmptyShulkerOnly();
                 prepGoals.clear();
                 packAfterPrepGoals = false;
-                shulkerCraftBlockedInTask = true;
+                if (!wasEmptyBoxOnly) {
+                    shulkerCraftBlockedInTask = true;
+                }
                 phase = Phase.PACK_START;
                 return;
             }
@@ -809,7 +894,7 @@ public final class MaterialFetchEngine {
                 phase = Phase.CRAFT_START;
                 return;
             }
-            beginReturnHome();
+            finishFetchingOrFinalDump(false);
             return;
         }
         if (packNeededAfterWithdraw) {
@@ -844,7 +929,7 @@ public final class MaterialFetchEngine {
                 phase = Phase.CRAFT_START;
                 return;
             }
-            beginReturnHome();
+            finishFetchingOrFinalDump(false);
             return;
         }
         if (!beginMoveToContainer(nextChest, "取货")) {
@@ -860,11 +945,9 @@ public final class MaterialFetchEngine {
             return null;
         }
         Set<ContainerPosition> excluded = new HashSet<>(depletedOrFailed);
-        if (module.fetchDumpEnabled.get()) {
-            ContainerPosition dumpPos = module.getWhitelist().getDumpChest(mc.level.dimension());
-            if (dumpPos != null) {
-                excluded.add(dumpPos);
-            }
+        ContainerPosition dumpPos = getExcludedDumpChest();
+        if (dumpPos != null) {
+            excluded.add(dumpPos);
         }
         Map<String, ItemStock> index = FetchInventoryIndex.buildStockIndex(
                 mc,
@@ -1113,6 +1196,12 @@ public final class MaterialFetchEngine {
         }
         if (clicked > 0) {
             actionCooldown = module.fetchClickDelayTicks.get();
+            if (packAfterPrepGoals && !hasRemainingPrepGoals()) {
+                // 按需备盒目标已取足，立刻关箱回装箱阶段，避免多等一拍把仍有余量的仓库箱误标耗尽
+                packClosePendingTicks = 1;
+                phase = Phase.CLOSE_SYNC;
+                return;
+            }
             if (!packAfterPrepGoals
                     && module.fetchAutoPackEmptyShulker.get()
                     && countEmptyMainSlots() <= module.fetchReserveEmptySlots.get()
@@ -1122,8 +1211,8 @@ public final class MaterialFetchEngine {
             }
             return;
         }
-        // 仅当箱内已无任何需要物品时才标记穷尽；若仅因背包已满装不下，保留该箱供装箱或恢复后继续取货
-        if (clicked == 0) {
+        // 仅当箱内已无任何需要物品时才标记穷尽；若仅因背包已满装不下或按需备盒已满足，保留该箱供后续取货
+        if (clicked == 0 && (!packAfterPrepGoals || hasRemainingPrepGoals())) {
             depletedOrFailed.add(currentTarget);
         } else if (clicked < 0 && !packAfterPrepGoals) {
             packNeededAfterWithdraw = true;
@@ -1290,14 +1379,28 @@ public final class MaterialFetchEngine {
     // ==================== 空潜影盒自动装箱 ====================
 
     private void tickPackStart() {
-        int packBoxSlot = findUsableEmptyShulkerSlot();
-        boolean isPartialBox = false;
+        // 优先续装背包里已有同类或尚未装满的本次收集盒，避免把材料分散到多个半空潜影盒
+        int packBoxSlot = consecutiveZeroMovePartialPacks < 2
+                ? findBestPartiallyFilledCollectedShulkerSlot()
+                : -1;
+        boolean isPartialBox = packBoxSlot >= 0;
         if (packBoxSlot < 0) {
-            // 无空盒时优先复用本次已装箱且仍有空余格位的潜影盒（仅限纯收集材料盒，绝不碰玩家私人物品盒）
-            packBoxSlot = findPartiallyFilledCollectedShulkerSlot();
-            isPartialBox = packBoxSlot >= 0;
+            packBoxSlot = findUsableEmptyShulkerSlot();
+            isPartialBox = false;
         }
         if (packBoxSlot < 0) {
+            // 满包且无可用盒时若开启了自动卸货，先卸走现有收集盒腾出 1 个空位，便于后续按需去仓库取空盒
+            if (!emergencyDumpAttempted
+                    && countEmptyMainSlots() == 0
+                    && module.fetchDumpEnabled.get()
+                    && hasPackedShulkerToDump(false)) {
+                ContainerPosition dumpPos = module.getWhitelist().getDumpChest(mc.level.dimension());
+                if (dumpPos != null && SelectionChestFinder.isValidOpenableContainer(mc, dumpPos)) {
+                    emergencyDumpAttempted = true;
+                    beginDumpToChest(dumpPos, true);
+                    return;
+                }
+            }
             // 若尚未预备专用合盒原料，优先去仓库寻找已有空潜影盒，避免无谓消耗背包里的箱子/木料/潜影壳
             if (shulkerPrepReserved.isEmpty()
                     && module.fetchAutoFindShulkerMaterials.get()
@@ -1318,6 +1421,13 @@ public final class MaterialFetchEngine {
                 return;
             }
             if (tryAutoFindShulkerMaterialsForPack()) {
+                return;
+            }
+            if (finalPackingMode) {
+                finalPackBlocked = true;
+                finalPackingMode = false;
+                Debug.chat("§e[LitematicaHelper] 备货已完成，但无可用潜影盒，剩余散装材料保留在背包");
+                resumePostPackPhase();
                 return;
             }
             pauseDueToFullInventory(
@@ -1347,6 +1457,13 @@ public final class MaterialFetchEngine {
         packUsingQuickShulker = false;
         BlockHitResult hit = ShulkerBoxUtils.findPlacementTarget(mc, badPlacePositions);
         if (hit == null) {
+            if (finalPackingMode) {
+                finalPackBlocked = true;
+                finalPackingMode = false;
+                Debug.chat("§e[LitematicaHelper] 备货已完成，但附近无可放盒空间，剩余散装材料保留在背包");
+                resumePostPackPhase();
+                return;
+            }
             pauseDueToFullInventory("附近找不到可放置潜影盒的空间，请换个宽敞位置后继续");
             return;
         }
@@ -1379,8 +1496,14 @@ public final class MaterialFetchEngine {
             int boxSlot = packTargetSlot;
             boolean isPartial = packTargetIsPartial;
             if (boxSlot < 0 || boxSlot >= 36) {
-                boxSlot = findUsableEmptyShulkerSlot();
-                isPartial = false;
+                boxSlot = consecutiveZeroMovePartialPacks < 2
+                        ? findBestPartiallyFilledCollectedShulkerSlot()
+                        : -1;
+                isPartial = boxSlot >= 0;
+                if (boxSlot < 0) {
+                    boxSlot = findUsableEmptyShulkerSlot();
+                    isPartial = false;
+                }
             }
             if (boxSlot < 0) {
                 phase = Phase.PACK_START;
@@ -1388,6 +1511,13 @@ public final class MaterialFetchEngine {
             }
             BlockHitResult hit = ShulkerBoxUtils.findPlacementTarget(mc, badPlacePositions);
             if (hit == null) {
+                if (finalPackingMode) {
+                    finalPackBlocked = true;
+                    finalPackingMode = false;
+                    Debug.chat("§e[LitematicaHelper] 备货已完成，但快捷开盒未响应且附近无可放盒空间，剩余散装材料保留在背包");
+                    resumePostPackPhase();
+                    return;
+                }
                 pauseDueToFullInventory("快捷开盒未响应且附近无可放盒空间");
                 return;
             }
@@ -1458,10 +1588,22 @@ public final class MaterialFetchEngine {
         Set<String> deferKeys = (craftingReturnAfterPack && activeCraftStep != null)
                 ? collectStepIngredientKeys(activeCraftStep)
                 : Set.of();
-        int passes = deferKeys.isEmpty() ? 1 : 2;
-        for (int pass = 0; pass < passes; pass++) {
-            if (pass == 1 && packMovedInCurrentBox > 0) {
+        Set<String> existingInBoxKeys = collectTopContainerItemKeys(menu, topSize);
+        // 先优先移入盒内已有的同类材料（聚合不分散），再填充同盒剩余空位，最后在无其他可移物品时才碰当前合成步原料
+        boolean[] passAllowDefer = deferKeys.isEmpty()
+                ? new boolean[] {false, false}
+                : new boolean[] {false, false, true, true};
+        boolean[] passOnlyMatching = deferKeys.isEmpty()
+                ? new boolean[] {true, false}
+                : new boolean[] {true, false, true, false};
+        for (int pass = 0; pass < passAllowDefer.length; pass++) {
+            boolean allowDefer = passAllowDefer[pass];
+            boolean onlyMatching = passOnlyMatching[pass];
+            if (allowDefer && packMovedInCurrentBox > 0) {
                 break;
+            }
+            if (onlyMatching && existingInBoxKeys.isEmpty()) {
+                continue;
             }
             for (int slotIdx = topSize; slotIdx < menu.slots.size(); slotIdx++) {
                 ItemStack stack = menu.getSlot(slotIdx).getItem();
@@ -1472,7 +1614,10 @@ public final class MaterialFetchEngine {
                 if (!collectedItemKeys.contains(key)) {
                     continue;
                 }
-                if (pass == 0 && deferKeys.contains(key)) {
+                if (!allowDefer && deferKeys.contains(key)) {
+                    continue;
+                }
+                if (onlyMatching && !existingInBoxKeys.contains(key)) {
                     continue;
                 }
                 int reserved = shulkerPrepReserved.getOrDefault(key, 0);
@@ -1491,6 +1636,21 @@ public final class MaterialFetchEngine {
         }
         packClosePendingTicks = 1;
         phase = Phase.PACK_CLOSE_WAIT;
+    }
+
+    private static Set<String> collectTopContainerItemKeys(AbstractContainerMenu menu, int topSize) {
+        Set<String> keys = new HashSet<>();
+        int limit = Math.min(topSize, menu.slots.size());
+        for (int i = 0; i < limit; i++) {
+            ItemStack st = menu.getSlot(i).getItem();
+            if (st != null && !st.isEmpty()) {
+                String k = ItemMatchUtils.toCacheKey(st);
+                if (!k.isEmpty()) {
+                    keys.add(k);
+                }
+            }
+        }
+        return keys;
     }
 
     private void tickPackCloseWait() {
@@ -1513,12 +1673,18 @@ public final class MaterialFetchEngine {
             if (!packTargetIsPartial) {
                 packedShulkerCount++;
             }
+            consecutiveZeroMovePartialPacks = 0;
+            emergencyDumpAttempted = false;
             exhaustedExtractSlots.clear();
             exhaustedPrepExtractSlots.clear();
             exhaustedPartialPackSlots.clear();
             updateProgress(packTargetIsPartial
                     ? "§b[LitematicaHelper] §d已续装收集盒 §7(共 " + packedShulkerCount + " 盒)"
                     : "§b[LitematicaHelper] §d已装箱 §a" + packedShulkerCount + " §d盒");
+        } else if (packTargetIsPartial) {
+            consecutiveZeroMovePartialPacks++;
+        } else if (finalPackingMode) {
+            finalPackBlocked = true;
         }
         if (packUsingQuickShulker) {
             packUsingQuickShulker = false;
@@ -1528,6 +1694,14 @@ public final class MaterialFetchEngine {
                     packTargetSlot = -1;
                     packTargetIsPartial = false;
                     phase = Phase.PACK_START;
+                    return;
+                }
+                if (finalPackingMode) {
+                    finalPackBlocked = true;
+                    finalPackingMode = false;
+                    packTargetSlot = -1;
+                    packTargetIsPartial = false;
+                    continueAfterPackOrDump();
                     return;
                 }
                 if (countEmptyMainSlots() <= module.fetchReserveEmptySlots.get()) {
@@ -1645,10 +1819,11 @@ public final class MaterialFetchEngine {
     }
 
     private void proceedToDumpOrResume() {
-        if (module.fetchDumpEnabled.get() && hasPackedShulkerToDump()) {
+        // 收集途中仅在盒子已装满 27 格时才送入卸货容器，未满收集盒留在背包继续续装，避免半空盒分散占格
+        if (module.fetchDumpEnabled.get() && hasPackedShulkerToDump(true)) {
             ContainerPosition dumpPos = module.getWhitelist().getDumpChest(mc.level.dimension());
             if (dumpPos != null && SelectionChestFinder.isValidOpenableContainer(mc, dumpPos)) {
-                beginDumpToChest(dumpPos);
+                beginDumpToChest(dumpPos, false);
                 return;
             }
         }
@@ -1718,11 +1893,37 @@ public final class MaterialFetchEngine {
         return -1;
     }
 
-    private int findPartiallyFilledCollectedShulkerSlot() {
+    /**
+     * 在背包中寻找最适合续装的已存收集盒（仅限纯收集材料盒，绝不碰玩家私人物品盒）：
+     * 优先选择已存有当前待装箱同类材料的盒子（同类里优先含未满堆叠、已用格数更高的盒），
+     * 其次选择已用格数最高且仍有空余格位的未满收集盒，尽量把单盒装满到 27/27 再开新盒。
+     */
+    private int findBestPartiallyFilledCollectedShulkerSlot() {
         if (mc.player == null || collectedItemKeys.isEmpty()) {
             return -1;
         }
+        Set<String> deferKeys = (craftingReturnAfterPack && activeCraftStep != null)
+                ? collectStepIngredientKeys(activeCraftStep)
+                : Set.of();
+        List<ItemStack> packableStacks = collectPackableStacksInMainInv(deferKeys);
+        if (packableStacks.isEmpty()) {
+            return -1;
+        }
+        Set<String> packableKeys = new HashSet<>();
+        for (ItemStack ps : packableStacks) {
+            String k = ItemMatchUtils.toCacheKey(ps);
+            if (!k.isEmpty()) {
+                packableKeys.add(k);
+            }
+        }
+
         Inventory inv = mc.player.getInventory();
+        int bestSlot = -1;
+        boolean bestHasSameType = false;
+        boolean bestHasIncompleteMatch = false;
+        int bestUsedSlots = -1;
+        int bestSameItemSlots = -1;
+
         for (int i = 0; i < 36; i++) {
             if (exhaustedPartialPackSlots.contains(i)) {
                 continue;
@@ -1732,38 +1933,92 @@ public final class MaterialFetchEngine {
                 continue;
             }
             List<ItemStack> contents = ShulkerBoxUtils.readShulkerContents(st);
-            if (contents.size() < 27) {
-                return i;
-            }
+            int usedSlots = contents.size();
+            boolean hasEmptySlot = usedSlots < 27;
+            int sameItemSlots = 0;
+            boolean hasIncompleteMatch = false;
             for (ItemStack inside : contents) {
-                if (inside != null
-                        && !inside.isEmpty()
-                        && inside.getCount() < inside.getMaxStackSize()
-                        && hasPackableItemMatching(inside)) {
-                    return i;
+                if (inside == null || inside.isEmpty()) {
+                    continue;
+                }
+                String ik = ItemMatchUtils.toCacheKey(inside);
+                if (packableKeys.contains(ik)) {
+                    sameItemSlots++;
+                    if (inside.getCount() < inside.getMaxStackSize()
+                            && matchesAnyStack(packableStacks, inside)) {
+                        hasIncompleteMatch = true;
+                    }
+                }
+            }
+            if (!hasEmptySlot && !hasIncompleteMatch) {
+                continue;
+            }
+            boolean hasSameType = sameItemSlots > 0;
+            if (bestSlot < 0
+                    || (hasSameType != bestHasSameType && hasSameType)
+                    || (hasSameType == bestHasSameType
+                            && hasIncompleteMatch != bestHasIncompleteMatch
+                            && hasIncompleteMatch)
+                    || (hasSameType == bestHasSameType
+                            && hasIncompleteMatch == bestHasIncompleteMatch
+                            && (usedSlots > bestUsedSlots
+                                    || (usedSlots == bestUsedSlots && sameItemSlots > bestSameItemSlots)))) {
+                bestSlot = i;
+                bestHasSameType = hasSameType;
+                bestHasIncompleteMatch = hasIncompleteMatch;
+                bestUsedSlots = usedSlots;
+                bestSameItemSlots = sameItemSlots;
+            }
+        }
+        return bestSlot;
+    }
+
+    private List<ItemStack> collectPackableStacksInMainInv(Set<String> deferKeys) {
+        if (mc.player == null || collectedItemKeys.isEmpty()) {
+            return List.of();
+        }
+        Inventory inv = mc.player.getInventory();
+        Map<String, Integer> totals = new HashMap<>();
+        for (int i = 0; i < 36; i++) {
+            ItemStack st = inv.getItem(i);
+            if (!st.isEmpty() && !ShulkerBoxUtils.isShulkerBox(st)) {
+                String k = ItemMatchUtils.toCacheKey(st);
+                if (collectedItemKeys.contains(k)) {
+                    totals.merge(k, st.getCount(), Integer::sum);
                 }
             }
         }
-        return -1;
-    }
-
-    private boolean hasPackableItemMatching(ItemStack sample) {
-        if (mc.player == null || sample == null || sample.isEmpty()) {
-            return false;
+        if (totals.isEmpty()) {
+            return List.of();
         }
-        String key = ItemMatchUtils.toCacheKey(sample);
-        if (!collectedItemKeys.contains(key)) {
-            return false;
-        }
-        int reserved = shulkerPrepReserved.getOrDefault(key, 0);
-        int total = countMainInvByKey(key);
-        Inventory inv = mc.player.getInventory();
+        List<ItemStack> primary = new ArrayList<>();
+        List<ItemStack> deferred = new ArrayList<>();
         for (int i = 0; i < 36; i++) {
             ItemStack st = inv.getItem(i);
-            if (!st.isEmpty()
-                    && !ShulkerBoxUtils.isShulkerBox(st)
-                    && ItemStack.isSameItemSameComponents(st, sample)
-                    && total - st.getCount() >= reserved) {
+            if (st.isEmpty() || ShulkerBoxUtils.isShulkerBox(st)) {
+                continue;
+            }
+            String key = ItemMatchUtils.toCacheKey(st);
+            Integer total = totals.get(key);
+            if (total == null) {
+                continue;
+            }
+            int reserved = shulkerPrepReserved.getOrDefault(key, 0);
+            if (total - st.getCount() < reserved) {
+                continue;
+            }
+            if (deferKeys.contains(key)) {
+                deferred.add(st);
+            } else {
+                primary.add(st);
+            }
+        }
+        return primary.isEmpty() ? deferred : primary;
+    }
+
+    private static boolean matchesAnyStack(List<ItemStack> candidates, ItemStack target) {
+        for (ItemStack c : candidates) {
+            if (ItemStack.isSameItemSameComponents(c, target)) {
                 return true;
             }
         }
@@ -1826,8 +2081,7 @@ public final class MaterialFetchEngine {
                 || countEmptyMainSlots() < 1) {
             return false;
         }
-        ContainerPosition dumpPos =
-                module.fetchDumpEnabled.get() ? module.getWhitelist().getDumpChest(mc.level.dimension()) : null;
+        ContainerPosition dumpPos = getExcludedDumpChest();
         List<ContainerPosition> candidates =
                 module.getWhitelist().queryInRadius(mc.level.dimension(), lockedAnchorPos, lockedRadius);
         List<WarehouseEmptyShulker> emptyList = FetchInventoryIndex.collectWarehouseEmptyShulkers(
@@ -1868,6 +2122,7 @@ public final class MaterialFetchEngine {
         ItemStack sample = best.sample();
         ActiveGoal existing = prepGoals.get(bestKey);
         if (existing != null) {
+            existing.requested += 1;
             existing.remaining += 1;
         } else {
             prepGoals.put(
@@ -1974,8 +2229,7 @@ public final class MaterialFetchEngine {
         if (mc.level == null || mc.player == null || lockedAnchorPos == null || ChestHistory.INSTANCE == null) {
             return false;
         }
-        ContainerPosition dumpPos =
-                module.fetchDumpEnabled.get() ? module.getWhitelist().getDumpChest(mc.level.dimension()) : null;
+        ContainerPosition dumpPos = getExcludedDumpChest();
         List<ContainerPosition> candidates =
                 module.getWhitelist().queryInRadius(mc.level.dimension(), lockedAnchorPos, lockedRadius);
 
@@ -2049,6 +2303,7 @@ public final class MaterialFetchEngine {
         for (FetchGoalRequest req : chosenPlan.values()) {
             ActiveGoal existing = prepGoals.get(req.cacheKey());
             if (existing != null) {
+                existing.requested += req.amount();
                 existing.remaining += req.amount();
             } else {
                 prepGoals.put(req.cacheKey(), new ActiveGoal(req));
@@ -2216,6 +2471,20 @@ public final class MaterialFetchEngine {
             }
         }
         return false;
+    }
+
+    private boolean isPrepGoalsEmptyShulkerOnly() {
+        boolean any = false;
+        for (ActiveGoal g : prepGoals.values()) {
+            if (g.remaining <= 0) {
+                continue;
+            }
+            if (!ShulkerBoxUtils.isShulkerBox(g.sample)) {
+                return false;
+            }
+            any = true;
+        }
+        return any;
     }
 
     private boolean canAcceptAnyRemainingPrepGoal() {
@@ -2467,24 +2736,90 @@ public final class MaterialFetchEngine {
         }
     }
 
-    // ==================== 指定卸货容器存入已装箱潜影盒 ====================
+    // ==================== 指定卸货容器存入已装箱潜影盒与原背包暂存/还原 ====================
 
-    private boolean hasPackedShulkerToDump() {
-        if (mc.player == null || collectedItemKeys.isEmpty()) {
+    @Nullable
+    private ContainerPosition getExcludedDumpChest() {
+        if (stashDumpPos != null) {
+            return stashDumpPos;
+        }
+        if (mc.level != null && (module.fetchDumpEnabled.get() || module.fetchStashInventoryInDump.get())) {
+            return module.getWhitelist().getDumpChest(mc.level.dimension());
+        }
+        return null;
+    }
+
+    private boolean hasAnyItemInMainInv() {
+        if (mc.player == null) {
             return false;
         }
-        Set<String> protectedCraftKeys = collectPendingCraftIngredientKeys();
         Inventory inv = mc.player.getInventory();
         for (int i = 0; i < 36; i++) {
-            if (isDumpableShulker(inv.getItem(i), protectedCraftKeys)) {
+            if (!inv.getItem(i).isEmpty()) {
                 return true;
             }
         }
         return false;
     }
 
-    private boolean isDumpableShulker(ItemStack stack, Set<String> protectedCraftKeys) {
+    private void finishFetchingOrFinalDump(boolean fromCraft) {
+        // 1. 备货与合成全部结束后，将背包里剩余的已收集散装材料也一并装入潜影盒
+        if (!finalPackBlocked
+                && finalPackAttempts < 16
+                && module.fetchAutoPackEmptyShulker.get()
+                && hasPackableCollectedItemsInInv()) {
+            finalPackingMode = true;
+            finalPackAttempts++;
+            craftingReturnAfterPack = fromCraft;
+            phase = Phase.PACK_START;
+            updateProgress("§b[LitematicaHelper] §d备货完成，正在将背包剩余材料装入潜影盒...");
+            return;
+        }
+        finalPackingMode = false;
+
+        // 2. 开启自动卸货时，把剩余已装收集盒（含最后一个未满盒）存入卸货容器
+        if (!finalDumpAttempted
+                && module.fetchDumpEnabled.get()
+                && hasPackedShulkerToDump(false)) {
+            ContainerPosition dumpPos = module.getWhitelist().getDumpChest(mc.level.dimension());
+            if (dumpPos != null && SelectionChestFinder.isValidOpenableContainer(mc, dumpPos)) {
+                finalDumpAttempted = true;
+                craftingReturnAfterPack = fromCraft;
+                beginDumpToChest(dumpPos, true);
+                return;
+            }
+        }
+
+        // 3. 若开局暂存了原背包物品，前往卸货容器逐格取回原位
+        if (!stashRestoreAttempted && !stashedSlots.isEmpty() && stashDumpPos != null) {
+            stashRestoreAttempted = true;
+            craftingReturnAfterPack = fromCraft;
+            beginRestoreStashedInventory();
+            return;
+        }
+
+        beginReturnHome();
+    }
+
+    private boolean hasPackedShulkerToDump(boolean fullOnly) {
+        if (mc.player == null || collectedItemKeys.isEmpty()) {
+            return false;
+        }
+        Set<String> protectedCraftKeys = collectPendingCraftIngredientKeys();
+        Inventory inv = mc.player.getInventory();
+        for (int i = 0; i < 36; i++) {
+            if (isDumpableShulker(inv.getItem(i), protectedCraftKeys, fullOnly)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isDumpableShulker(ItemStack stack, Set<String> protectedCraftKeys, boolean fullOnly) {
         if (!isPackedCollectedShulker(stack)) {
+            return false;
+        }
+        if (fullOnly && !isFullShulkerBox(stack)) {
             return false;
         }
         if (protectedCraftKeys.isEmpty()) {
@@ -2499,6 +2834,10 @@ public final class MaterialFetchEngine {
             }
         }
         return true;
+    }
+
+    private static boolean isFullShulkerBox(ItemStack stack) {
+        return ShulkerBoxUtils.readShulkerContents(stack).size() >= 27;
     }
 
     private Set<String> collectPendingCraftIngredientKeys() {
@@ -2539,7 +2878,7 @@ public final class MaterialFetchEngine {
     }
 
     private boolean isPackedCollectedShulker(ItemStack stack) {
-        if (!ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
+        if (!ShulkerBoxUtils.isNonEmptyShulkerBox(stack) || ItemMatchUtils.getSlimefunId(stack) != null) {
             return false;
         }
         List<ItemStack> contents = ShulkerBoxUtils.readShulkerContents(stack);
@@ -2557,8 +2896,9 @@ public final class MaterialFetchEngine {
         return true;
     }
 
-    private void beginDumpToChest(ContainerPosition dumpPos) {
+    private void beginDumpToChest(ContainerPosition dumpPos, boolean allowPartial) {
         dumpTargetPos = dumpPos;
+        dumpAllowPartial = allowPartial;
         dumpMovedCount = 0;
         BlockPos blockPos = pickCloserBlock(dumpPos);
         currentTargetBlock = blockPos;
@@ -2683,7 +3023,7 @@ public final class MaterialFetchEngine {
         Set<String> protectedCraftKeys = collectPendingCraftIngredientKeys();
         for (int slotIdx = topSize; slotIdx < menu.slots.size(); slotIdx++) {
             ItemStack st = menu.getSlot(slotIdx).getItem();
-            if (!isDumpableShulker(st, protectedCraftKeys)) {
+            if (!isDumpableShulker(st, protectedCraftKeys, !dumpAllowPartial)) {
                 continue;
             }
             if (!containerHasEmptySlot(menu, topSize)) {
@@ -2714,6 +3054,7 @@ public final class MaterialFetchEngine {
         }
         RemoteContainerOps.closeSilentContainerIfOpen(mc);
         if (dumpMovedCount > 0) {
+            emergencyDumpAttempted = false;
             updateProgress("§b[LitematicaHelper] §d已存入卸货容器 §a" + depositedShulkerCount + " §d盒");
         }
         dumpTargetPos = null;
@@ -2730,6 +3071,582 @@ public final class MaterialFetchEngine {
         return false;
     }
 
+    // ==================== 开始前暂存原背包至卸货箱 / 结束后取回原位 ====================
+
+    private void beginStashInventoryToDump(ContainerPosition dumpPos) {
+        stashDumpPos = dumpPos;
+        stashedSlots.clear();
+        stashedItemCount = 0;
+        BlockPos blockPos = pickCloserBlock(dumpPos);
+        currentTargetBlock = blockPos;
+        double eyeDistSqr = mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(blockPos));
+        if (eyeDistSqr <= BARITONE_CONTAINER_REACH_SQR) {
+            beginOpenStashChest(blockPos);
+            return;
+        }
+        Vec3 curPos = mc.player.position();
+        if (module.fetchTravelMode.get() == FetchTravelMode.TELEPORT_THEN_BARITONE) {
+            double maxDist = module.fetchMaxTeleportDistance.get();
+            if (dumpPos.getCenterPosition().distanceToSqr(curPos) <= (maxDist + 6.0D) * (maxDist + 6.0D)) {
+                Vec3 standPos = SelectionChestFinder.findHoverStandPos(mc, blockPos, curPos);
+                if (standPos != null) {
+                    if (RemoteContainerOps.executeDirectTeleport(mc, curPos, standPos, maxDist)) {
+                        RemoteContainerOps.keepAnchoredAtStandPos(mc);
+                        setActiveRoute(TeleportRoute.verifying(mc, standPos, maxDist));
+                        phase = Phase.STASH_ROUTE_APPROACH;
+                        return;
+                    }
+                    TeleportRoute planned = TeleportRoute.plan(mc, curPos, standPos, maxDist);
+                    if (planned != null) {
+                        setActiveRoute(planned);
+                        phase = Phase.STASH_ROUTE_APPROACH;
+                        return;
+                    }
+                }
+            }
+        }
+        if (BaritoneContainerHelper.isBaritoneAvailable()) {
+            long now = mc.level.getGameTime();
+            double dist = Math.sqrt(dumpPos.getCenterPosition().distanceToSqr(curPos));
+            phaseStartTick = now;
+            deadlineTick = now + Math.max(200L, (long) (dist * 14.0D));
+            setBaritoneGoal(buildContainerBaritoneGoal(dumpPos, blockPos));
+            phase = Phase.STASH_BARITONE_APPROACH;
+            updateProgress("§b[LitematicaHelper] §d前往卸货容器暂存原背包物品...");
+            return;
+        }
+        stashDumpPos = null;
+        currentTargetBlock = null;
+        Debug.chat("§e[LitematicaHelper] 卸货容器超出交互距离且无法前往，本次跳过暂存背包");
+    }
+
+    private void tickStashBaritoneApproach() {
+        if (stashDumpPos == null || currentTargetBlock == null) {
+            cancelBaritone();
+            finishStashAndBeginFetch();
+            return;
+        }
+        BlockPos closer = pickCloserBlock(stashDumpPos);
+        if (mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(closer)) <= BARITONE_CONTAINER_REACH_SQR) {
+            currentTargetBlock = closer;
+            cancelBaritone();
+            beginOpenStashChest(closer);
+            return;
+        }
+        long now = mc.level.getGameTime();
+        boolean stalled = now - phaseStartTick >= 6L && !BaritonePathGuard.isPathingActive();
+        if (now >= deadlineTick || stalled) {
+            cancelBaritone();
+            stashDumpPos = null;
+            currentTargetBlock = null;
+            Debug.chat("§e[LitematicaHelper] 前往卸货容器暂存背包超时，跳过暂存继续收集");
+            finishStashAndBeginFetch();
+        }
+    }
+
+    private void tickStashRouteApproach() {
+        if (activeRoute == null || stashDumpPos == null || currentTargetBlock == null) {
+            cancelRoute();
+            stashDumpPos = null;
+            currentTargetBlock = null;
+            finishStashAndBeginFetch();
+            return;
+        }
+        TeleportRoute.State state = activeRoute.tick();
+        if (state == TeleportRoute.State.RUNNING) {
+            return;
+        }
+        cancelRoute();
+        if (state == TeleportRoute.State.FAILED) {
+            stashDumpPos = null;
+            currentTargetBlock = null;
+            Debug.chat("§e[LitematicaHelper] 传送至卸货容器暂存背包失败，跳过暂存继续收集");
+            finishStashAndBeginFetch();
+            return;
+        }
+        beginOpenStashChest(currentTargetBlock);
+    }
+
+    private void beginOpenStashChest(BlockPos blockPos) {
+        sawOpenPacket = false;
+        sawContentPacket = false;
+        openedScreenTitle = null;
+        waitTicksLeft = module.fetchResponseTimeoutTicks.get();
+        phase = Phase.STASH_OPEN_WAIT;
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(blockPos), Direction.UP, blockPos, false);
+        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+    }
+
+    private void tickStashOpenWait() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+            phase = Phase.STASH_DEPOSIT_ITEMS;
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            stashDumpPos = null;
+            currentTargetBlock = null;
+            Debug.chat("§e[LitematicaHelper] 打开卸货容器暂存背包超时，跳过暂存继续收集");
+            finishStashAndBeginFetch();
+        }
+    }
+
+    private void tickStashDepositItems() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu || stashDumpPos == null) {
+            packClosePendingTicks = 0;
+            phase = Phase.STASH_CLOSE_WAIT;
+            return;
+        }
+        if (!menu.getCarried().isEmpty()) {
+            packClosePendingTicks = 1;
+            phase = Phase.STASH_CLOSE_WAIT;
+            return;
+        }
+        int topSize = RemoteContainerOps.countTopSlots(menu);
+        // 先暂存主背包（9..35），再暂存快捷栏（0..8）；卸货容器空间有限时优先保留快捷栏常用物品
+        for (int pass = 0; pass < 2; pass++) {
+            int start = pass == 0 ? 9 : 0;
+            int end = pass == 0 ? 36 : 9;
+            for (int invSlot = start; invSlot < end; invSlot++) {
+                int playerMenuSlot = findPlayerMenuSlotForInvIndex(menu, topSize, invSlot);
+                if (playerMenuSlot < 0) {
+                    continue;
+                }
+                ItemStack stack = menu.getSlot(playerMenuSlot).getItem();
+                if (stack == null || stack.isEmpty()) {
+                    continue;
+                }
+                int chestSlot = findEmptyChestSlotForStash(menu, topSize, stack);
+                if (chestSlot < 0) {
+                    if (!containerHasEmptySlot(menu, topSize)) {
+                        packClosePendingTicks = 1;
+                        phase = Phase.STASH_CLOSE_WAIT;
+                        return;
+                    }
+                    continue;
+                }
+                ItemStack expected = stack.copy();
+                // 使用精确 PICKUP 点放至独立空箱格，避免 QUICK_MOVE 与卸货箱已有同名物品合并而无法无损还原
+                mc.gameMode.handleContainerInput(
+                        menu.containerId, playerMenuSlot, 0, ContainerInput.PICKUP, mc.player);
+                mc.gameMode.handleContainerInput(
+                        menu.containerId, chestSlot, 0, ContainerInput.PICKUP, mc.player);
+                if (!menu.getCarried().isEmpty()) {
+                    mc.gameMode.handleContainerInput(
+                            menu.containerId, playerMenuSlot, 0, ContainerInput.PICKUP, mc.player);
+                    continue;
+                }
+                stashedSlots.add(new StashedSlotRecord(invSlot, chestSlot, expected));
+                stashedItemCount++;
+                if (ShulkerBoxUtils.isShulkerBox(expected)) {
+                    decrementSchematicShulkerReservation(
+                            ItemMatchUtils.toCacheKey(expected), Math.max(1, expected.getCount()));
+                }
+                actionCooldown = module.fetchPackDelayTicks.get();
+                updateProgress("§b[LitematicaHelper] §d暂存原背包至卸货容器 §7(" + stashedItemCount + " 格)");
+                return;
+            }
+        }
+        packClosePendingTicks = 1;
+        phase = Phase.STASH_CLOSE_WAIT;
+    }
+
+    private int findEmptyChestSlotForStash(AbstractContainerMenu menu, int topSize, ItemStack stack) {
+        int limit = Math.min(topSize, menu.slots.size());
+        for (int i = 0; i < limit; i++) {
+            if (!menu.getSlot(i).getItem().isEmpty()) {
+                continue;
+            }
+            if (!menu.getSlot(i).mayPlace(stack)) {
+                continue;
+            }
+            boolean alreadyUsed = false;
+            for (StashedSlotRecord rec : stashedSlots) {
+                if (rec.dumpChestSlot() == i) {
+                    alreadyUsed = true;
+                    break;
+                }
+            }
+            if (!alreadyUsed) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void decrementSchematicShulkerReservation(String key, int amount) {
+        if (key == null || key.isEmpty() || amount <= 0 || schematicShulkerReserved.isEmpty()) {
+            return;
+        }
+        Integer cur = schematicShulkerReserved.get(key);
+        if (cur == null || cur <= 0) {
+            return;
+        }
+        int next = cur - amount;
+        if (next <= 0) {
+            schematicShulkerReserved.remove(key);
+        } else {
+            schematicShulkerReserved.put(key, next);
+        }
+    }
+
+    private void tickStashCloseWait() {
+        if (packClosePendingTicks > 0) {
+            packClosePendingTicks--;
+            return;
+        }
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (stashDumpPos != null && menu != null && menu != mc.player.inventoryMenu) {
+            int topSize = RemoteContainerOps.countTopSlots(menu);
+            if (topSize > 0) {
+                FetchWhitelistStore.writeToChestHistory(mc, stashDumpPos, menu, topSize, openedScreenTitle);
+            }
+        }
+        RemoteContainerOps.closeSilentContainerIfOpen(mc);
+        currentTargetBlock = null;
+        if (stashedSlots.isEmpty()) {
+            stashDumpPos = null;
+        } else if (hasAnyItemInMainInv()) {
+            Debug.chat("§e[LitematicaHelper] 卸货容器空间有限，已暂存 " + stashedItemCount + " 格背包物品，其余保留在背包");
+        }
+        finishStashAndBeginFetch();
+    }
+
+    private void finishStashAndBeginFetch() {
+        phase = (goals.isEmpty() && prepGoals.isEmpty()) ? Phase.CRAFT_START : Phase.PICK_NEXT;
+    }
+
+    private void beginRestoreStashedInventory() {
+        if (stashDumpPos == null || stashedSlots.isEmpty()) {
+            resumePostPackPhase();
+            return;
+        }
+        if (!SelectionChestFinder.isValidOpenableContainer(mc, stashDumpPos)) {
+            Debug.chat(String.format(
+                    "§e[LitematicaHelper] 卸货容器（%s）当前不可打开，原有 %d 格暂存物品仍在其中，请手动取回",
+                    stashDumpPos.getFirst().getPos().toShortString(),
+                    stashedSlots.size()));
+            stashedSlots.clear();
+            resumePostPackPhase();
+            return;
+        }
+        pendingRestoreSlots.clear();
+        pendingRestoreSlots.addAll(stashedSlots);
+        restoredItemCount = 0;
+        stashOverflowToDumpCount = 0;
+        stashUnrestoredCount = 0;
+        BlockPos blockPos = pickCloserBlock(stashDumpPos);
+        currentTargetBlock = blockPos;
+        double eyeDistSqr = mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(blockPos));
+        if (eyeDistSqr <= BARITONE_CONTAINER_REACH_SQR) {
+            beginOpenRestoreChest(blockPos);
+            return;
+        }
+        Vec3 curPos = mc.player.position();
+        if (module.fetchTravelMode.get() == FetchTravelMode.TELEPORT_THEN_BARITONE) {
+            double maxDist = module.fetchMaxTeleportDistance.get();
+            if (stashDumpPos.getCenterPosition().distanceToSqr(curPos) <= (maxDist + 6.0D) * (maxDist + 6.0D)) {
+                Vec3 standPos = SelectionChestFinder.findHoverStandPos(mc, blockPos, curPos);
+                if (standPos != null) {
+                    if (RemoteContainerOps.executeDirectTeleport(mc, curPos, standPos, maxDist)) {
+                        RemoteContainerOps.keepAnchoredAtStandPos(mc);
+                        setActiveRoute(TeleportRoute.verifying(mc, standPos, maxDist));
+                        phase = Phase.RESTORE_ROUTE_APPROACH;
+                        return;
+                    }
+                    TeleportRoute planned = TeleportRoute.plan(mc, curPos, standPos, maxDist);
+                    if (planned != null) {
+                        setActiveRoute(planned);
+                        phase = Phase.RESTORE_ROUTE_APPROACH;
+                        return;
+                    }
+                }
+            }
+        }
+        if (BaritoneContainerHelper.isBaritoneAvailable()) {
+            long now = mc.level.getGameTime();
+            double dist = Math.sqrt(stashDumpPos.getCenterPosition().distanceToSqr(curPos));
+            phaseStartTick = now;
+            deadlineTick = now + Math.max(200L, (long) (dist * 14.0D));
+            setBaritoneGoal(buildContainerBaritoneGoal(stashDumpPos, blockPos));
+            phase = Phase.RESTORE_BARITONE_APPROACH;
+            updateProgress("§b[LitematicaHelper] §d前往卸货容器取回原背包物品...");
+            return;
+        }
+        Debug.chat(String.format(
+                "§e[LitematicaHelper] 无法返回卸货容器（%s）取回原背包物品，共 %d 格仍在容器内，请手动取回",
+                stashDumpPos.getFirst().getPos().toShortString(),
+                stashedSlots.size()));
+        stashedSlots.clear();
+        currentTargetBlock = null;
+        resumePostPackPhase();
+    }
+
+    private void tickRestoreBaritoneApproach() {
+        if (stashDumpPos == null || currentTargetBlock == null) {
+            cancelBaritone();
+            resumePostPackPhase();
+            return;
+        }
+        BlockPos closer = pickCloserBlock(stashDumpPos);
+        if (mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(closer)) <= BARITONE_CONTAINER_REACH_SQR) {
+            currentTargetBlock = closer;
+            cancelBaritone();
+            beginOpenRestoreChest(closer);
+            return;
+        }
+        long now = mc.level.getGameTime();
+        boolean stalled = now - phaseStartTick >= 6L && !BaritonePathGuard.isPathingActive();
+        if (now >= deadlineTick || stalled) {
+            cancelBaritone();
+            Debug.chat(String.format(
+                    "§e[LitematicaHelper] 返回卸货容器（%s）超时，原有 %d 格暂存物品仍在其中，请手动取回",
+                    stashDumpPos.getFirst().getPos().toShortString(),
+                    stashedSlots.size()));
+            stashedSlots.clear();
+            currentTargetBlock = null;
+            resumePostPackPhase();
+        }
+    }
+
+    private void tickRestoreRouteApproach() {
+        if (activeRoute == null || stashDumpPos == null || currentTargetBlock == null) {
+            cancelRoute();
+            resumePostPackPhase();
+            return;
+        }
+        TeleportRoute.State state = activeRoute.tick();
+        if (state == TeleportRoute.State.RUNNING) {
+            return;
+        }
+        cancelRoute();
+        if (state == TeleportRoute.State.FAILED) {
+            Debug.chat(String.format(
+                    "§e[LitematicaHelper] 传送回卸货容器（%s）失败，原有 %d 格暂存物品仍在其中，请手动取回",
+                    stashDumpPos.getFirst().getPos().toShortString(),
+                    stashedSlots.size()));
+            stashedSlots.clear();
+            currentTargetBlock = null;
+            resumePostPackPhase();
+            return;
+        }
+        beginOpenRestoreChest(currentTargetBlock);
+    }
+
+    private void beginOpenRestoreChest(BlockPos blockPos) {
+        sawOpenPacket = false;
+        sawContentPacket = false;
+        openedScreenTitle = null;
+        waitTicksLeft = module.fetchResponseTimeoutTicks.get();
+        phase = Phase.RESTORE_OPEN_WAIT;
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(blockPos), Direction.UP, blockPos, false);
+        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+    }
+
+    private void tickRestoreOpenWait() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+            phase = Phase.RESTORE_TAKE_ITEMS;
+            return;
+        }
+        if (--waitTicksLeft <= 0) {
+            RemoteContainerOps.closeSilentContainerIfOpen(mc);
+            if (stashDumpPos != null && !stashedSlots.isEmpty()) {
+                Debug.chat(String.format(
+                        "§e[LitematicaHelper] 打开卸货容器（%s）取回原背包超时，共 %d 格仍在容器内，请手动取回",
+                        stashDumpPos.getFirst().getPos().toShortString(),
+                        stashedSlots.size()));
+            }
+            stashedSlots.clear();
+            pendingRestoreSlots.clear();
+            currentTargetBlock = null;
+            resumePostPackPhase();
+        }
+    }
+
+    private void tickRestoreTakeItems() {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu) {
+            packClosePendingTicks = 0;
+            phase = Phase.RESTORE_CLOSE_WAIT;
+            return;
+        }
+        if (!menu.getCarried().isEmpty() || pendingRestoreSlots.isEmpty()) {
+            packClosePendingTicks = 1;
+            phase = Phase.RESTORE_CLOSE_WAIT;
+            return;
+        }
+        int topSize = RemoteContainerOps.countTopSlots(menu);
+        Set<Integer> pendingOrigSlots = new HashSet<>();
+        for (StashedSlotRecord rec : pendingRestoreSlots) {
+            pendingOrigSlots.add(rec.originalInvSlot());
+        }
+
+        // 1. 先把占着待还原原位的收集盒/收集物挪到非原位空槽，让原位腾空便于精准归位
+        int freeUnreservedMenuSlot = findEmptyPlayerMenuSlot(menu, topSize, pendingOrigSlots, false);
+        if (freeUnreservedMenuSlot >= 0) {
+            for (StashedSlotRecord rec : pendingRestoreSlots) {
+                int origMenuSlot = findPlayerMenuSlotForInvIndex(menu, topSize, rec.originalInvSlot());
+                if (origMenuSlot >= 0 && !menu.getSlot(origMenuSlot).getItem().isEmpty()) {
+                    mc.gameMode.handleContainerInput(
+                            menu.containerId, origMenuSlot, 0, ContainerInput.PICKUP, mc.player);
+                    mc.gameMode.handleContainerInput(
+                            menu.containerId, freeUnreservedMenuSlot, 0, ContainerInput.PICKUP, mc.player);
+                    actionCooldown = module.fetchPackDelayTicks.get();
+                    return;
+                }
+            }
+        }
+
+        // 2. 将原位已空的暂存物品直接精准放回原本槽位
+        for (int idx = 0; idx < pendingRestoreSlots.size(); idx++) {
+            StashedSlotRecord rec = pendingRestoreSlots.get(idx);
+            int origMenuSlot = findPlayerMenuSlotForInvIndex(menu, topSize, rec.originalInvSlot());
+            if (origMenuSlot < 0 || !menu.getSlot(origMenuSlot).getItem().isEmpty()) {
+                continue;
+            }
+            int chestSlot = resolveStashedChestSlot(menu, topSize, rec);
+            pendingRestoreSlots.remove(idx);
+            if (chestSlot < 0) {
+                stashUnrestoredCount++;
+                return;
+            }
+            mc.gameMode.handleContainerInput(
+                    menu.containerId, chestSlot, 0, ContainerInput.PICKUP, mc.player);
+            mc.gameMode.handleContainerInput(
+                    menu.containerId, origMenuSlot, 0, ContainerInput.PICKUP, mc.player);
+            if (!menu.getCarried().isEmpty()) {
+                mc.gameMode.handleContainerInput(
+                        menu.containerId, chestSlot, 0, ContainerInput.PICKUP, mc.player);
+                stashUnrestoredCount++;
+                return;
+            }
+            restoredItemCount++;
+            actionCooldown = module.fetchPackDelayTicks.get();
+            updateProgress("§b[LitematicaHelper] §d取回原背包物品归位 §7("
+                    + restoredItemCount + "/" + stashedItemCount + ")");
+            return;
+        }
+
+        // 3. 此时背包 36 格已全满且待还原项原位均被占用：若占位物为本次收集盒/收集物，则与卸货槽互换以保证原物归位
+        StashedSlotRecord rec = pendingRestoreSlots.removeFirst();
+        int origMenuSlot = findPlayerMenuSlotForInvIndex(menu, topSize, rec.originalInvSlot());
+        int chestSlot = resolveStashedChestSlot(menu, topSize, rec);
+        if (origMenuSlot < 0 || chestSlot < 0) {
+            stashUnrestoredCount++;
+            return;
+        }
+        ItemStack occupant = menu.getSlot(origMenuSlot).getItem();
+        boolean occupantCanSwapToDump = (isPackedCollectedShulker(occupant)
+                        || (!ShulkerBoxUtils.isShulkerBox(occupant)
+                                && collectedItemKeys.contains(ItemMatchUtils.toCacheKey(occupant))))
+                && menu.getSlot(chestSlot).mayPlace(occupant);
+        if (!occupantCanSwapToDump) {
+            stashUnrestoredCount++;
+            return;
+        }
+        mc.gameMode.handleContainerInput(
+                menu.containerId, chestSlot, 0, ContainerInput.PICKUP, mc.player);
+        mc.gameMode.handleContainerInput(
+                menu.containerId, origMenuSlot, 0, ContainerInput.PICKUP, mc.player);
+        if (!menu.getCarried().isEmpty()) {
+            mc.gameMode.handleContainerInput(
+                    menu.containerId, chestSlot, 0, ContainerInput.PICKUP, mc.player);
+        }
+        restoredItemCount++;
+        stashOverflowToDumpCount++;
+        actionCooldown = module.fetchPackDelayTicks.get();
+        updateProgress("§b[LitematicaHelper] §d取回原背包物品归位 §7("
+                + restoredItemCount + "/" + stashedItemCount + ")");
+    }
+
+    private int resolveStashedChestSlot(
+            AbstractContainerMenu menu, int topSize, StashedSlotRecord rec) {
+        int limit = Math.min(topSize, menu.slots.size());
+        ItemStack expected = rec.expectedStack();
+        int preferred = rec.dumpChestSlot();
+        if (preferred >= 0 && preferred < limit) {
+            ItemStack cur = menu.getSlot(preferred).getItem();
+            if (!cur.isEmpty()
+                    && ItemStack.isSameItemSameComponents(cur, expected)
+                    && cur.getCount() == expected.getCount()) {
+                return preferred;
+            }
+        }
+        Set<Integer> claimedByOthers = new HashSet<>();
+        for (StashedSlotRecord other : pendingRestoreSlots) {
+            if (other != rec && other.dumpChestSlot() >= 0 && other.dumpChestSlot() < limit) {
+                ItemStack cur = menu.getSlot(other.dumpChestSlot()).getItem();
+                if (!cur.isEmpty() && ItemStack.isSameItemSameComponents(cur, other.expectedStack())) {
+                    claimedByOthers.add(other.dumpChestSlot());
+                }
+            }
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < limit; i++) {
+                if (claimedByOthers.contains(i)) {
+                    continue;
+                }
+                ItemStack cur = menu.getSlot(i).getItem();
+                if (cur.isEmpty() || !ItemStack.isSameItemSameComponents(cur, expected)) {
+                    continue;
+                }
+                if (pass == 0 && cur.getCount() != expected.getCount()) {
+                    continue;
+                }
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int findEmptyPlayerMenuSlot(
+            AbstractContainerMenu menu, int topSize, Set<Integer> reservedInvSlots, boolean allowReserved) {
+        // 优先使用主背包空槽（9..35），尽量保持快捷栏整洁
+        for (int pass = 0; pass < 2; pass++) {
+            int start = pass == 0 ? 9 : 0;
+            int end = pass == 0 ? 36 : 9;
+            for (int invSlot = start; invSlot < end; invSlot++) {
+                if (!allowReserved && reservedInvSlots.contains(invSlot)) {
+                    continue;
+                }
+                int menuSlot = findPlayerMenuSlotForInvIndex(menu, topSize, invSlot);
+                if (menuSlot >= 0 && menu.getSlot(menuSlot).getItem().isEmpty()) {
+                    return menuSlot;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private void tickRestoreCloseWait() {
+        if (packClosePendingTicks > 0) {
+            packClosePendingTicks--;
+            return;
+        }
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (stashDumpPos != null && menu != null && menu != mc.player.inventoryMenu) {
+            int topSize = RemoteContainerOps.countTopSlots(menu);
+            if (topSize > 0) {
+                FetchWhitelistStore.writeToChestHistory(mc, stashDumpPos, menu, topSize, openedScreenTitle);
+            }
+        }
+        RemoteContainerOps.closeSilentContainerIfOpen(mc);
+        stashedSlots.clear();
+        pendingRestoreSlots.clear();
+        currentTargetBlock = null;
+        if (stashOverflowToDumpCount > 0) {
+            Debug.chat("§e[LitematicaHelper] 原背包已归位，因背包空间不足有 "
+                    + stashOverflowToDumpCount + " 格已收集物品/潜影盒暂存在卸货容器内");
+        }
+        if (stashUnrestoredCount > 0) {
+            Debug.chat("§e[LitematicaHelper] 有 " + stashUnrestoredCount + " 格原暂存物品未能自动取回，请检查卸货容器");
+        }
+        resumePostPackPhase();
+    }
+
     // ==================== 二期：工作台 / 2×2 自动递归合成 ====================
 
     private void tickCraftStart() {
@@ -2740,18 +3657,7 @@ public final class MaterialFetchEngine {
                     return;
                 }
                 RemoteContainerOps.closeSilentContainerIfOpen(mc);
-                if (!craftingDoneDumpAttempted
-                        && module.fetchDumpEnabled.get()
-                        && hasPackedShulkerToDump()) {
-                    ContainerPosition dumpPos = module.getWhitelist().getDumpChest(mc.level.dimension());
-                    if (dumpPos != null && SelectionChestFinder.isValidOpenableContainer(mc, dumpPos)) {
-                        craftingDoneDumpAttempted = true;
-                        craftingReturnAfterPack = true;
-                        beginDumpToChest(dumpPos);
-                        return;
-                    }
-                }
-                beginReturnHome();
+                finishFetchingOrFinalDump(true);
                 return;
             }
             activeCraftStep = pendingCraftSteps.removeFirst();
@@ -4344,12 +5250,13 @@ public final class MaterialFetchEngine {
             }
         }
         String summary = String.format(
-                "§a[LitematicaHelper] 自动收集完成：收齐 %d 种 / 取出 %d 个%s，装箱 %d 盒%s%s（锁定起点半径 %s）",
+                "§a[LitematicaHelper] 自动收集完成：收齐 %d 种 / 取出 %d 个%s，装箱 %d 盒%s%s%s（锁定起点半径 %s）",
                 satisfiedTypes,
                 totalCollectedItems,
                 totalCraftedItems > 0 ? String.format("，自动合成 %d 个", totalCraftedItems) : "",
                 packedShulkerCount,
                 depositedShulkerCount > 0 ? String.format("（存入卸货容器 %d 盒）", depositedShulkerCount) : "",
+                restoredItemCount > 0 ? String.format("，已取回原背包 %d 格", restoredItemCount) : "",
                 shortfallTypes > 0 ? String.format(" | §e仍缺 %d 种 / %d 个", shortfallTypes, shortfallTotal) : "",
                 formatRadius(lockedRadius));
         boolean openShop = (shortfallTypes > 0 || hadMissingOnStart)
@@ -4658,14 +5565,28 @@ public final class MaterialFetchEngine {
         extractReturnToPack = false;
         craftPackRetriesForStep = 0;
         extractZeroMoveRetriesForStep = 0;
-        craftingDoneDumpAttempted = false;
+        finalDumpAttempted = false;
         returnedHomeForCraftTable = false;
         returnHomeForCraftTable = false;
         exhaustedExtractSlots.clear();
         exhaustedPrepExtractSlots.clear();
         exhaustedPartialPackSlots.clear();
         dumpTargetPos = null;
+        dumpAllowPartial = false;
+        emergencyDumpAttempted = false;
         dumpMovedCount = 0;
+        stashDumpPos = null;
+        stashedSlots.clear();
+        pendingRestoreSlots.clear();
+        stashedItemCount = 0;
+        restoredItemCount = 0;
+        stashOverflowToDumpCount = 0;
+        stashUnrestoredCount = 0;
+        stashRestoreAttempted = false;
+        finalPackingMode = false;
+        finalPackBlocked = false;
+        finalPackAttempts = 0;
+        consecutiveZeroMovePartialPacks = 0;
         packNeededAfterWithdraw = false;
         failedUnpackChestSlots.clear();
         clearUnpackState();

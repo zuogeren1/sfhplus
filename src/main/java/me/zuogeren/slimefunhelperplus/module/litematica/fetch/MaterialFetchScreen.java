@@ -819,7 +819,10 @@ public class MaterialFetchScreen extends GenericScreen {
                                     + ")"));
                 }
                 if (est.totalAutoSuppliedBoxes() > 0) {
-                    if (shulkerOn) {
+                    boolean onDemand = mod != null && mod.fetchShulkerOnDemand.get();
+                    if (shulkerOn && onDemand) {
+                        lines.add(Component.literal("§a已开启「按需取盒」：开局不一次性全拿进背包，装箱缺盒时逐个取用或现合"));
+                    } else if (shulkerOn) {
                         lines.add(Component.literal("§a点击「开始收集」时会优先取可用空盒，不足再补齐材料现场合盒"));
                     } else {
                         lines.add(Component.literal("§7开启本开关后点击「开始收集」将自动寻找空盒或补齐材料现场合盒"));
@@ -1009,11 +1012,13 @@ public class MaterialFetchScreen extends GenericScreen {
                 }
             }
             recomputeShulkerPrep();
-            boolean enablePrep = mod.fetchAutoPackEmptyShulker.get() && this.shulkerPrep.totalAutoSuppliedBoxes() > 0;
+            boolean enableUpfrontPrep = mod.fetchAutoPackEmptyShulker.get()
+                    && !mod.fetchShulkerOnDemand.get()
+                    && this.shulkerPrep.totalAutoSuppliedBoxes() > 0;
             List<MaterialFetchEngine.FetchGoalRequest> prepReqs =
-                    enablePrep ? this.shulkerPrep.allPrepFetchRequests() : List.of();
+                    enableUpfrontPrep ? this.shulkerPrep.allPrepFetchRequests() : List.of();
             Map<String, Integer> prepReserved =
-                    enablePrep ? this.shulkerPrep.reservedCounts() : Map.of();
+                    enableUpfrontPrep ? this.shulkerPrep.reservedCounts() : Map.of();
             if (mod.getFetchEngine().startFetch(
                     requests,
                     craftSteps,

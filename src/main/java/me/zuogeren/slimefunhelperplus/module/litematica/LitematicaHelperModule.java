@@ -137,6 +137,10 @@ public final class LitematicaHelperModule extends BaseModule {
             .defaultValue(true)
             .build();
 
+    public final FlagRef fetchShulkerOnDemand = flagBuilder(fetchSection.add("shulker-on-demand"))
+            .defaultValue(true)
+            .build();
+
     public final FlagRef fetchDumpEnabled = flagBuilder(fetchSection.add("dump-enabled"))
             .defaultValue(false)
             .build();
@@ -149,6 +153,10 @@ public final class LitematicaHelperModule extends BaseModule {
     public final KeyBindRef fetchClearDumpChestHotkey = hotkey(
                     fetchSection.add("clear-dump-chest-hotkey"), new MultiKeyBind())
             .registerHotkey(HotKeyUtils.wrapAsHandler((BooleanSupplier) this::onClearDumpChestHotkey))
+            .build();
+
+    public final FlagRef fetchStashInventoryInDump = flagBuilder(fetchSection.add("stash-inventory-in-dump"))
+            .defaultValue(false)
             .build();
 
     public final FlagRef fetchQuickShulkerEnabled = flagBuilder(fetchSection.add("quick-shulker-enabled"))
@@ -423,7 +431,9 @@ public final class LitematicaHelperModule extends BaseModule {
                         null,
                         fetchAutoFindShulkerMaterials.get());
                 schematicShulkerReserved = prep.invSchematicShulkerReserved();
-                if (fetchAutoPackEmptyShulker.get() && prep.totalAutoSuppliedBoxes() > 0) {
+                if (fetchAutoPackEmptyShulker.get()
+                        && !fetchShulkerOnDemand.get()
+                        && prep.totalAutoSuppliedBoxes() > 0) {
                     prepReqs = prep.allPrepFetchRequests();
                     prepReserved = prep.reservedCounts();
                 }
