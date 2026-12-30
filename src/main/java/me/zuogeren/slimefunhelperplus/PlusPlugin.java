@@ -15,6 +15,7 @@ import me.zuogeren.slimefunhelperplus.module.carbon.CarbonModule;
 import me.zuogeren.slimefunhelperplus.module.conflux.ConfluxMapHelper;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
 import me.zuogeren.slimefunhelperplus.module.friendwine.FriendWine;
+import me.zuogeren.slimefunhelperplus.module.grimflight.GrimFlightModule;
 import me.zuogeren.slimefunhelperplus.module.hotbar.HotbarModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.locator.LocatorTrackModule;
@@ -81,6 +82,8 @@ public class PlusPlugin implements SlimefunHelperPlugin {
         registerInto(context, "Render", LocatorTrackModule::new);
         // 朋友的酒：纯渲染层效果，同样挂 Render 组
         registerInto(context, "Render", FriendWine::new);
+        // Grim 飞行：点击输入文本，挂 Move 组
+        registerInto(context, "Move", GrimFlightModule::new);
         // 扩展快捷栏：多栏展示 + 滚轮切栏换手，挂 Inv 组
         registerInto(context, "Inv", HotbarModule::new);
         // 快捷切石：参照宿主 FastCraft 在切石机界面提供历史记忆、补料选配方与批量切石，挂 Inv 组

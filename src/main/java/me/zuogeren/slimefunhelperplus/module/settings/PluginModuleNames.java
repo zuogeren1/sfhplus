@@ -48,6 +48,12 @@ public final class PluginModuleNames {
                     "FriendWine",
                     "朋友的酒"),
             new ModuleNameSpec(
+                    "GrimFlight",
+                    "module-toggle.grim-flight.enable",
+                    "grim-flight.enable",
+                    "GrimFlight",
+                    "Grim 飞行"),
+            new ModuleNameSpec(
                     "Hotbar",
                     "module-toggle.hotbar.enable",
                     "hotbar.enable",
