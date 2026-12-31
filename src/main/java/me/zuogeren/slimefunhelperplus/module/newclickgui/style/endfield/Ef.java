@@ -4,7 +4,6 @@ import java.util.List;
 import me.matl114.renderer.text.TextDrawer;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
@@ -66,6 +65,10 @@ public final class Ef {
         EfCanvas.fill(ctx, x, y, w, h, color);
     }
 
+    public static void fillGradientV(VDrawContext ctx, int x, int y, int w, int h, int topColor, int bottomColor) {
+        EfCanvas.fillGradientV(ctx, x, y, w, h, topColor, bottomColor);
+    }
+
     public static void wipe(VDrawContext ctx, int x, int y, int w, int h, int base, int accent, float progress) {
         EfCanvas.wipe(ctx, x, y, w, h, base, accent, progress);
     }
@@ -85,12 +88,14 @@ public final class Ef {
         EfCanvas.cutFill(ctx, x, y, w, h, color, cut, corner);
     }
 
-    public static void icon(VDrawContext ctx, Identifier sprite, int x, int y, int size, int color) {
-        EfCanvas.icon(ctx, sprite, x, y, size, color);
+    public static void cutGradientV(
+            VDrawContext ctx, int x, int y, int w, int h, int topColor, int bottomColor,
+            int cut, EfCanvas.Corner corner) {
+        EfCanvas.cutGradientV(ctx, x, y, w, h, topColor, bottomColor, cut, corner);
     }
 
-    public static void image(VDrawContext ctx, Identifier texture, int x, int y, int w, int h) {
-        EfCanvas.image(ctx, texture, x, y, w, h);
+    public static void icon(VDrawContext ctx, Identifier sprite, int x, int y, int size, int color) {
+        EfCanvas.icon(ctx, sprite, x, y, size, color);
     }
 
     public static void cutOutline(VDrawContext ctx, int x, int y, int w, int h, int color, int cut) {
@@ -141,6 +146,10 @@ public final class Ef {
 
     public static void text(VDrawContext ctx, String text, int x, int y, int color) {
         EfCanvas.text(ctx, text, x, y, color);
+    }
+
+    public static void marqueeText(VDrawContext ctx, String text, int x, int y, int maxWidth, int color) {
+        EfCanvas.marqueeText(ctx, text, x, y, maxWidth, color, NewClickGui.animations(), NewClickGui.fontOptimize());
     }
 
     public static int trackedWidth(String text, int tracking) {

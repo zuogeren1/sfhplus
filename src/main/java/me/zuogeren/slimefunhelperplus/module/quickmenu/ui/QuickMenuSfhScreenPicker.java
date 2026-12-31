@@ -7,11 +7,10 @@ import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry.ScreenEntry;
 import me.zuogeren.slimefunhelperplus.module.quickmenu.QuickMenuIntegration;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SlateUi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -21,8 +20,12 @@ import xyz.inorganic.quickmenu.data.command_actions.ActionData;
  * 在 Quick Menu 中选择 SlimeFunHelper+ 界面动作时弹出的目标界面选择窗口。
  */
 public class QuickMenuSfhScreenPicker extends GenericScreen {
-    private static final int BOX_W = 260;
+    private static final int BOX_W = 264;
+    private static final int HEADER_H = 30;
     private static final int ROW_H = 24;
+    private static final int ITEM_H = 20;
+    private static final int CANCEL_W = 88;
+    private static final int CANCEL_H = 20;
 
     private final Screen cancelScreen;
     private final Screen confirmReturnScreen;
@@ -58,7 +61,7 @@ public class QuickMenuSfhScreenPicker extends GenericScreen {
         this.x = 0;
         this.y = 0;
         List<ScreenEntry> entries = QuickMenuIntegration.entries();
-        this.boxH = 44 + entries.size() * ROW_H + 34;
+        this.boxH = HEADER_H + 12 + entries.size() * ROW_H + 34;
         this.boxX = Math.max(8, (this.width - BOX_W) / 2);
         this.boxY = Math.max(8, (this.height - this.boxH) / 2);
     }
@@ -66,39 +69,65 @@ public class QuickMenuSfhScreenPicker extends GenericScreen {
     @Override
     protected void refreshWidgets() {
         super.refreshWidgets();
-        EfWidget.of(0, 0, this.width, this.height, this::paintBackdrop).addTo(this);
-        List<ScreenEntry> entries = QuickMenuIntegration.entries();
-        int startY = this.boxY + 34;
-        for (int i = 0; i < entries.size(); i++) {
-            ScreenEntry entry = entries.get(i);
-            String label = QuickMenuIntegration.displayName(entry.id());
-            Button btn = Button.builder(Component.literal(label), b -> selectEntry(entry))
-                    .pos(this.boxX + 14, startY + i * ROW_H)
-                    .size(BOX_W - 28, 20)
-                    .build();
-            this.addRenderableWidget(btn);
-        }
-        Button cancelBtn = Button.builder(CommonComponents.GUI_CANCEL, b -> onClose())
-                .pos(this.boxX + (BOX_W - 88) / 2, this.boxY + this.boxH - 28)
-                .size(88, 20)
-                .build();
-        this.addRenderableWidget(cancelBtn);
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
+                .click(this::click)
+                .addTo(this);
     }
 
-    private void paintBackdrop(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
-        EfCanvas.fill(ctx, 0, 0, this.width, this.height, 0x55000000);
-        EfCanvas.fill(ctx, this.boxX, this.boxY, BOX_W, this.boxH, 0xCC121216);
-        EfCanvas.fill(ctx, this.boxX, this.boxY, BOX_W, 1, 0xFF555555);
-        EfCanvas.fill(ctx, this.boxX, this.boxY + this.boxH - 1, BOX_W, 1, 0xFF555555);
-        EfCanvas.fill(ctx, this.boxX, this.boxY, 1, this.boxH, 0xFF555555);
-        EfCanvas.fill(ctx, this.boxX + BOX_W - 1, this.boxY, 1, this.boxH, 0xFF555555);
-        String titleText = this.getTitle().getString();
-        EfCanvas.text(
-                ctx,
-                titleText,
-                this.boxX + (BOX_W - EfCanvas.textWidth(titleText)) / 2,
-                this.boxY + 12,
-                0xFFF0F0F0);
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+        SlateUi.backdrop(ctx, this.width, this.height);
+        SlateUi.window(ctx, this.boxX, this.boxY, BOX_W, this.boxH);
+        SlateUi.headerBar(ctx, this.boxX, this.boxY, BOX_W, HEADER_H);
+        SlateUi.headerTitle(ctx, this.boxX, this.boxY, HEADER_H, this.getTitle().getString(), SlateUi.ACCENT);
+
+        List<ScreenEntry> entries = QuickMenuIntegration.entries();
+        int itemX = this.boxX + 12;
+        int itemW = BOX_W - 24;
+        int startY = this.boxY + HEADER_H + 8;
+        for (int i = 0; i < entries.size(); i++) {
+            ScreenEntry entry = entries.get(i);
+            int y = startY + i * ROW_H;
+            boolean hovered = SlateUi.inside(mouseX, mouseY, itemX, y, itemW, ITEM_H);
+            SlateUi.insetBox(ctx, itemX, y, itemW, ITEM_H, hovered ? SlateUi.ACCENT_BORDER : SlateUi.BORDER);
+            if (hovered) {
+                SlateUi.rowBg(ctx, itemX, y, itemW, ITEM_H, false, true, false);
+            }
+            String label = QuickMenuIntegration.displayName(entry.id());
+            SlateUi.marqueeText(ctx, label, itemX + 10,
+                    y + (ITEM_H - SlateUi.lineH()) / 2, itemW - 26, hovered ? SlateUi.INK : SlateUi.INK2);
+            SlateUi.textRight(ctx, ">", itemX + itemW - 8,
+                    y + (ITEM_H - SlateUi.lineH()) / 2, hovered ? SlateUi.ACCENT : SlateUi.INK_DIM);
+        }
+
+        int cancelX = this.boxX + (BOX_W - CANCEL_W) / 2;
+        int cancelY = this.boxY + this.boxH - 28;
+        boolean cancelHot = SlateUi.inside(mouseX, mouseY, cancelX, cancelY, CANCEL_W, CANCEL_H);
+        SlateUi.button(ctx, cancelX, cancelY, CANCEL_W, CANCEL_H,
+                CommonComponents.GUI_CANCEL.getString(), SlateUi.Tone.SECONDARY, cancelHot, true);
+    }
+
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
+        if (button != 0) {
+            return false;
+        }
+        List<ScreenEntry> entries = QuickMenuIntegration.entries();
+        int itemX = this.boxX + 12;
+        int itemW = BOX_W - 24;
+        int startY = this.boxY + HEADER_H + 8;
+        for (int i = 0; i < entries.size(); i++) {
+            int y = startY + i * ROW_H;
+            if (SlateUi.inside(mouseX, mouseY, itemX, y, itemW, ITEM_H)) {
+                selectEntry(entries.get(i));
+                return true;
+            }
+        }
+        int cancelX = this.boxX + (BOX_W - CANCEL_W) / 2;
+        int cancelY = this.boxY + this.boxH - 28;
+        if (SlateUi.inside(mouseX, mouseY, cancelX, cancelY, CANCEL_W, CANCEL_H)) {
+            onClose();
+            return true;
+        }
+        return false;
     }
 
     private void selectEntry(ScreenEntry entry) {

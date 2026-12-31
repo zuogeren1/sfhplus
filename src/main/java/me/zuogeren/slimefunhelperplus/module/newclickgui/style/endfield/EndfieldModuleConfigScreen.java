@@ -78,8 +78,8 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.core.ValueCodec;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.pages.GuiSettingPage;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
 import net.minecraft.core.Registry;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.item.Item;
@@ -180,7 +180,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
 
     private int contentLeft;
     private int contentWidth;
-    private int scroll;
+    private final SmoothScroll scroll = new SmoothScroll();
     private int totalHeight;
 
     private final List<Row> rows = new ArrayList<>();
@@ -189,8 +189,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     private static final int DROP_ROW_H = 13;
     /** 下拉最多显示几行；超出部分靠滚轮翻。 */
     private static final int DROP_MAX_ROWS = 12;
-    /** 下拉的滚动偏移（行）。 */
-    private int dropScroll;
+    /** 下拉的平滑像素滚动偏移。 */
+    private final SmoothScroll dropScroll = new SmoothScroll();
 
     /** 打开中的枚举下拉：绘制与命中都用记录下来的矩形；{@code dropPart >= 0} 表示下拉的是记录里的那一格。 */
     private WrapperConfigRef<?> dropdown;
@@ -241,8 +241,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     private WrapperConfigRef<?> listPanel;
     /** 面板里的搜索词：收起面板就作废，下次打开是全量。 */
     private String listFilter = "";
-    /** 列表的像素滚动量：只按 {@link #LIST_ROW} 的整数倍挪，绘制与命中才能共用同一套行下标。 */
-    private int listScroll;
+    /** 名单列表的平滑像素滚动量。 */
+    private final SmoothScroll listScroll = new SmoothScroll();
     private EditBox listSearchBox;
 
     /**
@@ -442,7 +442,9 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         super.init0();
         this.x = 0;
         this.y = 0;
-        this.scroll = 0;
+        this.scroll.reset();
+        this.dropScroll.reset();
+        this.listScroll.reset();
         // 布局重来（开屏、改窗口大小）时行会挪位：浮层的锚点跟着失效，先收起来
         this.palettePanel.close();
         this.listPanel = null;
@@ -471,7 +473,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         barH = tabBar == null ? BAR_H : tabBar.measure(winW, light());
         layoutContent();
 
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .drag(this::drag, () -> dragRef != null)
                 .scroll(this::wheel)
@@ -807,7 +809,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         actionRows.clear();
         layoutContent();
 
-        int y = bodyTop() + toolHeight() - scroll;
+        int scrollPx = scroll.intValue();
+        int y = bodyTop() + toolHeight() - scrollPx;
         String current = null;
         for (WrapperConfigRef<?> ref : visibleRefs()) {
             String section = sectionKey(ref);
@@ -858,7 +861,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
                 y += ROW_H;
             }
         }
-        totalHeight = (y + scroll) - bodyTop();
+        totalHeight = (y + scrollPx) - bodyTop();
     }
 
     /**
@@ -883,9 +886,19 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
 
     // ------------------------------------------------------------------ 绘制
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
         buildRows();
+        int prevScroll = scroll.intValue();
+        if (scroll.update(maxScroll(), NewClickGui.animations()) || scroll.intValue() != prevScroll) {
+            buildRows();
+            for (int i = 0; i < customWidgets.size() && i < customRowY.size(); i++) {
+                DrawableWidget widget = customWidgets.get(i);
+                if (mountedCustom.contains(widget)) {
+                    widget.setY(customRowY.get(i));
+                }
+            }
+        }
         hovered = null;
         hoveredAction = null;
         truncatedHover = null;
@@ -900,10 +913,10 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
 
         paintBar(ctx, p, mouseX, mouseY);
         paintBody(ctx, p, mouseX, mouseY);
-        paintDropdown(ctx, p, mouseX, mouseY);
         paintFooter(ctx, p);
         paintFrame(ctx, p);
-        // 调色盘与名单面板是浮层：它们越过正文裁剪与页脚，所以画在最后，但仍让说明框盖在上面
+        // 下拉、调色盘与名单面板是浮层：越过正文裁剪与页脚，画在窗框之后，说明框仍盖在最上层
+        paintDropdown(ctx, p, mouseX, mouseY);
         paintPalette(ctx, p, mouseX, mouseY);
         paintListPanel(ctx, p, mouseX, mouseY);
         paintTooltip(ctx, p, mouseX, mouseY);
@@ -915,7 +928,10 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             tabBar.paint(ctx, p, winX, winY, winW, tabKey, light(), mouseX, mouseY);
             return;
         }
-        Ef.fill(ctx, winX, winY, winW, barH, Ef.BAR_BG);
+        Ef.fillGradientV(ctx, winX, winY, winW, barH,
+                Ef.mix(Ef.BAR_BG, 0xFFFFFFFF, 0.03F),
+                Ef.mix(Ef.BAR_BG, 0xFF000000, 0.08F));
+        Ef.rule(ctx, winX, winY + barH - 1, winW, Ef.BAR_RULE);
 
         boolean backHot = mouseX >= winX + 6 && mouseX <= winX + 40 && mouseY >= winY + 5 && mouseY <= winY + 17;
         if (backHot) {
@@ -990,7 +1006,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     private void paintBody(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
         int top = bodyTop();
         int height = bodyHeight();
-        Ef.fill(ctx, winX, top, winW, height, p.paper());
+        EndfieldWidgets.paintPaperSurface(ctx, p, winX, top, winW, height);
 
         ctx.enableScissor(winX, top, winX + winW, top + height);
         try {
@@ -1023,7 +1039,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         } finally {
             ctx.disableScissor();
         }
-        Ef.scrollbar(ctx, winX + winW - 4, top + 2, height - 6, scroll, totalHeight, height, p.rule(), p.ink2());
+        Ef.scrollbar(ctx, winX + winW - 4, top + 2, height - 6, scroll.intValue(), totalHeight, height, p.rule(), p.ink2());
     }
 
     private void paintSection(VDrawContext ctx, EfCanvas.Palette p, int y, String section) {
@@ -1076,21 +1092,15 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         int labelW = textValue != null
                 ? Math.max(40, textValue.x() - contentLeft - 10)
                 : (slotRow(raw) ? Math.max(24, labelWidth() - 28) : labelWidth());
-        Ef.text(ctx, Ef.ellipsis(label(ref), labelW), contentLeft, y + 5, p.ink());
+        Ef.marqueeText(ctx, label(ref), contentLeft, y + 5, labelW, p.ink());
         Ef.rule(ctx, contentLeft - 4, y + rowH - 1, contentWidth + 8, Ef.alpha(p.rule(), 0.55F));
 
-        // 行尾的重置：宿主自带图标，只有带默认值的项才画；偏离默认值时铺当前位置色高亮
+        // 行尾的重置：只有带默认值的项才画；偏离默认值时铺当前位置色高亮，矢量圆弧箭头在任意缩放下均清晰
         if (value.hasDefaultValue()) {
             int iconX = contentLeft + contentWidth - 13;
             boolean hot = mouseX >= iconX - 2 && mouseX <= iconX + 12 && mouseY >= y && mouseY < y + 16;
             boolean modified = ValueCodec.isModified(value);
-            if (modified) {
-                Ef.cutFill(ctx, iconX - 1, y + 3, 12, 12, p.trace(), p.cut());
-            } else if (hot) {
-                Ef.cutFill(ctx, iconX - 1, y + 3, 12, 12, p.chip(), p.cut());
-            }
-            int fg = modified ? p.onTrace() : (hot ? p.ink() : p.ink2());
-            Ef.icon(ctx, HostControls.resetIcon(), iconX + 1, y + 4, 9, fg);
+            EndfieldWidgets.paintResetButton(ctx, p, iconX - 1, y + 3, 12, modified, hot);
         }
 
         Object[] parts = recordParts(raw);
@@ -1797,7 +1807,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         }
         listPanel = wrapper;
         listFilter = "";
-        listScroll = 0;
+        listScroll.reset();
         palettePanel.close();
         return true;
     }
@@ -1870,7 +1880,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             if (editor == this.listSearchBox) {
                 this.listFilter = text;
                 // 换了过滤词就回到列表顶部，否则会停在越界的位置上
-                this.listScroll = 0;
+                this.listScroll.reset();
             }
         });
     }
@@ -1892,16 +1902,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             listPanel = null;
             return;
         }
-        int cut = Ef.CUT_PANEL;
-        Ef.cutFill(ctx, box.x(), box.y(), box.w(), box.h(), p.panel(), cut);
-        // 斜边逐格 1px 画：12 档的描边贴图是 16→12 拉过来的，会摊成 2px 的糊带
-        Ef.fill(ctx, box.x(), box.y(), box.w(), 1, p.ink());
-        Ef.fill(ctx, box.x(), box.y(), 1, box.h(), p.ink());
-        Ef.fill(ctx, box.x() + box.w() - 1, box.y(), 1, box.h() - cut, p.ink());
-        Ef.fill(ctx, box.x(), box.y() + box.h() - 1, box.w() - cut, 1, p.ink());
-        for (int i = 0; i < cut; i++) {
-            Ef.fill(ctx, box.x() + box.w() - cut + i, box.y() + box.h() - 1 - i, 1, 1, p.ink());
-        }
+        EndfieldWidgets.paintPopupSurface(ctx, p, box.x(), box.y(), box.w(), box.h(), Ef.CUT_PANEL, EfCanvas.Corner.BR);
 
         int headY = box.y() + LIST_PAD - 3;
         Ef.trackedWide(ctx, "// ENTITIES", box.x() + LIST_PAD, headY, p.ink2(), 1, 1.2F);
@@ -1924,29 +1925,45 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         }
 
         List<Identifier> shown = listShown(set);
-        int visible = Math.max(1, box.listH() / LIST_ROW);
-        int first = listScroll / LIST_ROW;
-        for (int i = 0; i < visible && first + i < shown.size(); i++) {
-            int rowY = box.listY() + i * LIST_ROW;
-            Identifier id = shown.get(first + i);
-            Object entry = set.registry().getValue(id);
-            if (inBox(box.listX(), rowY, box.listW(), LIST_ROW, mouseX, mouseY)) {
-                Ef.fill(ctx, box.listX(), rowY, box.listW(), LIST_ROW, Ef.mix(p.panel(), p.ink(), 0.06F));
+        int contentH = shown.size() * LIST_ROW;
+        int maxListScroll = Math.max(0, contentH - box.listH());
+        listScroll.update(maxListScroll, NewClickGui.animations());
+        int scrollPx = listScroll.intValue();
+        int listBottom = box.listY() + box.listH();
+        ctx.enableScissor(box.listX(), box.listY(), box.listX() + box.listW(), listBottom);
+        try {
+            int first = Math.max(0, scrollPx / LIST_ROW);
+            for (int index = first; index < shown.size(); index++) {
+                int rowY = box.listY() + index * LIST_ROW - scrollPx;
+                if (rowY >= listBottom) {
+                    break;
+                }
+                if (rowY + LIST_ROW <= box.listY()) {
+                    continue;
+                }
+                Identifier id = shown.get(index);
+                Object entry = set.registry().getValue(id);
+                if (inBox(box.listX(), Math.max(rowY, box.listY()), box.listW(),
+                        Math.min(rowY + LIST_ROW, listBottom) - Math.max(rowY, box.listY()), mouseX, mouseY)) {
+                    Ef.fill(ctx, box.listX(), rowY, box.listW(), LIST_ROW, Ef.mix(p.panel(), p.ink(), 0.06F));
+                }
+                if (set.set().contains(entry)) {
+                    Ef.fill(ctx, box.listX(), rowY, 3, LIST_ROW, p.trace());
+                }
+                String idText = Ef.ellipsis(id.toString(), Math.max(40, box.listW() / 2));
+                int idWidth = Ef.textWidth(idText);
+                int nameWidth = Math.max(16, box.listW() - 9 - idWidth - 8);
+                Ef.marqueeText(ctx, entryName(entry, id), box.listX() + 7, rowY + 3, nameWidth, p.ink());
+                Ef.text(ctx, idText, box.listX() + box.listW() - idWidth, rowY + 3, p.ink2());
             }
-            if (set.set().contains(entry)) {
-                Ef.fill(ctx, box.listX(), rowY, 3, LIST_ROW, p.trace());
+            if (shown.isEmpty()) {
+                Ef.text(ctx, "没有匹配项", box.listX(), box.listY() + 3, p.ink2());
             }
-            String idText = Ef.ellipsis(id.toString(), Math.max(40, box.listW() / 2));
-            int idWidth = Ef.textWidth(idText);
-            int nameWidth = Math.max(16, box.listW() - 9 - idWidth - 8);
-            Ef.text(ctx, Ef.ellipsis(entryName(entry, id), nameWidth), box.listX() + 7, rowY + 3, p.ink());
-            Ef.text(ctx, idText, box.listX() + box.listW() - idWidth, rowY + 3, p.ink2());
+        } finally {
+            ctx.disableScissor();
         }
-        if (shown.isEmpty()) {
-            Ef.text(ctx, "没有匹配项", box.listX(), box.listY() + 3, p.ink2());
-        }
-        Ef.scrollbar(ctx, box.x() + box.w() - 4, box.listY(), box.listH(), listScroll,
-                shown.size() * LIST_ROW, box.listH(), p.rule(), p.ink2());
+        Ef.scrollbar(ctx, box.x() + box.w() - 4, box.listY(), box.listH(), scrollPx,
+                contentH, box.listH(), p.rule(), p.ink2());
         if (inBox(box.x(), box.y(), box.w(), box.h(), mouseX, mouseY)) {
             // 鼠标此刻在面板上，指的不是底下那一行：不要顺带出它的说明
             hovered = null;
@@ -1954,13 +1971,13 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         }
     }
 
-    /** 面板里点在第几行：滚动量是整行挪的，行下标直接由行号推出来。 */
+    /** 面板里点在第几行：按当前平滑滚动像素偏移反推出对应行下标。 */
     private int listRowAt(ListBox box, int mouseX, int mouseY) {
         if (mouseX < box.listX() || mouseX >= box.listX() + box.listW()
                 || mouseY < box.listY() || mouseY >= box.listY() + box.listH()) {
             return -1;
         }
-        return listScroll / LIST_ROW + (mouseY - box.listY()) / LIST_ROW;
+        return (mouseY - box.listY() + listScroll.intValue()) / LIST_ROW;
     }
 
     /**
@@ -2114,7 +2131,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         int chipW = chip.isEmpty() ? 0 : Ef.textWidth(chip) + 10;
         int chipX = right - chipW;
         int textW = Math.max(40, chipX - 14 - contentLeft);
-        Ef.text(ctx, Ef.ellipsis(action.label(), textW), contentLeft, row.y + 5, p.ink());
+        Ef.marqueeText(ctx, action.label(), contentLeft, row.y + 5, textW, p.ink());
 
         String detail = action.detail() == null ? "" : action.detail();
         if (!detail.isEmpty()) {
@@ -2359,39 +2376,54 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         int rowH = DROP_ROW_H;
         // 候选多时限制高度并滚动：模型文件动辄几十上百个，全画出来会顶出屏幕
         int visible = Math.min(options.length, DROP_MAX_ROWS);
-        int height = visible * rowH + 4;
+        int viewH = visible * rowH;
+        int totalH = options.length * rowH;
+        int maxDrop = Math.max(0, totalH - viewH);
+        int height = viewH + 4;
         int top = dropTop(height);
-        dropScroll = Math.max(0, Math.min(options.length - visible, dropScroll));
-        Ef.fill(ctx, dropX, top, dropW, height, p.panel());
-        Ef.cutOutline(ctx, dropX, top, dropW, height, p.ink(), Ef.CUT);
+        dropScroll.update(maxDrop, NewClickGui.animations());
+        int scrollPx = dropScroll.intValue();
+        EndfieldWidgets.paintPopupSurface(ctx, p, dropX, top, dropW, height, Ef.CUT, EfCanvas.Corner.BR);
 
         Object current = currentOf(dropdown, dropPart);
-        for (int i = 0; i < visible; i++) {
-            int index = dropScroll + i;
-            int oy = top + 2 + i * rowH;
-            boolean hover = mouseX >= dropX && mouseX <= dropX + dropW && mouseY >= oy && mouseY < oy + rowH;
-            boolean active = options[index] == current;
-            if (hover) {
-                Ef.fill(ctx, dropX + 1, oy, dropW - 2, rowH, Ef.mix(p.panel(), p.ink(), 0.08F));
+        int listTopY = top + 2;
+        int listBottomY = listTopY + viewH;
+        ctx.enableScissor(dropX + 1, listTopY, dropX + dropW - 1, listBottomY);
+        try {
+            int first = Math.max(0, scrollPx / rowH);
+            for (int index = first; index < options.length; index++) {
+                int oy = listTopY + index * rowH - scrollPx;
+                if (oy >= listBottomY) {
+                    break;
+                }
+                if (oy + rowH <= listTopY) {
+                    continue;
+                }
+                boolean hover = mouseX >= dropX && mouseX <= dropX + dropW
+                        && mouseY >= Math.max(oy, listTopY) && mouseY < Math.min(oy + rowH, listBottomY);
+                boolean active = options[index] == current;
+                if (hover) {
+                    Ef.fill(ctx, dropX + 1, oy, dropW - 2, rowH, Ef.mix(p.panel(), p.ink(), 0.08F));
+                }
+                if (active) {
+                    Ef.fill(ctx, dropX + 1, oy, 2, rowH, p.trace());
+                }
+                String label = enumLabel(options[index]);
+                if (hover && Ef.textWidth(label) > dropW - 14) {
+                    truncatedHover = label;
+                }
+                Ef.marqueeText(ctx, label, dropX + 8, oy + 3, dropW - 14, active ? p.ink() : p.ink2());
             }
-            if (active) {
-                Ef.fill(ctx, dropX + 1, oy, 2, rowH, p.trace());
-            }
-            String label = enumLabel(options[index]);
-            String shown = Ef.ellipsis(label, dropW - 14);
-            // 被裁短的那一条在悬停时补出全名：模型文件名动辄三四十个字符，省略号后面才是区分点
-            if (hover && !shown.equals(label)) {
-                truncatedHover = label;
-            }
-            Ef.text(ctx, shown, dropX + 8, oy + 3, active ? p.ink() : p.ink2());
+        } finally {
+            ctx.disableScissor();
         }
         // 滚动条：只在真的滚得动时画，免得短列表也挂一条
-        if (options.length > visible) {
+        if (maxDrop > 0) {
             int trackX = dropX + dropW - 3;
             int trackH = height - 4;
             Ef.fill(ctx, trackX, top + 2, 2, trackH, Ef.mix(p.panel(), p.ink(), 0.12F));
             int thumbH = Math.max(8, trackH * visible / options.length);
-            int thumbY = top + 2 + (trackH - thumbH) * dropScroll / Math.max(1, options.length - visible);
+            int thumbY = top + 2 + (int) Math.round((trackH - thumbH) * (scrollPx / (double) Math.max(1, maxDrop)));
             Ef.fill(ctx, trackX, thumbY, 2, thumbH, p.ink2());
         }
     }
@@ -2413,7 +2445,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
 
     // ------------------------------------------------------------------ 交互
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         int mx = (int) mouseX;
         int my = (int) mouseY;
         // 上一次拖动在这里收尾：重新点击就重新判定
@@ -2431,16 +2463,15 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             int rowH = DROP_ROW_H;
             int visible = Math.min(options.length, DROP_MAX_ROWS);
             int top = dropTop(visible * rowH + 4);
-            if (mx >= dropX && mx <= dropX + dropW && my >= top && my <= top + visible * rowH + 4) {
-                // 命中要加上滚动偏移：画出来的是 dropScroll 之后的那一段
-                int index = dropScroll + (my - top - 2) / rowH;
+            if (mx >= dropX && mx <= dropX + dropW && my >= top + 2 && my < top + 2 + visible * rowH) {
+                int index = (my - top - 2 + dropScroll.intValue()) / rowH;
                 if (index >= 0 && index < options.length) {
                     applyOption(dropdown, dropPart, options[index]);
                 }
             }
             dropdown = null;
             dropPart = -1;
-            dropScroll = 0;
+            dropScroll.reset();
             return true;
         }
 
@@ -2579,7 +2610,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     }
 
     /** 键位捕获：下一次按键直接写回配置，右键清除由 apply 处理。 */
-    private boolean captureKey(EfWidget self, int keyCode, int scanCode, int modifiers) {
+    private boolean captureKey(UiWidget self, int keyCode, int scanCode, int modifiers) {
         if (keyTarget == null) {
             return false;
         }
@@ -2591,14 +2622,14 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         return true;
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         // 下拉打开时滚轮先滚它：候选多到要滚动时，滚轮是唯一能翻的手段
         if (dropdown != null) {
             Object[] options = optionsFor(dropdown, dropPart);
             int visible = Math.min(options.length, DROP_MAX_ROWS);
             if (options.length > visible) {
-                int step = (int) Math.signum(amount);
-                dropScroll = Math.max(0, Math.min(options.length - visible, dropScroll - step));
+                int maxDrop = (options.length - visible) * DROP_ROW_H;
+                dropScroll.scrollBy(-Math.signum(amount) * DROP_ROW_H * 2.0D, maxDrop);
                 return true;
             }
         }
@@ -2606,10 +2637,9 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         editor.close();
         if (listPanel != null) {
             ListBox box = listBox();
-            int step = (int) (Math.signum(amount) * LIST_ROW);
             if (box != null && inBox(box.x(), box.y(), box.w(), box.h(), (int) mouseX, (int) mouseY)) {
                 // 面板上的滚轮只滚列表，正文一行都不动
-                listScroll = Math.max(0, Math.min(listMaxScroll(box), listScroll - step));
+                listScroll.scrollBy(-Math.signum(amount) * LIST_ROW * 2.0D, listMaxScroll(box));
                 return true;
             }
             listPanel = null;
@@ -2620,9 +2650,10 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         // 滚动会挪动行，下拉与浮层跟着旧坐标走就会错位：直接收起来
         dropdown = null;
         dropPart = -1;
+        dropScroll.reset();
         palettePanel.close();
         buildRows();
-        scroll = Math.max(0, Math.min(maxScroll(), scroll - (int) (Math.signum(amount) * 18)));
+        scroll.scrollBy(-Math.signum(amount) * 28.0D, maxScroll());
         return true;
     }
 
@@ -3055,7 +3086,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     }
 
     /** 拖动中：滑轨矩形按按下时记下的那份算，避免数值变化导致轨道左右跳。 */
-    private boolean drag(EfWidget self, double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+    private boolean drag(UiWidget self, double mouseX, double mouseY, int button, double deltaX, double deltaY) {
         if (dragRef == null) {
             return false;
         }

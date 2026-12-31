@@ -5,7 +5,6 @@ import me.matl114.gui.GenericScreen;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import net.minecraft.client.gui.components.EditBox;
 
 /**

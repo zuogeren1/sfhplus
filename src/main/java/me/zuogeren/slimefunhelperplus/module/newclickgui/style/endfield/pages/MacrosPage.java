@@ -8,9 +8,9 @@ import me.matl114.hacks.modules.task.EventCommand;
 import me.matl114.hacks.utils.config.PrimitivePairList;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EfCanvas;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 
 /**
  * 「宏」页：绑定命令与事件命令两个模块的配置合在一起，按各自的配置路径分节。

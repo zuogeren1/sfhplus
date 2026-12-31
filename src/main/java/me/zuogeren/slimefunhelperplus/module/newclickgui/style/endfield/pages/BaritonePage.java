@@ -26,14 +26,15 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.core.BoundsResolver;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.RecordFieldOps;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.ValueCodec;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EfCanvas;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldColorPalette;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldTabBar;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldWidgets;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.FieldEditor;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -90,7 +91,7 @@ public class BaritonePage extends GenericScreen {
 
     private int contentLeft;
     private int contentWidth;
-    private int scroll;
+    private final SmoothScroll scroll = new SmoothScroll();
     private int totalHeight;
 
     private final List<Row> rows = new ArrayList<>();
@@ -303,7 +304,7 @@ public class BaritonePage extends GenericScreen {
         super.init0();
         this.x = 0;
         this.y = 0;
-        this.scroll = 0;
+        this.scroll.reset();
         // 重建控件会把屏幕上的输入框全清掉，手里那一格跟着作废
         editor.close();
         palettePanel.close();
@@ -324,7 +325,7 @@ public class BaritonePage extends GenericScreen {
         winY = (this.height - winH) / 2;
         barH = tabBar.measure(winW, light());
 
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .drag(this::drag, () -> dragEntry != null)
                 .scroll(this::wheel)
@@ -341,7 +342,7 @@ public class BaritonePage extends GenericScreen {
                     "搜索 Baritone 设置");
             HostControls.setValueQuietly(box, query, text -> {
                 query = text;
-                scroll = 0;
+                scroll.reset();
                 dropdown = null;
                 palettePanel.close();
                 editor.close();
@@ -446,9 +447,9 @@ public class BaritonePage extends GenericScreen {
 
         List<Entry> visible = shown();
         totalHeight = visible.size() * ROW_H;
-        scroll = Math.max(0, Math.min(maxScroll(), scroll));
+        scroll.clamp(maxScroll());
 
-        int y = bodyTop() - scroll;
+        int y = bodyTop() - scroll.intValue();
         for (Entry entry : visible) {
             rows.add(new Row(entry.index(), y, entry));
             y += ROW_H;
@@ -461,17 +462,21 @@ public class BaritonePage extends GenericScreen {
 
     // ------------------------------------------------------------------ 绘制
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
         buildRows();
+        int prevScroll = scroll.intValue();
+        if (scroll.update(maxScroll(), NewClickGui.animations()) || scroll.intValue() != prevScroll) {
+            buildRows();
+        }
         hovered = null;
 
         paintBar(ctx, p, mouseX, mouseY);
         paintSearch(ctx, p);
         paintBody(ctx, p, mouseX, mouseY);
-        paintDropdown(ctx, p, mouseX, mouseY);
         paintFooter(ctx, p);
         paintFrame(ctx, p);
+        paintDropdown(ctx, p, mouseX, mouseY);
         paintPalette(ctx, p, mouseX, mouseY);
         paintTooltip(ctx, p, mouseX, mouseY);
     }
@@ -492,7 +497,7 @@ public class BaritonePage extends GenericScreen {
         int boxX = winX + 8;
         int boxW = searchWidth();
         boolean focused = searchBox != null && searchBox.isFocused();
-        Ef.fill(ctx, boxX, y + 4, boxW, 13, p.paper());
+        Ef.cutFill(ctx, boxX, y + 4, boxW, 13, p.paper(), p.cut());
         Ef.cutOutline(ctx, boxX, y + 4, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
         if (focused) {
             Ef.fill(ctx, boxX + 1, y + 15, boxW - 2, 2, p.trace());
@@ -515,7 +520,7 @@ public class BaritonePage extends GenericScreen {
     private void paintBody(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
         int top = bodyTop();
         int height = bodyHeight();
-        Ef.fill(ctx, winX, top, winW, height, p.paper());
+        EndfieldWidgets.paintPaperSurface(ctx, p, winX, top, winW, height);
 
         ctx.enableScissor(winX, top, winX + winW, top + height);
         try {
@@ -540,7 +545,7 @@ public class BaritonePage extends GenericScreen {
         } finally {
             ctx.disableScissor();
         }
-        Ef.scrollbar(ctx, winX + winW - 4, top + 2, height - 6, scroll, totalHeight, height, p.rule(), p.ink2());
+        Ef.scrollbar(ctx, winX + winW - 4, top + 2, height - 6, scroll.intValue(), totalHeight, height, p.rule(), p.ink2());
     }
 
     /** 空页与不可用都只写一句完整的话。 */
@@ -566,7 +571,7 @@ public class BaritonePage extends GenericScreen {
         // 行首序号是这一项在设置表里的真实位置
         String index = String.format(Locale.ROOT, "%03d", row.index());
         Ef.tracked(ctx, index, contentLeft, y + 5, p.ink2(), 1);
-        Ef.text(ctx, Ef.ellipsis(label(row.entry()), labelWidth()), textX(), y + 5, p.ink());
+        Ef.marqueeText(ctx, label(row.entry()), textX(), y + 5, labelWidth(), p.ink());
         Ef.rule(ctx, contentLeft - 4, y + ROW_H - 1, contentWidth + 8, Ef.alpha(p.rule(), 0.55F));
 
         paintReset(ctx, p, row, mouseX, mouseY);
@@ -637,13 +642,7 @@ public class BaritonePage extends GenericScreen {
         boolean hot = mouseX >= iconX - 2 && mouseX <= iconX + 12 && mouseY >= y && mouseY < y + 12;
         // 值跑出厂值的那一行，图标铺当前位置色：一眼能看出哪一行动过
         boolean modified = !Objects.equals(valueOf(row.entry()), def);
-        if (modified) {
-            Ef.cutFill(ctx, iconX - 1, y + 3, 12, 12, p.trace(), p.cut());
-        } else if (hot) {
-            Ef.cutFill(ctx, iconX - 1, y + 3, 12, 12, p.chip(), p.cut());
-        }
-        int fg = modified ? p.onTrace() : (hot ? p.ink() : p.ink2());
-        Ef.icon(ctx, HostControls.resetIcon(), iconX + 1, y + 4, 9, fg);
+        EndfieldWidgets.paintResetButton(ctx, p, iconX - 1, y + 3, 12, modified, hot);
     }
 
     /** 开关块：实心墨块 = 开，虚线框 = 关，点一下切一次。 */
@@ -707,8 +706,7 @@ public class BaritonePage extends GenericScreen {
         int rowH = 13;
         int height = options.length * rowH + 4;
         int top = dropTop(height);
-        Ef.fill(ctx, dropX, top, dropW, height, p.panel());
-        Ef.cutOutline(ctx, dropX, top, dropW, height, p.ink(), p.cut());
+        EndfieldWidgets.paintPopupSurface(ctx, p, dropX, top, dropW, height, p.cut(), EfCanvas.Corner.BR);
 
         Object current = valueOf(dropdown);
         for (int i = 0; i < options.length; i++) {
@@ -721,7 +719,7 @@ public class BaritonePage extends GenericScreen {
             if (active) {
                 Ef.fill(ctx, dropX + 1, oy, 2, rowH, p.trace());
             }
-            Ef.text(ctx, Ef.ellipsis(enumLabel(options[i]), dropW - 14), dropX + 8, oy + 3, active ? p.ink() : p.ink2());
+            Ef.marqueeText(ctx, enumLabel(options[i]), dropX + 8, oy + 3, dropW - 14, active ? p.ink() : p.ink2());
         }
     }
 
@@ -789,7 +787,7 @@ public class BaritonePage extends GenericScreen {
 
     // ------------------------------------------------------------------ 交互
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         int mx = (int) mouseX;
         int my = (int) mouseY;
         // 输入框是原版控件：落在它上面的这一下要还给输入框，否则光标都挪不动
@@ -1040,7 +1038,7 @@ public class BaritonePage extends GenericScreen {
     }
 
     /** 拖动中：轨道矩形与区间按按下那一刻记下的算。 */
-    private boolean drag(EfWidget self, double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+    private boolean drag(UiWidget self, double mouseX, double mouseY, int button, double deltaX, double deltaY) {
         if (dragEntry == null) {
             return false;
         }
@@ -1048,7 +1046,7 @@ public class BaritonePage extends GenericScreen {
         return true;
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         if (mouseY < bodyTop() || mouseY > bodyTop() + bodyHeight()) {
             return false;
         }
@@ -1057,7 +1055,7 @@ public class BaritonePage extends GenericScreen {
         palettePanel.close();
         editor.close();
         buildRows();
-        scroll = Math.max(0, Math.min(maxScroll(), scroll - (int) (Math.signum(amount) * 18)));
+        scroll.scrollBy(-Math.signum(amount) * 28.0D, maxScroll());
         return true;
     }
 }

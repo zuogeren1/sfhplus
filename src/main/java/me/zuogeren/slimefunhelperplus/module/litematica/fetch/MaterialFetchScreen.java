@@ -23,11 +23,13 @@ import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialBuy
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi.MarkdownMissingRow;
 import me.zuogeren.slimefunhelperplus.module.litematica.ui.LitematicaMaterialListUi.MissingMaterialSummary;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SlateUi;
+import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
 import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftStep;
+import me.zuogeren.slimefunhelperplus.util.hud.HudCanvas;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -116,7 +118,6 @@ public class MaterialFetchScreen extends GenericScreen {
 
     private final Screen parentScreen;
     private final MaterialListBase materialList;
-    private final EfCanvas.Palette pal = EfCanvas.currentPalette();
 
     private final List<PlanRow> allRows = new ArrayList<>();
     private final List<PlanRow> filteredRows = new ArrayList<>();
@@ -134,7 +135,8 @@ public class MaterialFetchScreen extends GenericScreen {
     private EditBox radiusBox;
     private String query = "";
     private int radiusValue;
-    private int scrollOffset = 0;
+    private final SmoothScroll scroll = new SmoothScroll();
+    private boolean qtyBoxesSyncPending = false;
 
     private int totalWhitelistInDim = 0;
     private int inRadiusContainers = 0;
@@ -183,7 +185,7 @@ public class MaterialFetchScreen extends GenericScreen {
     @Override
     protected void refreshWidgets() {
         super.refreshWidgets();
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .scroll(this::wheel)
                 .addTo(this);
@@ -196,7 +198,7 @@ public class MaterialFetchScreen extends GenericScreen {
                 SEARCH_W - 8,
                 48,
                 Component.literal("搜索材料"));
-        this.searchBox.setTextColor(pal.ink());
+        this.searchBox.setTextColor(SlateUi.INK);
         HostControls.setValueQuietly(this.searchBox, query, this::onSearchChanged);
         this.addRenderableWidget(this.searchBox);
 
@@ -209,7 +211,7 @@ public class MaterialFetchScreen extends GenericScreen {
                 RADIUS_BOX_W - 8,
                 4,
                 "0=不限");
-        this.radiusBox.setTextColor(pal.ink());
+        this.radiusBox.setTextColor(SlateUi.INK);
         HostControls.setValueQuietly(this.radiusBox, String.valueOf(radiusValue), this::onRadiusChanged);
         this.addRenderableWidget(this.radiusBox);
 
@@ -289,7 +291,7 @@ public class MaterialFetchScreen extends GenericScreen {
 
     private void onSearchChanged(String text) {
         this.query = text == null ? "" : text;
-        this.scrollOffset = 0;
+        this.scroll.reset();
         applyFilter();
         syncRowQtyBoxes();
     }
@@ -308,7 +310,7 @@ public class MaterialFetchScreen extends GenericScreen {
         if (mod != null) {
             mod.fetchDefaultRadius.set(clamped);
         }
-        this.scrollOffset = 0;
+        this.scroll.reset();
         reloadPlan();
         syncRowQtyBoxes();
     }
@@ -347,10 +349,7 @@ public class MaterialFetchScreen extends GenericScreen {
                 }
             }
         }
-        int maxScroll = maxScrollOffset();
-        if (scrollOffset > maxScroll) {
-            scrollOffset = maxScroll;
-        }
+        scroll.clamp(maxScrollOffset());
     }
 
     private static boolean hasTree(PlanRow row) {
@@ -385,7 +384,7 @@ public class MaterialFetchScreen extends GenericScreen {
 
     private List<VisibleSlot> computeVisibleSlots() {
         List<VisibleSlot> slots = new ArrayList<>();
-        int curY = LIST_Y - scrollOffset;
+        int curY = LIST_Y - scroll.intValue();
         for (int i = 0; i < displayEntries.size(); i++) {
             DisplayEntry entry = displayEntries.get(i);
             int h = entry.height();
@@ -399,6 +398,46 @@ public class MaterialFetchScreen extends GenericScreen {
 
     private int maxScrollOffset() {
         return Math.max(0, totalDisplayHeight() - LIST_H);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (qtyBoxesSyncPending) {
+            qtyBoxesSyncPending = false;
+            syncRowQtyBoxes();
+        }
+    }
+
+    /** 仅更新已挂载输入框的坐标与可见性，不增删控件树，供平滑滚动逐帧跟随。 */
+    private void updateMountedQtyBoxPositions() {
+        if (rowQtyBoxes.isEmpty()) {
+            return;
+        }
+        Map<PlanRow, Integer> targetY = new LinkedHashMap<>();
+        for (VisibleSlot slot : computeVisibleSlots()) {
+            DisplayEntry entry = slot.entry();
+            if (entry.isMissingSummary() || entry.isTreeNode() || entry.row() == null || entry.row().kind != PlanRowKind.DIRECT_FETCH) {
+                continue;
+            }
+            if (slot.relY() < LIST_Y || slot.relY() + slot.height() > LIST_Y + LIST_H) {
+                continue;
+            }
+            targetY.put(entry.row(), panelY + slot.relY() + 10);
+        }
+        for (Map.Entry<PlanRow, EditBox> e : rowQtyBoxes.entrySet()) {
+            EditBox box = e.getValue();
+            Integer nextY = targetY.get(e.getKey());
+            if (nextY != null) {
+                box.setY(nextY);
+                box.setVisible(true);
+                box.active = true;
+            } else {
+                box.setVisible(false);
+                box.active = false;
+                box.setFocused(false);
+            }
+        }
     }
 
     private void syncRowQtyBoxes() {
@@ -434,6 +473,8 @@ public class MaterialFetchScreen extends GenericScreen {
             EditBox existing = rowQtyBoxes.get(row);
             if (existing != null) {
                 existing.setY(boxY);
+                existing.setVisible(true);
+                existing.active = true;
             } else {
                 EditBox box = HostControls.editBox(
                         panelX + LIST_X + QTY_BOX_REL_X + 3,
@@ -441,7 +482,7 @@ public class MaterialFetchScreen extends GenericScreen {
                         QTY_BOX_W - 6,
                         6,
                         "1");
-                box.setTextColor(pal.ink());
+                box.setTextColor(SlateUi.INK);
                 HostControls.setValueQuietly(box, String.valueOf(row.fetchAmount), text -> {
                     int val = parseNonNegativeInt(text, -1);
                     if (val >= 0) {
@@ -456,16 +497,20 @@ public class MaterialFetchScreen extends GenericScreen {
         }
     }
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+        int prevScroll = scroll.intValue();
+        scroll.update(maxScrollOffset(), true);
+        if (scroll.intValue() != prevScroll) {
+            updateMountedQtyBoxPositions();
+            qtyBoxesSyncPending = true;
+        }
         int px = panelX;
         int py = panelY;
-        EfCanvas.fill(ctx, 0, 0, this.width, this.height, VEIL);
-        EfCanvas.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
-        EfCanvas.fill(ctx, px, py, PANEL_W, 1, pal.rule());
-        EfCanvas.fill(ctx, px, py + PANEL_H - 1, PANEL_W, 1, pal.rule());
+        SlateUi.backdrop(ctx, this.width, this.height, VEIL);
+        SlateUi.window(ctx, px, py, PANEL_W, PANEL_H);
+        SlateUi.headerBar(ctx, px, py, PANEL_W, 24);
+        SlateUi.headerTitle(ctx, px, py, 24, "投影助手 · 自动收集", SlateUi.ACCENT);
 
-        String titleStr = "投影助手 · 自动收集";
-        EfCanvas.text(ctx, titleStr, px + 10, py + 10, pal.ink());
         int directCount = 0;
         int craftCount = 0;
         int missingCount = 0;
@@ -481,9 +526,9 @@ public class MaterialFetchScreen extends GenericScreen {
         String topSummary = String.format(
                 "直取 %d · 可合成 %d · 缺料 %d · 空盒 %d",
                 directCount, craftCount, missingCount, shulkerPrep.usableEmptyBoxesInInv());
-        EfCanvas.text(ctx, topSummary, px + PANEL_W - 10 - EfCanvas.textWidth(topSummary), py + 10, pal.ink2());
+        SlateUi.textRight(ctx, topSummary, px + PANEL_W - 10, py + 8, SlateUi.INK2);
 
-        // 面板上方外部快捷按钮条（模仿 QuickButton，减轻面板内部拥挤）
+        // 面板上方外部快捷按钮条
         int relX = mouseX - px;
         int relY = mouseY - py;
         LitematicaHelperModule mod = LitematicaHelperModule.INSTANCE;
@@ -504,23 +549,27 @@ public class MaterialFetchScreen extends GenericScreen {
                 inRect(relX, relY, SHOP_BTN_X, TOP_BAR_Y, SHOP_BTN_W, TOP_BAR_H));
 
         // 工具栏输入框与筛选/勾选按钮
-        EfCanvas.fill(ctx, px + SEARCH_X, py + TOOLBAR_Y, SEARCH_W, TOOL_H, 0xFF151518);
-        EfCanvas.text(ctx, "半径", px + RADIUS_LABEL_X, py + TOOLBAR_Y + 5, pal.ink2());
-        EfCanvas.fill(ctx, px + RADIUS_BOX_X, py + TOOLBAR_Y, RADIUS_BOX_W, TOOL_H, 0xFF151518);
+        SlateUi.searchBox(ctx, px + SEARCH_X, py + TOOLBAR_Y, SEARCH_W, TOOL_H,
+                searchBox != null && searchBox.isFocused(),
+                inRect(relX, relY, SEARCH_X, TOOLBAR_Y, SEARCH_W, TOOL_H));
+        SlateUi.text(ctx, "半径", px + RADIUS_LABEL_X, py + TOOLBAR_Y + 5, SlateUi.INK2);
+        SlateUi.searchBox(ctx, px + RADIUS_BOX_X, py + TOOLBAR_Y, RADIUS_BOX_W, TOOL_H,
+                radiusBox != null && radiusBox.isFocused(),
+                inRect(relX, relY, RADIUS_BOX_X, TOOLBAR_Y, RADIUS_BOX_W, TOOL_H));
 
         drawBtn(ctx, px + SEL_ALL_X, py + TOOLBAR_Y, SEL_BTN_W, TOOL_H, "全选", false,
                 inRect(relX, relY, SEL_ALL_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H));
         drawBtn(ctx, px + SEL_NONE_X, py + TOOLBAR_Y, SEL_BTN_W, TOOL_H, "不选", false,
                 inRect(relX, relY, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H));
-        drawBtn(ctx, px + MISSING_BTN_X, py + TOOLBAR_Y, MISSING_BTN_W, TOOL_H, "仅缺失", onlyMissingMaterials,
+        SlateUi.tab(ctx, px + MISSING_BTN_X, py + TOOLBAR_Y, MISSING_BTN_W, TOOL_H, "仅缺失", onlyMissingMaterials,
                 inRect(relX, relY, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H));
 
-        // 状态与锁定圆心提示条（完整宽度）
+        // 状态与锁定圆心提示条
         String statusText = buildStatusLine(mod);
-        EfCanvas.text(ctx, trimToWidth(statusText, LIST_W), px + LIST_X, py + STATUS_Y + 2, pal.ink2());
+        SlateUi.marqueeText(ctx, statusText, px + LIST_X, py + STATUS_Y + 2, LIST_W, SlateUi.INK2);
 
-        // 材料列表背景
-        EfCanvas.fill(ctx, px + LIST_X, py + LIST_Y, LIST_W, LIST_H, pal.panel());
+        // 材料列表分层卡片
+        SlateUi.card(ctx, px + LIST_X, py + LIST_Y, LIST_W, LIST_H);
         if (onlyMissingMaterials ? filteredMissingSummaries.isEmpty() : filteredRows.isEmpty()) {
             String msg;
             if (onlyMissingMaterials) {
@@ -532,14 +581,14 @@ public class MaterialFetchScreen extends GenericScreen {
                         ? "当前维度尚未添加白名单箱子：请用木棍选区后按快捷键或执行 /!!lh add"
                         : "没有匹配的缺失材料";
             }
-            List<String> lines = EfCanvas.wrap(msg, LIST_W - 40);
+            List<String> lines = SlateUi.wrap(msg, LIST_W - 40);
             int ty = py + LIST_Y + (LIST_H - lines.size() * 12) / 2;
             for (String line : lines) {
-                EfCanvas.text(ctx, line, px + LIST_X + (LIST_W - EfCanvas.textWidth(line)) / 2, ty, pal.ink2());
+                SlateUi.textCenter(ctx, line, px + LIST_X + LIST_W / 2, ty, SlateUi.INK2);
                 ty += 12;
             }
         } else {
-            ctx.enableScissor(px + LIST_X, py + LIST_Y, px + LIST_X + LIST_W, py + LIST_Y + LIST_H);
+            ctx.enableScissor(px + LIST_X + 1, py + LIST_Y + 1, px + LIST_X + LIST_W - 1, py + LIST_Y + LIST_H - 1);
             try {
                 List<VisibleSlot> visible = computeVisibleSlots();
                 for (VisibleSlot slot : visible) {
@@ -558,25 +607,19 @@ public class MaterialFetchScreen extends GenericScreen {
                     }
                     int rx = px + LIST_X;
                     int ry = py + slot.relY();
-                    int rowBg = (slot.index() % 2 == 0) ? 0xFF1F1F24 : 0xFF23232A;
-                    EfCanvas.fill(ctx, rx + 1, ry + 1, LIST_W - 10, ROW_H - 2, rowBg);
+                    boolean rowHover = inRect(relX, relY, LIST_X, LIST_Y, LIST_W - 8, LIST_H)
+                            && inRect(relX, relY, LIST_X, slot.relY(), LIST_W - 8, ROW_H - 1);
+                    SlateUi.rowBg(ctx, rx + 2, ry + 1, LIST_W - 12, ROW_H - 2,
+                            row.kind != PlanRowKind.MISSING && row.selected, rowHover, slot.index() % 2 == 1);
 
                     int cx = rx + CHECK_REL_X;
                     int cy = ry + (ROW_H - CHECK_SIZE) / 2;
-                    if (row.kind == PlanRowKind.DIRECT_FETCH || row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE) {
-                        EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, row.selected ? pal.signal() : 0xFF3A3A3A);
-                        if (row.selected) {
-                            EfCanvas.text(ctx, "✓", cx + 2, cy + 2, pal.onSignal());
-                        }
-                    } else {
-                        EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, 0xFF2A2A2E);
-                        EfCanvas.text(ctx, "×", cx + 3, cy + 2, 0xFF885555);
-                    }
+                    SlateUi.checkbox(ctx, cx, cy, CHECK_SIZE, row.kind != PlanRowKind.MISSING, row.selected);
 
                     ctx.drawItem(row.sample, rx + 24, ry + 6, 0, 0);
                     int textMaxW = row.kind == PlanRowKind.DIRECT_FETCH ? 210 : 250;
-                    int titleColor = row.kind == PlanRowKind.MISSING ? 0xFF9A9AA2 : pal.ink();
-                    EfCanvas.text(ctx, trimToWidth(row.displayName, textMaxW), rx + 44, ry + 4, titleColor);
+                    int titleColor = row.kind == PlanRowKind.MISSING ? SlateUi.INK2 : SlateUi.INK;
+                    SlateUi.marqueeText(ctx, row.displayName, rx + 44, ry + 4, textMaxW, titleColor);
 
                     if (row.kind == PlanRowKind.DIRECT_FETCH) {
                         String sub = String.format(
@@ -586,17 +629,17 @@ public class MaterialFetchScreen extends GenericScreen {
                                 row.warehouseLoose,
                                 row.warehouseShulker,
                                 row.warehouseContainers);
-                        EfCanvas.text(ctx, trimToWidth(sub, 250), rx + 44, ry + 16, pal.ink2());
-                        EfCanvas.fill(ctx, rx + QTY_BOX_REL_X, ry + 6, QTY_BOX_W, 16, 0xFF151518);
+                        SlateUi.marqueeText(ctx, sub, rx + 44, ry + 16, 250, SlateUi.INK2);
+                        SlateUi.insetBox(ctx, rx + QTY_BOX_REL_X, ry + 6, QTY_BOX_W, 16, SlateUi.BORDER);
                     } else if (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE && row.craftPlan != null) {
                         String prefix = row.directTakenBefore > 0
                                 ? "补合 " + row.shortage + " (另直取" + row.directTakenBefore + ")"
                                 : "缺 " + row.shortage;
                         String sub = prefix + " · 原料: " + row.craftPlan.summaryText();
-                        EfCanvas.text(ctx, trimToWidth(sub, 275), rx + 44, ry + 16, 0xFFD9C07E);
+                        SlateUi.marqueeText(ctx, sub, rx + 44, ry + 16, 275, SlateUi.WARN);
                         String arrow = collapsedKeys.contains(row.cacheKey) ? " ▸" : " ▾";
                         String badge = "可合成 ×" + row.craftPlan.expectedProduced() + arrow;
-                        EfCanvas.text(ctx, badge, rx + LIST_W - 14 - EfCanvas.textWidth(badge), ry + 10, 0xFFE5B567);
+                        SlateUi.textRight(ctx, badge, rx + LIST_W - 14, ry + 10, SlateUi.WARN);
                     } else {
                         String sub = row.directTakenBefore > 0
                                 ? String.format("仍缺 %d (直取%d后)", row.shortage, row.directTakenBefore)
@@ -605,31 +648,26 @@ public class MaterialFetchScreen extends GenericScreen {
                             WarehouseCraftPlanner.RawNeed first = row.craftPlan.missingNeeds().getFirst();
                             sub += " · 缺料如 " + first.count() + "×" + first.resolvedLabel();
                         }
-                        EfCanvas.text(ctx, trimToWidth(sub, 275), rx + 44, ry + 16, 0xFF7A7A84);
+                        SlateUi.marqueeText(ctx, sub, rx + 44, ry + 16, 275, SlateUi.INK_DIM);
                         boolean treeable = hasTree(row);
                         String arrow = treeable ? (collapsedKeys.contains(row.cacheKey) ? " ▸" : " ▾") : "";
                         String badge = (row.hasCraftRecipe
                                 ? "原料不足"
                                 : (row.directTakenBefore > 0 ? "仓库余量不足" : "仓库中不存在"))
                                 + arrow;
-                        int badgeColor = row.hasCraftRecipe ? 0xFFE5B567 : 0xFFE88A66;
-                        EfCanvas.text(ctx, badge, rx + LIST_W - 14 - EfCanvas.textWidth(badge), ry + 10, badgeColor);
+                        int badgeColor = row.hasCraftRecipe ? SlateUi.WARN : SlateUi.ERR;
+                        SlateUi.textRight(ctx, badge, rx + LIST_W - 14, ry + 10, badgeColor);
                     }
                 }
             } finally {
                 ctx.disableScissor();
             }
-            // 简洁滚动条
-            int maxScroll = maxScrollOffset();
-            int totalH = totalDisplayHeight();
-            if (maxScroll > 0 && totalH > 0) {
-                int barH = Math.max(18, (int) ((long) LIST_H * LIST_H / totalH));
-                int barY = py + LIST_Y + (int) ((long) (LIST_H - barH) * scrollOffset / maxScroll);
-                EfCanvas.fill(ctx, px + LIST_X + LIST_W - 5, barY, 3, barH, pal.signal());
-            }
+            SlateUi.scrollbar(ctx, px + LIST_X + LIST_W - 5, py + LIST_Y + 4, LIST_H - 8,
+                    scroll.intValue(), totalDisplayHeight(), LIST_H);
         }
 
         // 底栏
+        SlateUi.divider(ctx, px + 1, py + FOOTER_Y - 5, PANEL_W - 2);
         String footerText;
         if (onlyMissingMaterials) {
             long totalMissingQty = 0;
@@ -657,27 +695,21 @@ public class MaterialFetchScreen extends GenericScreen {
                     inRadiusContainers,
                     totalWhitelistInDim);
         }
-        EfCanvas.text(ctx, trimToWidth(footerText, EXPORT_BTN_X - 16), px + LIST_X, py + FOOTER_Y + 6, pal.ink2());
+        SlateUi.text(ctx, SlateUi.ellipsis(footerText, EXPORT_BTN_X - 16), px + LIST_X, py + FOOTER_Y + 6, SlateUi.INK2);
 
         boolean hasExportable = hasExportableMissing();
         boolean exportHot = hasExportable && inRect(relX, relY, EXPORT_BTN_X, FOOTER_Y, EXPORT_BTN_W, FOOTER_BTN_H);
-        int exportBg = !hasExportable ? 0xFF333336 : (exportHot ? 0xFF38383C : 0xFF2D2D35);
-        EfCanvas.cutFill(ctx, px + EXPORT_BTN_X, py + FOOTER_Y, EXPORT_BTN_W, FOOTER_BTN_H, exportBg, 4, EfCanvas.Corner.BR);
-        String exportTxt = "导出MD";
-        EfCanvas.text(
-                ctx,
-                exportTxt,
-                px + EXPORT_BTN_X + (EXPORT_BTN_W - EfCanvas.textWidth(exportTxt)) / 2,
-                py + FOOTER_Y + (FOOTER_BTN_H - 8) / 2,
-                hasExportable ? pal.ink() : 0xFF6A6A6E);
+        SlateUi.button(ctx, px + EXPORT_BTN_X, py + FOOTER_Y, EXPORT_BTN_W, FOOTER_BTN_H,
+                "导出MD", SlateUi.Tone.SECONDARY, exportHot, hasExportable);
 
         boolean busy = mod != null && mod.getFetchEngine().isRunning();
         boolean paused = mod != null && mod.getFetchEngine().isPausedFull();
         String startText = busy ? "停止任务" : (paused ? "继续收集" : "开始收集");
-        drawBtn(ctx, px + START_BTN_X, py + FOOTER_Y, START_BTN_W, FOOTER_BTN_H, startText, true,
-                inRect(relX, relY, START_BTN_X, FOOTER_Y, START_BTN_W, FOOTER_BTN_H));
-        drawBtn(ctx, px + BACK_BTN_X, py + FOOTER_Y, BACK_BTN_W, FOOTER_BTN_H, "返回", false,
-                inRect(relX, relY, BACK_BTN_X, FOOTER_Y, BACK_BTN_W, FOOTER_BTN_H));
+        SlateUi.button(ctx, px + START_BTN_X, py + FOOTER_Y, START_BTN_W, FOOTER_BTN_H, startText,
+                busy ? SlateUi.Tone.DANGER : SlateUi.Tone.PRIMARY,
+                inRect(relX, relY, START_BTN_X, FOOTER_Y, START_BTN_W, FOOTER_BTN_H), true);
+        SlateUi.button(ctx, px + BACK_BTN_X, py + FOOTER_Y, BACK_BTN_W, FOOTER_BTN_H, "返回",
+                SlateUi.Tone.SECONDARY, inRect(relX, relY, BACK_BTN_X, FOOTER_Y, BACK_BTN_W, FOOTER_BTN_H), true);
 
         paintTooltip(ctx, mouseX, mouseY, relX, relY);
     }
@@ -711,19 +743,11 @@ public class MaterialFetchScreen extends GenericScreen {
     }
 
     private void drawBtn(VDrawContext ctx, int x, int y, int w, int h, String label, boolean accent, boolean hovered) {
-        int bg = accent
-                ? (hovered ? pal.signal() : 0xFF3B4A27)
-                : (hovered ? 0xFF38383C : 0xFF2D2D35);
-        int fg = accent
-                ? (hovered ? pal.onSignal() : pal.signal())
-                : pal.ink();
-        EfCanvas.cutFill(ctx, x, y, w, h, bg, 4, EfCanvas.Corner.BR);
-        String drawn = trimToWidth(label, Math.max(8, w - 4));
-        EfCanvas.text(ctx, drawn, x + (w - EfCanvas.textWidth(drawn)) / 2, y + (h - 8) / 2, fg);
+        SlateUi.button(ctx, x, y, w, h, label, accent ? SlateUi.Tone.ACCENT : SlateUi.Tone.SECONDARY, hovered, true);
     }
 
     private void drawQuickBtn(VDrawContext ctx, int x, int y, int w, int h, String label, boolean active, boolean hovered) {
-        EfCanvas.quickButton(ctx, pal, x, y, w, h, label, active, hovered);
+        SlateUi.quickButton(ctx, x, y, w, h, label, active, hovered);
     }
 
     private void paintMissingSummaryRow(VDrawContext ctx, int px, int py, int relX, int relY, VisibleSlot slot) {
@@ -731,7 +755,8 @@ public class MaterialFetchScreen extends GenericScreen {
         if (summary == null) {
             return;
         }
-        boolean hover = inRect(relX, relY, LIST_X, slot.relY(), LIST_W - 8, ROW_H - 1);
+        boolean hover = inRect(relX, relY, LIST_X, LIST_Y, LIST_W - 8, LIST_H)
+                && inRect(relX, relY, LIST_X, slot.relY(), LIST_W - 8, ROW_H - 1);
         LitematicaMaterialListUi.paintMissingSummaryRow(
                 ctx,
                 px + LIST_X,
@@ -899,7 +924,7 @@ public class MaterialFetchScreen extends GenericScreen {
         }
     }
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         if (button != 0) {
             return false;
         }
@@ -969,7 +994,7 @@ public class MaterialFetchScreen extends GenericScreen {
         }
         if (inRect(rx, ry, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H)) {
             onlyMissingMaterials = !onlyMissingMaterials;
-            scrollOffset = 0;
+            scroll.reset();
             rebuildDisplayEntries();
             syncRowQtyBoxes();
             return true;
@@ -1095,25 +1120,27 @@ public class MaterialFetchScreen extends GenericScreen {
         int bg;
         if (isMissingOwner) {
             bg = nodeBad
-                    ? (hover ? 0xFF281D1E : 0xFF1F1718)
-                    : (hover ? 0xFF1F2723 : 0xFF181E1C);
+                    ? (hover ? 0x32FB7185 : 0x1CFB7185)
+                    : (hover ? 0x244ADE80 : 0x144ADE80);
         } else {
             bg = owner.selected
-                    ? (hover ? 0xFF212B2E : 0xFF192023)
-                    : (hover ? 0xFF232327 : 0xFF1A1A1D);
+                    ? (hover ? 0x2A818CF8 : 0x16818CF8)
+                    : (hover ? SlateUi.ROW_HOVER : 0x06FFFFFF);
         }
-        EfCanvas.fill(ctx, rx + 18, ry, LIST_W - 27, TREE_ROW_H - 1, bg);
         int barColor;
         if (nodeBad) {
-            barColor = node.children().isEmpty() ? 0xFFB85454 : 0xFFC28A4E;
+            barColor = node.children().isEmpty() ? SlateUi.ERR : SlateUi.WARN;
         } else if (isMissingOwner) {
-            barColor = 0xFF4F9A6E;
+            barColor = SlateUi.OK;
         } else {
-            barColor = owner.selected ? 0xFF428EA1 : 0xFF44484D;
+            barColor = owner.selected ? SlateUi.ACCENT : SlateUi.INK_DIM;
         }
-        EfCanvas.fill(ctx, rx + 18, ry, 2, TREE_ROW_H - 1, barColor);
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillRoundedRect(rx + 18.0F, ry, LIST_W - 28.0F, TREE_ROW_H - 1.0F, 2.5F, bg);
+            hud.fillRect(rx + 18.0F, ry + 1.0F, 2.0F, TREE_ROW_H - 3.0F, barColor);
+        }
 
-        int lineColor = isMissingOwner ? 0xFF6B5A5C : (owner.selected ? 0xFF4C8090 : 0xFF55595E);
+        int lineColor = isMissingOwner ? 0x55FB7185 : (owner.selected ? 0x66818CF8 : 0x33FFFFFF);
         int iconX = LitematicaMaterialListUi.paintTreeGuides(
                 ctx,
                 rx + 24,
@@ -1131,45 +1158,45 @@ public class MaterialFetchScreen extends GenericScreen {
         if (!node.children().isEmpty()) {
             if (nodeBad) {
                 rightTag = "缺上游原料";
-                rightColor = 0xFFE8A866;
+                rightColor = SlateUi.WARN;
             } else {
                 rightTag = node.takenFromWarehouse() > 0 ? "仓取+合成" : "中间合成";
-                rightColor = 0xFF66D4E8;
+                rightColor = SlateUi.ACCENT;
             }
         } else if (node.missingCount() > 0) {
             rightTag = node.takenFromWarehouse() > 0
                     ? "缺 " + node.missingCount() + " (仓有" + node.takenFromWarehouse() + ")"
                     : "缺 " + node.missingCount();
-            rightColor = 0xFFD46A6A;
+            rightColor = SlateUi.ERR;
         } else {
             rightTag = "仓取 ×" + node.takenFromWarehouse();
-            rightColor = 0xFF6AE89E;
+            rightColor = SlateUi.OK;
         }
 
-        int rightW = EfCanvas.textWidth(rightTag);
+        int rightW = SlateUi.textWidth(rightTag);
         int textX = iconX + 20;
         int maxLabelW = Math.max(40, (rx + LIST_W - 22 - rightW) - textX);
         String namePart = node.resolvedLabel() + " ×" + node.requiredCount();
         if (!node.children().isEmpty() && node.producedCount() > node.requiredCount()) {
             namePart += " (产" + node.producedCount() + ")";
         }
-        EfCanvas.text(ctx, trimToWidth(namePart, maxLabelW), textX, ry + 6, pal.ink());
-        EfCanvas.text(ctx, rightTag, rx + LIST_W - 18 - rightW, ry + 6, rightColor);
+        SlateUi.marqueeText(ctx, namePart, textX, ry + 6, maxLabelW, SlateUi.INK);
+        SlateUi.textRight(ctx, rightTag, rx + LIST_W - 18, ry + 6, rightColor);
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         int maxScroll = maxScrollOffset();
         if (maxScroll <= 0 || amount == 0.0D) {
             return false;
         }
-        int delta = amount > 0 ? -ROW_H : ROW_H;
-        scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset + delta));
-        syncRowQtyBoxes();
+        double delta = amount > 0.0D ? -36.0D : 36.0D;
+        scroll.scrollBy(delta, maxScroll);
+        qtyBoxesSyncPending = true;
         return true;
     }
 
     private static boolean inRect(int px, int py, int x, int y, int w, int h) {
-        return EfCanvas.inside(px, py, x, y, w, h);
+        return SlateUi.inside(px, py, x, y, w, h);
     }
 
     private static int parseNonNegativeInt(@Nullable String text, int fallback) {
@@ -1180,10 +1207,6 @@ public class MaterialFetchScreen extends GenericScreen {
             return 0;
         }
         return LitematicaMaterialListUi.parseNonNegativeInt(text, fallback);
-    }
-
-    private static String trimToWidth(String text, int maxW) {
-        return EfCanvas.ellipsis(text, maxW);
     }
 
     @Override

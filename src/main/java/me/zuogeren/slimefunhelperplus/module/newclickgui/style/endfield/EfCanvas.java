@@ -1,23 +1,20 @@
-package me.zuogeren.slimefunhelperplus.ui;
+package me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BooleanSupplier;
 import me.matl114.renderer.text.TextDrawer;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
-import net.minecraft.client.Minecraft;
+import me.zuogeren.slimefunhelperplus.ui.UiText;
+import me.zuogeren.slimefunhelperplus.util.hud.HudCanvas;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import org.jetbrains.annotations.Nullable;
 
 /**
- * 工业风自绘界面共用的底层图形与排版原语：颜色常量、调色板、切角矩形、细线、字距、裁剪与动效曲线。
+ * 终末地主题底层图形与排版原语：颜色常量、调色板、切角矩形、细线、字距、裁剪与动效曲线。
  *
- * <p>纯无状态原语收在此处，不读取任何具体模块的配置开关；动效开关与字体排版优化开关由各模块外观入口按参数传入，
- * 使 {@code newclickgui} 与 {@code custommodel} 共用同一份底层绘制逻辑且配置互不干扰。
+ * <p>纯无状态原语收在此处，动效开关与字体排版优化开关由 {@link Ef} 统一绑定后传入。
  */
 public final class EfCanvas {
     private EfCanvas() {}
@@ -128,52 +125,22 @@ public final class EfCanvas {
             CUT, CUT_WIDE, CUT_PANEL,
             WIDE);
 
-    private static volatile BooleanSupplier lightThemeSupplier = () -> false;
-
-    /** 注册全局明暗主题读取器（由 NewClickGui 提供），使各模块自绘屏无需直接导入 NewClickGui。 */
-    public static void registerLightThemeSupplier(@Nullable BooleanSupplier supplier) {
-        lightThemeSupplier = supplier != null ? supplier : () -> false;
-    }
-
-    public static boolean isLightTheme() {
-        try {
-            return lightThemeSupplier.getAsBoolean();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    /** 取当前生效明暗主题对应的调色板。 */
-    public static Palette currentPalette() {
-        return palette(isLightTheme());
-    }
-
     /** 按明暗取默认调色板。 */
     public static Palette palette(boolean light) {
         return light ? LIGHT : DARK;
-    }
-
-    /** 矩形命中检测：判断点 {@code (mx, my)} 是否落在 {@code [x, x + w) × [y, y + h)} 内。 */
-    public static boolean inside(int mx, int my, int x, int y, int w, int h) {
-        return mx >= x && my >= y && mx < x + w && my < y + h;
     }
 
     // ------------------------------------------------------------------ 颜色
 
     /** 颜色加减明度，用来做 hover 这类同色系变化。 */
     public static int mix(int a, int b, float t) {
-        int aa = (int) (((a >>> 24) & 0xFF) * (1 - t) + ((b >>> 24) & 0xFF) * t);
-        int rr = (int) (((a >> 16) & 0xFF) * (1 - t) + ((b >> 16) & 0xFF) * t);
-        int gg = (int) (((a >> 8) & 0xFF) * (1 - t) + ((b >> 8) & 0xFF) * t);
-        int bb = (int) ((a & 0xFF) * (1 - t) + (b & 0xFF) * t);
-        return (aa << 24) | (rr << 16) | (gg << 8) | bb;
+        return HudCanvas.lerpColor(a, b, t);
     }
 
     /** 按比例缩放一个颜色的 alpha，入场淡入用。 */
     public static int alpha(int color, float factor) {
         float f = Math.max(0.0F, Math.min(1.0F, factor));
-        int a = (int) (((color >>> 24) & 0xFF) * f);
-        return (a << 24) | (color & 0x00FFFFFF);
+        return HudCanvas.withAlpha(color, Math.round(((color >>> 24) & 0xFF) * f));
     }
 
     // ------------------------------------------------------------------ 动效
@@ -243,105 +210,184 @@ public final class EfCanvas {
         ctx.fill(x, y, x + w, y + h, color);
     }
 
-    /** 悬停擦入：底色上从左侧铺进强调色，前沿一条亮边。 */
-    public static void wipe(VDrawContext ctx, int x, int y, int w, int h, int base, int accent, float progress) {
-        fill(ctx, x, y, w, h, base);
-        wipeFront(ctx, x, y, w, h, accent, progress);
-    }
-
-    /** 带切角的擦入：形状本身是切角件，擦到满时才补上切角。 */
-    public static void wipeCut(
-            VDrawContext ctx, int x, int y, int w, int h, int base, int accent, float progress, int cut, Corner corner) {
-        cutFill(ctx, x, y, w, h, base, cut, corner);
-        wipeFront(ctx, x, y, w, h, accent, progress);
-    }
-
-    private static void wipeFront(VDrawContext ctx, int x, int y, int w, int h, int accent, float progress) {
-        float t = Math.max(0.0F, Math.min(1.0F, progress));
-        if (t <= 0.0F) {
+    /** 纵向平滑渐变矩形（走 {@link HudCanvas} 矢量管线）。 */
+    public static void fillGradientV(VDrawContext ctx, int x, int y, int w, int h, int topColor, int bottomColor) {
+        if (w <= 0 || h <= 0 || ((topColor >>> 24) == 0 && (bottomColor >>> 24) == 0)) {
             return;
         }
-        int front = Math.max(1, Math.round(w * t));
-        fill(ctx, x, y, front, h, accent);
-        if (front < w) {
-            fill(ctx, x + front - 1, y, 1, h, mix(accent, 0xFFFFFFFF, 0.5F));
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillGradientV(x, y, w, h, topColor, bottomColor);
         }
     }
 
-    /** 切角遮罩：16×16，左上三角不透明、右下透明，斜边带 8×8 超采样的 alpha。 */
-    private static final Identifier CUT_TEXTURE =
-            Identifier.fromNamespaceAndPath("slimefunhelperplus", "textures/gui/cut_corner.png");
-
-    private static Boolean cutTextureReady;
-
-    private static boolean cutTextureAvailable() {
-        if (cutTextureReady == null) {
-            try {
-                Minecraft minecraft = Minecraft.getInstance();
-                cutTextureReady = minecraft != null
-                        && minecraft.getResourceManager() != null
-                        && minecraft.getResourceManager().getResource(CUT_TEXTURE).isPresent();
-            } catch (Throwable e) {
-                cutTextureReady = false;
+    /** 悬停擦入：底色上从左侧铺进强调色，前沿一条亮边。 */
+    public static void wipe(VDrawContext ctx, int x, int y, int w, int h, int base, int accent, float progress) {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillRect(x, y, w, h, base);
+            float t = Math.max(0.0F, Math.min(1.0F, progress));
+            if (t > 0.0F) {
+                float front = Math.max(1.0F, w * t);
+                hud.fillRect(x, y, front, h, accent);
+                if (front < w) {
+                    hud.fillRect(x + front - 1.0F, y, 1.0F, h, mix(accent, 0xFFFFFFFF, 0.5F));
+                }
             }
         }
-        return cutTextureReady;
     }
 
-    /**
-     * 切一个 45° 角：可点件的形状标记。
-     *
-     * <p>斜边用一张带 alpha 的遮罩贴图贴上去，GPU 采样出来是连续斜边；
-     * 纯矩形 fill 拼阶梯在 GUI scale 2/3 下会看到明显的台阶。
-     * 另外三个角靠矩阵镜像同一张图，不额外占资源；贴图缺失时退回阶梯，功能不受影响。
-     */
+    /** 带切角的擦入：擦入色块与亮前沿始终按切角斜边精确裁切，不突出外沿。 */
+    public static void wipeCut(
+            VDrawContext ctx, int x, int y, int w, int h, int base, int accent, float progress, int cut, Corner corner) {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int c = Math.max(0, Math.min(cut, Math.min(w, h)));
+        float cutTL = corner == Corner.TL ? c : 0.0F;
+        float cutTR = corner == Corner.TR ? c : 0.0F;
+        float cutBR = corner == Corner.BR ? c : 0.0F;
+        float cutBL = corner == Corner.BL ? c : 0.0F;
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillChamferRect(x, y, w, h, cutTL, cutTR, cutBR, cutBL, base);
+            float t = Math.max(0.0F, Math.min(1.0F, progress));
+            if (t <= 0.0F) {
+                return;
+            }
+            if (t >= 0.999F) {
+                hud.fillChamferRect(x, y, w, h, cutTL, cutTR, cutBR, cutBL, accent);
+                return;
+            }
+            float limitX = x + Math.max(1.0F, w * t);
+            paintClippedChamferWipe(hud, x, y, w, h, cutTL, cutTR, cutBR, cutBL, limitX, accent);
+        }
+    }
+
+    private static void paintClippedChamferWipe(
+            HudCanvas hud,
+            float x,
+            float y,
+            float w,
+            float h,
+            float cutTL,
+            float cutTR,
+            float cutBR,
+            float cutBL,
+            float limitX,
+            int accent) {
+        float[] sx = new float[8];
+        float[] sy = new float[8];
+        int sn = 0;
+        if (cutTL > 0.0F) {
+            sx[sn] = x; sy[sn++] = y + cutTL;
+            sx[sn] = x + cutTL; sy[sn++] = y;
+        } else {
+            sx[sn] = x; sy[sn++] = y;
+        }
+        if (cutTR > 0.0F) {
+            sx[sn] = x + w - cutTR; sy[sn++] = y;
+            sx[sn] = x + w; sy[sn++] = y + cutTR;
+        } else {
+            sx[sn] = x + w; sy[sn++] = y;
+        }
+        if (cutBR > 0.0F) {
+            sx[sn] = x + w; sy[sn++] = y + h - cutBR;
+            sx[sn] = x + w - cutBR; sy[sn++] = y + h;
+        } else {
+            sx[sn] = x + w; sy[sn++] = y + h;
+        }
+        if (cutBL > 0.0F) {
+            sx[sn] = x + cutBL; sy[sn++] = y + h;
+            sx[sn] = x; sy[sn++] = y + h - cutBL;
+        } else {
+            sx[sn] = x; sy[sn++] = y + h;
+        }
+
+        // 按半平面 px <= limitX 裁剪凸多边形（Sutherland-Hodgman）
+        float[] cx = new float[10];
+        float[] cy = new float[10];
+        int cn = 0;
+        float frontMinY = Float.POSITIVE_INFINITY;
+        float frontMaxY = Float.NEGATIVE_INFINITY;
+        for (int i = 0; i < sn; i++) {
+            int next = (i + 1) % sn;
+            float ax = sx[i];
+            float ay = sy[i];
+            float bx = sx[next];
+            float by = sy[next];
+            boolean aIn = ax <= limitX;
+            boolean bIn = bx <= limitX;
+            if (aIn && bIn) {
+                cx[cn] = bx;
+                cy[cn++] = by;
+            } else if (aIn) {
+                float ratio = (limitX - ax) / (bx - ax);
+                float iy = ay + (by - ay) * ratio;
+                cx[cn] = limitX;
+                cy[cn++] = iy;
+                frontMinY = Math.min(frontMinY, iy);
+                frontMaxY = Math.max(frontMaxY, iy);
+            } else if (bIn) {
+                float ratio = (limitX - ax) / (bx - ax);
+                float iy = ay + (by - ay) * ratio;
+                cx[cn] = limitX;
+                cy[cn++] = iy;
+                cx[cn] = bx;
+                cy[cn++] = by;
+                frontMinY = Math.min(frontMinY, iy);
+                frontMaxY = Math.max(frontMaxY, iy);
+            }
+        }
+        if (cn >= 3) {
+            hud.fillConvexPolygon(cx, cy, cn, accent);
+            if (frontMaxY > frontMinY) {
+                hud.fillRect(limitX - 1.0F, frontMinY, 1.0F, frontMaxY - frontMinY, mix(accent, 0xFFFFFFFF, 0.5F));
+            }
+        }
+    }
+
+    /** 切一个 45° 角：可点件的形状标记，通过 {@link HudCanvas} 输出 1 物理像素硬件插值抗锯齿斜边。 */
     public static void cutFill(VDrawContext ctx, int x, int y, int w, int h, int color, int cut) {
         cutFill(ctx, x, y, w, h, color, cut, Corner.BR);
     }
 
     public static void cutFill(VDrawContext ctx, int x, int y, int w, int h, int color, int cut, Corner corner) {
+        if (w <= 0 || h <= 0 || (color >>> 24) == 0) {
+            return;
+        }
         int c = Math.max(0, Math.min(cut, Math.min(w, h)));
         if (c == 0) {
             fill(ctx, x, y, w, h, color);
             return;
         }
-        switch (corner) {
-            case BR -> {
-                fill(ctx, x, y, w, h - c, color);
-                fill(ctx, x, y + h - c, w - c, c, color);
-                if (!drawCornerMask(ctx, x + w - c, y + h - c, c, color, corner)) {
-                    for (int i = 0; i < c; i++) {
-                        fill(ctx, x, y + h - c + i, w - 1 - i, 1, color);
-                    }
-                }
-            }
-            case BL -> {
-                fill(ctx, x, y, w, h - c, color);
-                fill(ctx, x + c, y + h - c, w - c, c, color);
-                if (!drawCornerMask(ctx, x, y + h - c, c, color, corner)) {
-                    for (int i = 0; i < c; i++) {
-                        fill(ctx, x + 1 + i, y + h - c + i, w - 1 - i, 1, color);
-                    }
-                }
-            }
-            case TR -> {
-                fill(ctx, x, y + c, w, h - c, color);
-                fill(ctx, x, y, w - c, c, color);
-                if (!drawCornerMask(ctx, x + w - c, y, c, color, corner)) {
-                    for (int i = 0; i < c; i++) {
-                        fill(ctx, x, y + i, w - 1 - i, 1, color);
-                    }
-                }
-            }
-            case TL -> {
-                fill(ctx, x, y + c, w, h - c, color);
-                fill(ctx, x + c, y, w - c, c, color);
-                if (!drawCornerMask(ctx, x, y, c, color, corner)) {
-                    for (int i = 0; i < c; i++) {
-                        fill(ctx, x + 1 + i, y + i, w - 1 - i, 1, color);
-                    }
-                }
-            }
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillChamferRect(
+                    x, y, w, h,
+                    corner == Corner.TL ? c : 0.0F,
+                    corner == Corner.TR ? c : 0.0F,
+                    corner == Corner.BR ? c : 0.0F,
+                    corner == Corner.BL ? c : 0.0F,
+                    color);
+        }
+    }
+
+    /** 带纵向平滑渐变的抗锯齿 45° 切角矩形。 */
+    public static void cutGradientV(
+            VDrawContext ctx, int x, int y, int w, int h, int topColor, int bottomColor, int cut, Corner corner) {
+        if (w <= 0 || h <= 0 || ((topColor >>> 24) == 0 && (bottomColor >>> 24) == 0)) {
+            return;
+        }
+        int c = Math.max(0, Math.min(cut, Math.min(w, h)));
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillChamferGradientV(
+                    x, y, w, h,
+                    corner == Corner.TL ? c : 0.0F,
+                    corner == Corner.TR ? c : 0.0F,
+                    corner == Corner.BR ? c : 0.0F,
+                    corner == Corner.BL ? c : 0.0F,
+                    topColor,
+                    bottomColor);
         }
     }
 
@@ -359,171 +405,39 @@ public final class EfCanvas {
         }
     }
 
-    /**
-     * 把一张纹理铺满矩形（{@link #icon} 只支持正方形，卡片底图是 52×90）。
-     *
-     * <p>整张图拉伸到目标矩形：YSM 的 {@code gui_background} 就是按卡片尺寸画的，
-     * 作者给的图与卡片同比例，拉伸不会变形。
-     */
-    public static void image(VDrawContext ctx, Identifier texture, int x, int y, int w, int h) {
-        if (texture == null || w <= 0 || h <= 0) {
-            return;
-        }
-        ctx.drawTexturedQuad(texture, x, x + w, y, y + h, 0, 0.0F, 1.0F, 0.0F, 1.0F);
-    }
-
-    /**
-     * 斜边描边遮罩：每种切角尺寸都有自己的带宽（{@code 16/c}），
-     * 缩放后才是 1px——共用一张 1px 带的话，切角越小越糊。
-     */
-    private static Identifier ringFor(int cut) {
-        if (cut >= 12) {
-            return Identifier.fromNamespaceAndPath("slimefunhelperplus", "textures/gui/cut_ring_12.png");
-        }
-        if (cut >= 4) {
-            return Identifier.fromNamespaceAndPath("slimefunhelperplus", "textures/gui/cut_ring_4.png");
-        }
-        return Identifier.fromNamespaceAndPath("slimefunhelperplus", "textures/gui/cut_ring_3.png");
-    }
-
-    private static final Map<Identifier, Boolean> RING_CACHE = new HashMap<>();
-
-    private static boolean drawRingMask(VDrawContext ctx, int x, int y, int size, int color, int cut, Corner corner) {
-        Identifier sprite = ringFor(cut);
-        Boolean available = RING_CACHE.get(sprite);
-        if (available == null) {
-            try {
-                available = Minecraft.getInstance()
-                        .getResourceManager()
-                        .getResource(sprite)
-                        .isPresent();
-            } catch (Throwable e) {
-                available = false;
-            }
-            RING_CACHE.put(sprite, available);
-        }
-        if (!available) {
-            return false;
-        }
-        shade(ctx, color, () -> drawMirrored(ctx, sprite, x, y, size, corner));
-        return true;
-    }
-
-    private static boolean drawCornerMask(VDrawContext ctx, int x, int y, int size, int color, Corner corner) {
-        if (!cutTextureAvailable()) {
-            return false;
-        }
-        shade(ctx, color, () -> drawMirrored(ctx, CUT_TEXTURE, x, y, size, corner));
-        return true;
-    }
-
-    /**
-     * 贴图是按「右下切角」画的，其余三个角翻 UV 采样，省掉三份资源。
-     *
-     * <p>不能靠负缩放镜像：那会把四边形的绕序翻过来，带剔除的 GUI 管线会直接把它丢掉
-     * （表现就是切角处留一个方块缺口）。只改纹理坐标，几何始终是轴对齐的正向四边形。
-     */
-    private static void drawMirrored(VDrawContext ctx, Identifier sprite, int x, int y, int size, Corner corner) {
-        boolean flipX = corner == Corner.BL || corner == Corner.TL;
-        boolean flipY = corner == Corner.TR || corner == Corner.TL;
-        float u1 = flipX ? 1.0F : 0.0F;
-        float u2 = flipX ? 0.0F : 1.0F;
-        float v1 = flipY ? 1.0F : 0.0F;
-        float v2 = flipY ? 0.0F : 1.0F;
-        ctx.drawTexturedQuad(sprite, x, x + size, y, y + size, 0, u1, u2, v1, v2);
-    }
-
-    private static void shade(VDrawContext ctx, int color, Runnable draw) {
-        float a = ((color >>> 24) & 0xFF) / 255.0F;
-        float r = ((color >> 16) & 0xFF) / 255.0F;
-        float g = ((color >> 8) & 0xFF) / 255.0F;
-        float b = (color & 0xFF) / 255.0F;
-        ctx.setShaderColor(r, g, b, a);
-        try {
-            draw.run();
-        } finally {
-            ctx.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-        }
-    }
-
-    /** 切角的空心框。 */
+    /** 切角的空心框（真矢量 45° 斜边抗锯齿描边）。 */
     public static void cutOutline(VDrawContext ctx, int x, int y, int w, int h, int color, int cut) {
         cutOutline(ctx, x, y, w, h, color, cut, Corner.BR);
     }
 
     public static void cutOutline(VDrawContext ctx, int x, int y, int w, int h, int color, int cut, Corner corner) {
-        int c = Math.max(0, Math.min(cut, Math.min(w, h)));
-        if (c == 0) {
-            fill(ctx, x, y, w, 1, color);
-            fill(ctx, x, y + h - 1, w, 1, color);
-            fill(ctx, x, y, 1, h, color);
-            fill(ctx, x + w - 1, y, 1, h, color);
+        if (w <= 0 || h <= 0 || (color >>> 24) == 0) {
             return;
         }
-        switch (corner) {
-            case BR -> {
-                fill(ctx, x, y, w, 1, color);
-                fill(ctx, x, y, 1, h, color);
-                fill(ctx, x + w - 1, y, 1, h - c, color);
-                fill(ctx, x, y + h - 1, w - c, 1, color);
-                if (!drawRingMask(ctx, x + w - c, y + h - c, c, color, c, corner)) {
-                    staircase(ctx, x + w - c, y + h - c, c, color, corner);
-                }
-            }
-            case BL -> {
-                fill(ctx, x, y, w, 1, color);
-                fill(ctx, x + w - 1, y, 1, h, color);
-                fill(ctx, x, y, 1, h - c, color);
-                fill(ctx, x + c, y + h - 1, w - c, 1, color);
-                if (!drawRingMask(ctx, x, y + h - c, c, color, c, corner)) {
-                    staircase(ctx, x, y + h - c, c, color, corner);
-                }
-            }
-            case TR -> {
-                fill(ctx, x, y + c, 1, h - c, color);
-                fill(ctx, x + w - 1, y, 1, h, color);
-                fill(ctx, x, y + h - 1, w, 1, color);
-                fill(ctx, x, y, w - c, 1, color);
-                if (!drawRingMask(ctx, x + w - c, y, c, color, c, corner)) {
-                    staircase(ctx, x + w - c, y, c, color, corner);
-                }
-            }
-            case TL -> {
-                fill(ctx, x + w - 1, y, 1, h, color);
-                fill(ctx, x, y + h - 1, w, 1, color);
-                fill(ctx, x, y + c, 1, h - c, color);
-                fill(ctx, x + c, y, w - c, 1, color);
-                if (!drawRingMask(ctx, x, y, c, color, c, corner)) {
-                    staircase(ctx, x, y, c, color, corner);
-                }
+        int c = Math.max(0, Math.min(cut, Math.min(w, h)));
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            if (c == 0) {
+                hud.strokeRect(x, y, w, h, 1.0F, color);
+            } else {
+                hud.strokeChamferRect(
+                        x, y, w, h,
+                        corner == Corner.TL ? c : 0.0F,
+                        corner == Corner.TR ? c : 0.0F,
+                        corner == Corner.BR ? c : 0.0F,
+                        corner == Corner.BL ? c : 0.0F,
+                        1.0F,
+                        color);
             }
         }
     }
 
-    /** 没有遮罩时退化的斜边：逐格 1px，形状仍然对。 */
-    private static void staircase(VDrawContext ctx, int x, int y, int size, int color, Corner corner) {
-        int faded = (((int) (((color >>> 24) & 0xFF) * 0.72F)) << 24) | (color & 0x00FFFFFF);
-        for (int i = 0; i < size; i++) {
-            switch (corner) {
-                case BR -> fill(ctx, x + i, y + size - 1 - i, 1, 1, faded);
-                case BL -> fill(ctx, x + size - 1 - i, y + size - 1 - i, 1, 1, faded);
-                case TR -> fill(ctx, x + i, y + i, 1, 1, faded);
-                case TL -> fill(ctx, x + size - 1 - i, y + i, 1, 1, faded);
-            }
-        }
-    }
-
-    /** 虚线框：表示"还活着但没生效"这类后台状态。 */
+    /** 虚线框：表示"还活着但没生效"这类后台状态，整框合批提交。 */
     public static void dashedOutline(VDrawContext ctx, int x, int y, int w, int h, int color) {
-        for (int i = 0; i < w; i += 3) {
-            int seg = Math.min(2, w - i);
-            fill(ctx, x + i, y, seg, 1, color);
-            fill(ctx, x + i, y + h - 1, seg, 1, color);
+        if (w <= 0 || h <= 0 || (color >>> 24) == 0) {
+            return;
         }
-        for (int i = 0; i < h; i += 3) {
-            int seg = Math.min(2, h - i);
-            fill(ctx, x, y + i, 1, seg, color);
-            fill(ctx, x + w - 1, y + i, 1, seg, color);
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.dashedRect(x, y, w, h, 1.0F, 2.0F, 1.5F, color);
         }
     }
 
@@ -533,7 +447,7 @@ public final class EfCanvas {
     }
 
     /**
-     * 细滚动条：1px 轨道 + 3px 滑柄。
+     * 细滚动条：1px 轨道 + 3px 切角滑柄（合批绘制）。
      * 内容装不下时才出现，长度按可见比例算，短于一屏时也不至于细成一条线。
      */
     public static void scrollbar(
@@ -541,18 +455,20 @@ public final class EfCanvas {
         if (total <= visible || h <= 8) {
             return;
         }
-        fill(ctx, x, y, 1, h, track);
         int length = Math.max(12, (int) ((long) h * visible / total));
         int span = h - length;
         int maxOffset = Math.max(1, total - visible);
         int py = y + (int) ((long) span * Math.max(0, Math.min(maxOffset, offset)) / maxOffset);
-        fill(ctx, x - 1, py, 3, length, thumb);
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillRect(x, y, 1.0F, h, track);
+            hud.fillChamferRect(x - 1.0F, py, 3.0F, length, 0.0F, 0.0F, 1.0F, 0.0F, thumb);
+        }
     }
 
     /**
-     * 说明框：白底细框 + 左上黄旗。
+     * 说明框：纵深微渐变切角面板 + 左侧荧光旗标。
      *
-     * <p>不可点，所以是直角；框体固定接近不透明，不跟界面透明度一起淡，否则字会糊在背景里。
+     * <p>框体固定接近不透明，不跟界面透明度一起淡，否则字会糊在背景里。
      */
     public static void tooltip(
             VDrawContext ctx, Palette palette, List<String> lines, int mouseX, int mouseY,
@@ -570,12 +486,7 @@ public final class EfCanvas {
         int x = Math.max(8, Math.min(screenW - width - 8, mouseX + 12));
         int y = Math.max(8, Math.min(screenH - height - 8, mouseY + 12));
 
-        int panel = 0xF0000000 | (palette.panel() & 0x00FFFFFF);
-        fill(ctx, x, y, width, height, panel);
-        fill(ctx, x, y, 3, height, SIGNAL);
-        fill(ctx, x, y, width, 1, palette.ink());
-        fill(ctx, x, y + height - 1, width, 1, palette.ink());
-        fill(ctx, x + width - 1, y, 1, height, palette.ink());
+        paintTooltipBox(ctx, palette, x, y, width, height);
         int ty = y + 5;
         for (String line : lines) {
             text(ctx, line, x + 9, ty, palette.ink());
@@ -613,12 +524,7 @@ public final class EfCanvas {
         int x = Math.max(8, Math.min(screenW - width - 8, mouseX + 12));
         int y = Math.max(8, Math.min(screenH - height - 8, mouseY + 12));
 
-        int panel = 0xF0000000 | (palette.panel() & 0x00FFFFFF);
-        fill(ctx, x, y, width, height, panel);
-        fill(ctx, x, y, 3, height, palette.signal());
-        fill(ctx, x, y, width, 1, palette.ink());
-        fill(ctx, x, y + height - 1, width, 1, palette.ink());
-        fill(ctx, x + width - 1, y, 1, height, palette.ink());
+        paintTooltipBox(ctx, palette, x, y, width, height);
         int ty = y + 5;
         for (Component line : lines) {
             // 颜色代码由 FormattedCharSequence 自己带，这里不再传颜色
@@ -627,34 +533,63 @@ public final class EfCanvas {
         }
     }
 
+    private static void paintTooltipBox(VDrawContext ctx, Palette palette, int x, int y, int width, int height) {
+        int base = 0xF4000000 | (palette.panel() & 0x00FFFFFF);
+        boolean dark = isDark(palette.paper());
+        int top = mix(base, 0xFFFFFFFF, dark ? 0.04F : 0.02F);
+        int bot = mix(base, 0xFF000000, dark ? 0.05F : 0.03F);
+        float cut = Math.min(4.0F, Math.min(width, height) * 0.25F);
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillChamferGradientV(x, y, width, height, 0.0F, 0.0F, cut, 0.0F, top, bot);
+            hud.fillRect(x, y, 3.0F, height, palette.signal());
+            hud.strokeChamferRect(x, y, width, height, 0.0F, 0.0F, cut, 0.0F, 1.0F, palette.ink());
+        }
+    }
+
+    /** 按感知亮度判断颜色是否偏暗，供深浅主题自适应微渐变与描边对比度。 */
+    public static boolean isDark(int color) {
+        int r = (color >> 16) & 0xFF;
+        int g = (color >> 8) & 0xFF;
+        int b = color & 0xFF;
+        return (r * 299 + g * 587 + b * 114) < 128000;
+    }
+
     // ------------------------------------------------------------------ 文字
 
     public static TextDrawer font() {
-        return HostControls.textDrawer();
+        return UiText.font();
     }
 
     public static int lineH() {
-        return lineH(true);
+        return UiText.lineH(true);
     }
 
     /** 当前生效字体的行高。用户可能换了自定义字体，写死 9 会让两行字贴在一起。 */
     public static int lineH(boolean fontOptimize) {
-        if (!fontOptimize) {
-            return Math.max(9, font().fontHeight());
-        }
-        // fontHeight 是原版字体的 9，自定义字体的实际行高在 getTextHeight 上
-        return Math.max(9, (int) Math.ceil(font().getTextHeight()));
+        return UiText.lineH(fontOptimize);
     }
 
     public static int textWidth(String text) {
-        return font().getWidth(text);
+        return UiText.textWidth(text);
     }
 
     public static void text(VDrawContext ctx, String text, int x, int y, int color) {
-        if (text == null || text.isEmpty()) {
-            return;
-        }
-        ctx.drawText(font(), text, x, y, color, false);
+        UiText.text(ctx, text, x, y, color);
+    }
+
+    /**
+     * 单行超宽文本自动横向往复滚动：未超宽时直接绘制；关闭动效时回退为省略号截断。
+     */
+    public static void marqueeText(
+            VDrawContext ctx,
+            String text,
+            int x,
+            int y,
+            int maxWidth,
+            int color,
+            boolean animated,
+            boolean fontOptimize) {
+        UiText.marqueeText(ctx, text, x, y, maxWidth, color, animated, fontOptimize);
     }
 
     /**
@@ -781,55 +716,11 @@ public final class EfCanvas {
 
     /** 把一段中文按像素宽折行；中英混排时按字符宽度逐个累加。 */
     public static List<String> wrap(String text, int maxWidth) {
-        List<String> out = new ArrayList<>();
-        if (text == null || text.isEmpty() || maxWidth <= 0) {
-            return out;
-        }
-        StringBuilder line = new StringBuilder();
-        int w = 0;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '\n') {
-                out.add(line.toString());
-                line.setLength(0);
-                w = 0;
-                continue;
-            }
-            int cw = textWidth(String.valueOf(c));
-            if (w + cw > maxWidth && line.length() > 0) {
-                out.add(line.toString());
-                line.setLength(0);
-                w = 0;
-            }
-            line.append(c);
-            w += cw;
-        }
-        if (line.length() > 0) {
-            out.add(line.toString());
-        }
-        return out;
+        return UiText.wrap(text, maxWidth);
     }
 
     public static String ellipsis(String text, int maxWidth) {
-        if (text == null) {
-            return "";
-        }
-        if (textWidth(text) <= maxWidth) {
-            return text;
-        }
-        String dots = "...";
-        int limit = maxWidth - textWidth(dots);
-        StringBuilder sb = new StringBuilder();
-        int w = 0;
-        for (int i = 0; i < text.length(); i++) {
-            int cw = textWidth(String.valueOf(text.charAt(i)));
-            if (w + cw > limit) {
-                break;
-            }
-            sb.append(text.charAt(i));
-            w += cw;
-        }
-        return sb + dots;
+        return UiText.ellipsis(text, maxWidth);
     }
 
     /** 按 tracked+wide 之后的实际屏幕宽度做省略。 */
@@ -852,31 +743,6 @@ public final class EfCanvas {
             sb.append(text.charAt(i));
         }
         return sb + dots;
-    }
-
-    /** 面板上方外部快捷开关按钮（仿 QuickButton 样式），供投影收集与商店补全界面共用。 */
-    public static void quickButton(
-            VDrawContext ctx,
-            Palette pal,
-            int x,
-            int y,
-            int w,
-            int h,
-            String label,
-            boolean active,
-            boolean hovered) {
-        int bg = active
-                ? (hovered ? 0xE04A602C : 0xC02F3D1E)
-                : (hovered ? 0xD034343B : 0xB818181E);
-        int border = active ? pal.signal() : (hovered ? 0xC0FFFFFF : 0x70CCCCCC);
-        int fg = active ? pal.signal() : (hovered ? 0xFFFFFFFF : pal.ink());
-        fill(ctx, x, y, w, h, bg);
-        fill(ctx, x, y, w, 1, border);
-        fill(ctx, x, y + h - 1, w, 1, border);
-        fill(ctx, x, y, 1, h, border);
-        fill(ctx, x + w - 1, y, 1, h, border);
-        String drawn = ellipsis(label, Math.max(8, w - 6));
-        text(ctx, drawn, x + (w - textWidth(drawn)) / 2, y + (h - 8) / 2, fg);
     }
 
     private static int drawnWideWidth(String text, int tracking, float stretch, boolean fontOptimize) {

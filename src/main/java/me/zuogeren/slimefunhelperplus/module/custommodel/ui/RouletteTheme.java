@@ -1,13 +1,12 @@
 package me.zuogeren.slimefunhelperplus.module.custommodel.ui;
 
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
+import me.zuogeren.slimefunhelperplus.ui.SlateUi;
 
 /**
- * 轮盘的版式与配色：一页 8 个槽位围成一圈，槽与槽之间留 2° 空隙，悬停那一格向外鼓出一圈。
+ * 动画轮盘版式与极简石板工作台配色：一页 8 个矢量扇环围成一圈，槽间留 2° 缝隙，悬停向外鼓出一圈。
  *
- * <p>比例照 YSM 客户端轮盘取（内圈 25 / 外圈 105 / 文字半径 65）：一圈窄梯形贴着中心，
- * 中间留空，角色不会被挡；缝隙比描边便宜，也是原版最好认的地方。整块按设计尺寸等比缩到当前窗口，
- * 但字号不跟着缩——屏幕再小标签也还读得出来，只是一行能放的字变少。
+ * <p>比例照 YSM 客户端轮盘取（内圈 26 / 外圈 106 / 文字半径 66）：中间留空不挡角色，
+ * 整体按设计尺寸等比缩到当前窗口，字号不随窗口缩小以保证可读性。
  */
 public final class RouletteTheme {
 
@@ -15,9 +14,9 @@ public final class RouletteTheme {
 
     /** 一页的槽位数。 */
     public static final int SLOTS = 8;
-    /** 相邻两格的夹角。 */
+    /** 相邻两格的夹角（弧度）。 */
     public static final double SLOT_ANGLE = Math.PI * 2.0D / SLOTS;
-    /** 每格两侧各让出的角度。 */
+    /** 每格两侧各让出的角度（弧度）。 */
     public static final double SLOT_GAP = Math.toRadians(2.0D);
     /** 第 0 格的中心方向：+X 再转半格，第一格落在右下方。 */
     public static final double FIRST_ANGLE = SLOT_ANGLE / 2.0D;
@@ -35,53 +34,34 @@ public final class RouletteTheme {
     public static final float MIN_SCALE = 0.5F;
 
     /** 翻页箭头：边长固定，缩到很小的窗口上也不至于点不中。 */
-    public static final int ARROW_SIZE = 20;
+    public static final int ARROW_SIZE = 22;
     /** 箭头与轮盘外沿之间的空档。 */
-    public static final int ARROW_GAP = 12;
+    public static final int ARROW_GAP = 14;
 
-    /** 背景只压暗一点：选动作时要看得见角色。 */
-    public static final int VEIL = 0x40000000;
+    /** 背景轻压暗：选动作时保持背后角色清晰可见。 */
+    public static final int VEIL = 0x3C000000;
 
-    /** 普通格底：半透明深色，世界还在底下透出来。 */
-    public static final int SLICE = 0x90141414;
-    /** 悬停时擦在格底上的一层强调色；叠在格底上，所以任何背景下浓淡都一样。 */
-    public static int sliceHover(EfCanvas.Palette p) {
-        return EfCanvas.alpha(p.signal(), 0.5F);
-    }
-    /** 已选中格：整块强调色，再叠上悬停时提亮。 */
-    public static int sliceActive(EfCanvas.Palette p) {
-        return p.signal();
-    }
-    public static int sliceActiveHover(EfCanvas.Palette p) {
-        return EfCanvas.mix(p.signal(), 0xFFFFFFFF, 0.35F);
-    }
-    /** 悬停格向外鼓出来的那一圈。 */
-    public static int sliceLip(EfCanvas.Palette p) {
-        return EfCanvas.alpha(p.signal(), 0.62F);
-    }
+    /** 普通扇环底色与细外弧边：半透明炭黑，不挡背后世界。 */
+    public static final int SLICE = 0xC616161A;
+    public static final int SLICE_HOVER = 0x62818CF8;
+    public static final int SLICE_ACTIVE = SlateUi.ACCENT;
+    public static final int SLICE_ACTIVE_HOVER = SlateUi.ACCENT_HOVER;
+    /** 悬停扇区外扩唇边。 */
+    public static final int SLICE_LIP = 0x82818CF8;
 
-    public static final int TEXT = 0xFFEDEDED;
-    public static final int TEXT_DIM = 0xFFA3A3A3;
-    /** 强调色底上的字用墨色，浅绿上白字看不清。 */
-    public static int textActive(EfCanvas.Palette p) {
-        return p.onSignal();
-    }
+    /** 扇环外弧描边。 */
+    public static final int RIM = 0x2AFFFFFF;
+    public static final int RIM_ACTIVE = SlateUi.ACCENT;
 
-    /** 翻页箭头：底色 / 悬停底色 / 已经到头。 */
-    public static final int ARROW_FILL = 0x90141414;
-    public static int arrowHover(EfCanvas.Palette p) {
-        return p.signal();
-    }
-    public static final int ARROW_EDGE = 0xFFA3A3A3;
-    public static final int ARROW_EDGE_DEAD = 0x30FFFFFF;
-    public static final int ARROW_INK = 0xFFEDEDED;
-    public static final int ARROW_INK_DEAD = 0x60FFFFFF;
+    /** 圆心指示环。 */
+    public static final int CENTER_BG = 0xD418181D;
+    public static final int CENTER_RIM = 0x36FFFFFF;
 
-    /** 页码条。 */
-    public static final int PAGE_BG = 0xB0000000;
-    public static final int PAGE_INK = 0xFFEDEDED;
+    public static final int TEXT = SlateUi.INK;
+    public static final int TEXT_DIM = SlateUi.INK2;
+    public static final int TEXT_ACTIVE = SlateUi.ACCENT_FG;
 
-    public static int labelInk(EfCanvas.Palette p, boolean active) {
-        return active ? textActive(p) : TEXT;
+    public static int labelInk(boolean active) {
+        return active ? TEXT_ACTIVE : TEXT;
     }
 }

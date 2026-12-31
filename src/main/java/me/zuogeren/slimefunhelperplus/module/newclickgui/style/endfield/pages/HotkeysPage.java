@@ -14,9 +14,9 @@ import me.matl114.managers.input.MultiKeyBind;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EfCanvas;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import net.minecraft.client.gui.components.EditBox;
 
 /**
@@ -90,8 +90,12 @@ public class HotkeysPage extends EndfieldModuleConfigScreen {
         if (searchBox != null) {
             searchBox.setTextColor(p.ink());
         }
-        Ef.fill(ctx, x, y + 4, boxW, 13, p.panel());
-        Ef.cutOutline(ctx, x, y + 4, boxW, 13, p.rule(), p.cut());
+        boolean focused = searchBox != null && searchBox.isFocused();
+        Ef.cutFill(ctx, x, y + 4, boxW, 13, p.panel(), p.cut());
+        Ef.cutOutline(ctx, x, y + 4, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
+        if (focused) {
+            Ef.fill(ctx, x + 1, y + 15, boxW - 2, 2, p.trace());
+        }
         Ef.tracked(ctx, "//", x + 4, y + 7, p.ink2(), 1);
         String shown = shownCount() + " / " + all().size() + " 个键位";
         Ef.text(ctx, shown, x + boxW + 12, y + 7, p.ink2());

@@ -17,7 +17,6 @@ import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 
@@ -90,7 +89,6 @@ public class NewClickGui extends BaseModule {
                 .registerHotkey(HotKeyUtils.wrapAsHandler((Runnable) this::openGui))
                 .build();
 
-        EfCanvas.registerLightThemeSupplier(() -> settings().light());
         PluginScreenRegistry.register(new PluginScreenRegistry.ScreenEntry(
                 "open_new_click_gui",
                 20,

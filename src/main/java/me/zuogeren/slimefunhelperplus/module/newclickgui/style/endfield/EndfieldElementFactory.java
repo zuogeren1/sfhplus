@@ -24,7 +24,6 @@ import me.matl114.utils.ChatUtils;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
@@ -186,8 +185,8 @@ public final class EndfieldElementFactory implements ElementFactory {
                 }
                 int w = widget.getTextureWidth();
                 int h = widget.getTextureHeight();
-                String shown = Ef.ellipsis(raw.getString(), Math.max(0, w - 4));
-                Ef.text(context, shown, 2, (h - Ef.lineH()) / 2, title ? pal().ink() : pal().ink2());
+                Ef.marqueeText(context, raw.getString(), 2, (h - Ef.lineH()) / 2, Math.max(0, w - 4),
+                        title ? pal().ink() : pal().ink2());
                 if (title) {
                     Ef.rule(context, 0, h - 1, w, pal().rule());
                 }
@@ -279,21 +278,13 @@ public final class EndfieldElementFactory implements ElementFactory {
                 EfCanvas.Palette p = pal();
                 int right = switchRight(widget);
                 int sx = right - SWITCH_W;
-                int sy = (h - 9) / 2;
-                if (on) {
-                    Ef.fill(context, sx, sy, SWITCH_W, 9, p.ink());
-                    Ef.fill(context, sx + SWITCH_W - 7, sy + 2, 5, 5, p.paper());
-                } else {
-                    Ef.dashedOutline(context, sx, sy, SWITCH_W, 9, p.ink2());
-                    Ef.fill(context, sx + 2, sy + 2, 5, 5, p.ink2());
-                }
+                EndfieldWidgets.paintSwitch(context, p, 0, h, right, on);
                 Component raw = provider.getText(widget);
                 if (raw == null) {
                     return;
                 }
                 // 行名占左边，给开关让出 28px
-                String shown = Ef.ellipsis(raw.getString(), Math.max(0, sx - 12));
-                Ef.text(context, shown, 2, (h - Ef.lineH()) / 2, p.ink());
+                Ef.marqueeText(context, raw.getString(), 2, (h - Ef.lineH()) / 2, Math.max(0, sx - 12), p.ink());
             }
         };
         return handler == null ? element : element.withTooltips(handler);

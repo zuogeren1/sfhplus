@@ -29,8 +29,8 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import me.zuogeren.slimefunhelperplus.module.settings.PluginModuleNames;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -67,8 +67,9 @@ public class EndfieldClickGuiScreen extends GenericScreen {
 
     private final Settings settings;
     private List<String> groupNames;
-    private final Map<String, Integer> scrollTop = new HashMap<>();
-    private int railScroll;
+    private final Map<String, Double> scrollTop = new HashMap<>();
+    private final SmoothScroll railScroll = new SmoothScroll();
+    private final SmoothScroll mainScroll = new SmoothScroll();
     private boolean railScrollInitialized;
     private final Map<String, List<BaseModule>> moduleCache = new HashMap<>();
     private final Map<BaseModule, List<String>> tipCache = new HashMap<>();
@@ -353,13 +354,16 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return modulesOf(ALL_MODULES).size();
     }
 
-    private int scrollOf(String name) {
-        return scrollTop.getOrDefault(name, 0);
+    private double scrollOf(String name) {
+        return scrollTop.getOrDefault(name, 0.0D);
     }
 
-    private int firstRow(List<BaseModule> modules) {
-        int max = Math.max(0, modules.size() - visibleRows());
-        return Math.max(0, Math.min(scrollOf(group), max));
+    private int mainViewHeight() {
+        return Math.max(1, bodyHeight() - HEAD_H);
+    }
+
+    private int maxMainScroll(List<BaseModule> modules) {
+        return Math.max(0, modules.size() * rowH() - mainViewHeight());
     }
 
     // ------------------------------------------------------------------ 布局
@@ -381,10 +385,6 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return Ef.lineH() * 2 + 7;
     }
 
-    private int visibleRows() {
-        return Math.max(1, (bodyHeight() - HEAD_H) / rowH());
-    }
-
     private int railViewHeight() {
         return Math.max(1, bodyHeight() - RAIL_LIST_TOP - 2);
     }
@@ -401,21 +401,22 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     private void ensureSelectedGroupVisible() {
         int max = maxRailScroll();
         if (max <= 0) {
-            railScroll = 0;
+            railScroll.jumpTo(0.0D, 0.0D);
             return;
         }
+        int target = railScroll.targetInt();
         int idx = groupNames().indexOf(group);
         if (idx >= 0) {
             int itemTop = idx * RAIL_STEP;
             int itemBottom = itemTop + CHIP_H;
             int viewH = railViewHeight();
-            if (itemTop < railScroll) {
-                railScroll = itemTop;
-            } else if (itemBottom > railScroll + viewH) {
-                railScroll = itemBottom - viewH;
+            if (itemTop < target) {
+                target = itemTop;
+            } else if (itemBottom > target + viewH) {
+                target = itemBottom - viewH;
             }
         }
-        railScroll = Math.max(0, Math.min(max, railScroll));
+        railScroll.jumpTo(target, max);
     }
 
     // ------------------------------------------------------------------ 控件
@@ -445,34 +446,35 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             railScrollInitialized = true;
             ensureSelectedGroupVisible();
         } else {
-            railScroll = Math.max(0, Math.min(maxRailScroll(), railScroll));
+            railScroll.clamp(maxRailScroll());
         }
+        mainScroll.jumpTo(scrollOf(group), maxMainScroll(shown()));
 
         int railW = railWidth();
         int detailW = detailWidth();
         int mainW = winW - railW - detailW;
 
-        EfWidget.of(winX, winY, winW, barH, this::paintBar)
+        UiWidget.of(winX, winY, winW, barH, this::paintBar)
                 .click(this::clickBar)
                 .addTo(this);
 
-        EfWidget.of(winX, winY + barH, railW, bodyHeight(), this::paintRail)
+        UiWidget.of(winX, winY + barH, railW, bodyHeight(), this::paintRail)
                 .click(this::clickRail)
                 .scroll(this::scrollRail)
                 .addTo(this);
 
-        EfWidget.of(winX + railW, winY + barH, mainW, bodyHeight(), this::paintMain)
+        UiWidget.of(winX + railW, winY + barH, mainW, bodyHeight(), this::paintMain)
                 .click(this::clickMain)
                 .scroll(this::scrollMain)
                 .addTo(this);
 
         if (detailW > 0) {
-            EfWidget.of(winX + railW + mainW, winY + barH, detailW, bodyHeight(), this::paintDetail)
+            UiWidget.of(winX + railW + mainW, winY + barH, detailW, bodyHeight(), this::paintDetail)
                     .click(this::clickDetail)
                     .addTo(this);
         }
 
-        EfWidget.of(winX, winY + winH - FOOT_H, winW, FOOT_H, this::paintFooter)
+        UiWidget.of(winX, winY + winH - FOOT_H, winW, FOOT_H, this::paintFooter)
                 .addTo(this);
 
         // 搜索框交给原版 EditBox：输入法、退格、粘贴都由 MC 自己处理
@@ -487,29 +489,30 @@ public class EndfieldClickGuiScreen extends GenericScreen {
                 "搜索模块");
         HostControls.setValueQuietly(box, query, text -> {
             query = text;
-            scrollTop.put(group, 0);
+            scrollTop.put(group, 0.0D);
+            mainScroll.reset();
             animStart = System.currentTimeMillis();
         });
         this.searchBox = box;
         this.addRenderableWidget(box);
 
         // 最后加的是最上层：只画 1px 窗框，点击直接放行（没有 clicker）
-        EfWidget.of(winX, winY, winW, winH, this::paintFrame).addTo(this);
+        UiWidget.of(winX, winY, winW, winH, this::paintFrame).addTo(this);
     }
 
-    private void paintFrame(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paintFrame(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EndfieldWidgets.paintWindowFrame(ctx, pal(), 0, 0, self.getTextureWidth(), self.getTextureHeight());
     }
 
     // ------------------------------------------------------------------ 命令栏
     /** 命令栏：主屏与各分类页共用一条，切分类在同一屏里完成。 */
-    private void paintBar(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paintBar(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         int mx = (int) (mouseX - self.x());
         int my = (int) (mouseY - self.y());
         tabBar.paint(ctx, pal(), 0, 0, self.getTextureWidth(), "Module", light(), mx, my);
     }
 
-    private boolean clickBar(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean clickBar(UiWidget self, double mouseX, double mouseY, int button) {
         int mx = (int) (mouseX - self.x());
         int my = (int) (mouseY - self.y());
         String hit = tabBar.click(0, 0, self.getTextureWidth(), "Module", light(), mx, my);
@@ -537,13 +540,13 @@ public class EndfieldClickGuiScreen extends GenericScreen {
 
     // ------------------------------------------------------------------ 分组列
 
-    private void paintRail(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paintRail(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
         int w = self.getTextureWidth();
         int h = self.getTextureHeight();
         int mx = (int) (mouseX - self.x());
         int my = (int) (mouseY - self.y());
-        Ef.fill(ctx, 0, 0, w, h, p.paper());
+        EndfieldWidgets.paintPaperSurface(ctx, p, 0, 0, w, h);
         Ef.fill(ctx, w - 1, 0, 1, h, p.rule());
 
         Ef.trackedWide(ctx, "// GROUPS", 8, 8, p.ink2(), 1, p.wide());
@@ -552,14 +555,15 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         Ef.text(ctx, total, 8, 29, p.ink2());
 
         int maxScroll = maxRailScroll();
-        railScroll = Math.max(0, Math.min(maxScroll, railScroll));
+        railScroll.update(maxScroll, NewClickGui.animations());
+        int scrollPx = railScroll.intValue();
         int listBottom = Math.max(RAIL_LIST_TOP, h - 2);
         int chipW = Math.max(24, w - (maxScroll > 0 ? 17 : 14));
         boolean inList = my >= RAIL_LIST_TOP && my < listBottom;
 
         ctx.enableScissor(0, RAIL_LIST_TOP, Math.max(1, w - 1), listBottom);
         try {
-            int y = RAIL_LIST_TOP - railScroll;
+            int y = RAIL_LIST_TOP - scrollPx;
             for (String name : groupNames()) {
                 if (y + CHIP_H >= RAIL_LIST_TOP && y < listBottom) {
                     boolean current = name.equals(group);
@@ -574,7 +578,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
                     // 切角会啃掉右下角，文字右边缘必须退出切角宽度，否则末位数字会画到背景上
                     int countX = 6 + chipW - cut - 3 - Ef.textWidth(count);
                     int labelMaxW = Math.max(12, countX - 14);
-                    Ef.text(ctx, Ef.ellipsis(displayGroupName(name), labelMaxW), 11, y + 4, fg);
+                    Ef.marqueeText(ctx, displayGroupName(name), 11, y + 4, labelMaxW, fg);
                     Ef.text(ctx, count, countX, y + 4, current ? p.onSignal() : p.ink2());
                 }
                 y += RAIL_STEP;
@@ -585,7 +589,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
 
         if (maxScroll > 0) {
             int viewH = railViewHeight();
-            Ef.scrollbar(ctx, w - 4, RAIL_LIST_TOP, viewH, railScroll, railContentHeight(), viewH, p.rule(), p.ink2());
+            Ef.scrollbar(ctx, w - 4, RAIL_LIST_TOP, viewH, scrollPx, railContentHeight(), viewH, p.rule(), p.ink2());
         }
     }
 
@@ -612,7 +616,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         };
     }
 
-    private boolean clickRail(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean clickRail(UiWidget self, double mouseX, double mouseY, int button) {
         int w = self.getTextureWidth();
         int h = self.getTextureHeight();
         int mx = (int) (mouseX - self.x());
@@ -621,10 +625,11 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         if (mx < 6 || mx > 6 + chipW || my < RAIL_LIST_TOP || my >= h - 2) {
             return false;
         }
-        int y = RAIL_LIST_TOP - railScroll;
+        int y = RAIL_LIST_TOP - railScroll.intValue();
         for (String name : groupNames()) {
             if (my >= y && my < y + CHIP_H) {
                 if (!name.equals(group)) {
+                    scrollTop.put(group, mainScroll.target());
                     group = name;
                     if (settings != null) {
                         settings.lastGroup(name);
@@ -636,6 +641,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
                     }
                     List<BaseModule> modules = modulesOf(group);
                     selected = modules.isEmpty() ? null : modules.get(0);
+                    mainScroll.jumpTo(scrollOf(group), maxMainScroll(modules));
                 }
                 return true;
             }
@@ -644,13 +650,12 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return false;
     }
 
-    private boolean scrollRail(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean scrollRail(UiWidget self, double mouseX, double mouseY, double amount) {
         int max = maxRailScroll();
         if (max <= 0 || amount == 0.0D) {
             return false;
         }
-        int step = (int) Math.round(Math.signum(amount) * RAIL_STEP);
-        railScroll = Math.max(0, Math.min(max, railScroll - step));
+        railScroll.scrollBy(-Math.signum(amount) * RAIL_STEP * 1.5D, max);
         return true;
     }
 
@@ -693,13 +698,13 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return Ef.snap(t);
     }
 
-    private void paintMain(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paintMain(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
         int w = self.getTextureWidth();
         int h = self.getTextureHeight();
         int my = (int) (mouseY - self.y());
         int mx = (int) (mouseX - self.x());
-        Ef.fill(ctx, 0, 0, w, h, p.paper());
+        EndfieldWidgets.paintPaperSurface(ctx, p, 0, 0, w, h);
 
         List<BaseModule> all = modulesOf(group);
         List<BaseModule> modules = shown();
@@ -709,7 +714,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         int boxW = searchWidth(w);
         int boxX = searchX(w);
         boolean focused = searchBox != null && searchBox.isFocused();
-        Ef.fill(ctx, boxX, 2, boxW, 13, p.panel());
+        Ef.cutFill(ctx, boxX, 2, boxW, 13, p.panel(), p.cut());
         Ef.cutOutline(ctx, boxX, 2, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
         if (focused) {
             // 聚焦时下边换 2px 的当前位置线，颜色跟主题走（浅色是墨、深色是强调色）
@@ -728,29 +733,44 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         Ef.text(ctx, meta, w - 10 - Ef.textWidth(meta), 17, p.ink2());
         Ef.rule(ctx, 10, HEAD_H - 4, w - 20, p.rule());
 
-        int count = visibleRows();
-        int start = firstRow(modules);
-        for (int i = 0; i < count; i++) {
-            int index = start + i;
-            if (index >= modules.size()) {
-                break;
+        int rh = rowH();
+        int viewH = Math.max(1, h - HEAD_H);
+        int totalH = modules.size() * rh;
+        int maxPx = Math.max(0, totalH - viewH);
+        mainScroll.update(maxPx, NewClickGui.animations());
+        int scrollPx = mainScroll.intValue();
+        int firstVis = Math.max(0, scrollPx / rh);
+        int visCount = Math.max(1, viewH / rh + 1);
+        int hoverMy = (my >= HEAD_H && my < h) ? my : Integer.MIN_VALUE;
+
+        ctx.enableScissor(0, HEAD_H, w, h);
+        try {
+            for (int index = firstVis; index < modules.size(); index++) {
+                int rowY = HEAD_H + index * rh - scrollPx;
+                if (rowY >= h) {
+                    break;
+                }
+                if (rowY + rh <= HEAD_H) {
+                    continue;
+                }
+                paintRow(ctx, p, w, rowY, modules.get(index), index, mx, hoverMy, rowProgress(index - firstVis, visCount));
             }
-            paintRow(ctx, p, w, HEAD_H + i * rowH(), modules.get(index), index, mx, my, rowProgress(i, count));
+            if (modules.isEmpty()) {
+                String empty;
+                if (!query.isEmpty()) {
+                    empty = "没有匹配「" + query + "」的模块，换个词试试。";
+                } else if (ModuleFavorites.GROUP_NAME.equals(group)) {
+                    empty = "还没有收藏的模块，点开模块配置右上角星星即可收藏。";
+                } else {
+                    empty = "这个分组里还没有模块。";
+                }
+                Ef.text(ctx, empty, 12, HEAD_H + 6, p.ink2());
+            }
+        } finally {
+            ctx.disableScissor();
         }
 
-        if (modules.isEmpty()) {
-            String empty;
-            if (!query.isEmpty()) {
-                empty = "没有匹配「" + query + "」的模块，换个词试试。";
-            } else if (ModuleFavorites.GROUP_NAME.equals(group)) {
-                empty = "还没有收藏的模块，点开模块配置右上角星星即可收藏。";
-            } else {
-                empty = "这个分组里还没有模块。";
-            }
-            Ef.text(ctx, empty, 12, HEAD_H + 6, p.ink2());
-        }
-
-        Ef.scrollbar(ctx, w - 3, HEAD_H, h - HEAD_H - 4, start, modules.size(), count, p.rule(), p.ink2());
+        Ef.scrollbar(ctx, w - 3, HEAD_H, h - HEAD_H - 4, scrollPx, totalH, viewH, p.rule(), p.ink2());
 
         if (hoveredModule != null) {
             Ef.tooltip(ctx, p, tipLines(hoveredModule), mx, my, w, h);
@@ -824,9 +844,9 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             int gap = 2;
             int blockH = twoLines ? lh * 2 + gap : lh;
             int textTop = y + (rh - blockH) / 2;
-            Ef.text(ctx, Ef.ellipsis(cn, nameW), nameX, textTop, ink);
+            Ef.marqueeText(ctx, cn, nameX, textTop, nameW, ink);
             if (twoLines) {
-                Ef.text(ctx, Ef.ellipsis(en, nameW), nameX, textTop + lh + gap, ink2);
+                Ef.marqueeText(ctx, en, nameX, textTop + lh + gap, nameW, ink2);
             }
 
             FlagRef flag = module.getBindFlag();
@@ -848,15 +868,16 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         }
     }
 
-    private boolean clickMain(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean clickMain(UiWidget self, double mouseX, double mouseY, int button) {
         int my = (int) (mouseY - self.y());
         int mx = (int) (mouseX - self.x());
-        List<BaseModule> modules = shown();
-        int start = firstRow(modules);
-        if (my < HEAD_H) {
+        if (my < HEAD_H || my >= self.getTextureHeight()) {
             return false;
         }
-        int index = start + (my - HEAD_H) / rowH();
+        List<BaseModule> modules = shown();
+        int rh = rowH();
+        int scrollPx = mainScroll.intValue();
+        int index = (my - HEAD_H + scrollPx) / rh;
         if (index < 0 || index >= modules.size()) {
             return false;
         }
@@ -868,9 +889,11 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         }
         // 悬停时整行右移，行尾块跟着走，命中框也要跟着挪
         int chipLeft = chipX(self.getTextureWidth(), module) + ROW_SHIFT;
+        int rowTop = HEAD_H + index * rh - scrollPx;
         boolean onChip = mx >= chipLeft - 3
                 && mx <= chipLeft + Ef.textWidth(chipText(module)) + 11
-                && my < HEAD_H + (index - start + 1) * rowH();
+                && my >= rowTop
+                && my < rowTop + rh;
         if (onChip) {
             // 直接点行尾那块：有开关就切，没开关就进它的设置页
             selected = module;
@@ -886,23 +909,26 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return true;
     }
 
-    private boolean scrollMain(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean scrollMain(UiWidget self, double mouseX, double mouseY, double amount) {
         List<BaseModule> modules = shown();
-        int max = Math.max(0, modules.size() - visibleRows());
-        int next = (int) (scrollOf(group) - Math.signum(amount) * 2);
-        scrollTop.put(group, Math.max(0, Math.min(max, next)));
+        int maxPx = maxMainScroll(modules);
+        if (maxPx <= 0 || amount == 0.0D) {
+            return false;
+        }
+        mainScroll.scrollBy(-Math.signum(amount) * rowH() * 2.0D, maxPx);
+        scrollTop.put(group, mainScroll.target());
         return true;
     }
 
     // ------------------------------------------------------------------ 详情
 
-    private void paintDetail(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paintDetail(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
         int w = self.getTextureWidth();
         int h = self.getTextureHeight();
         int mx = (int) (mouseX - self.x());
         int my = (int) (mouseY - self.y());
-        Ef.fill(ctx, 0, 0, w, h, p.paper());
+        EndfieldWidgets.paintPaperSurface(ctx, p, 0, 0, w, h);
         Ef.fill(ctx, 0, 0, 1, h, p.rule());
 
         int px = 8;
@@ -915,7 +941,9 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         }
         hoverDetail = over;
         // 看板按"朝向中间那块"切角：这块在右侧，所以切左下
-        Ef.cutFill(ctx, px, py, pw, ph, p.panel(), p.cutPanel(), EfCanvas.Corner.BL);
+        Ef.cutGradientV(ctx, px, py, pw, ph,
+                EndfieldWidgets.panelTop(p), EndfieldWidgets.panelBottom(p), p.cutPanel(), EfCanvas.Corner.BL);
+        Ef.cutOutline(ctx, px, py, pw, ph, Ef.alpha(p.rule(), 0.75F), p.cutPanel(), EfCanvas.Corner.BL);
         float tabT = over ? Ef.mech(Ef.progress(hoverDetailStart, 400.0F)) : 0.0F;
         int lead = Math.max(8, pw / 7);
         Ef.fill(ctx, px, py, lead + Math.round((pw - lead) * tabT), 3, p.ink());
@@ -931,7 +959,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
             return;
         }
 
-        Ef.text(ctx, Ef.ellipsis(moduleLabel(selected), innerW), cx, cy, p.ink());
+        Ef.marqueeText(ctx, moduleLabel(selected), cx, cy, innerW, p.ink());
         cy += lh;
         Ef.trackedWide(ctx, selected.getName().toUpperCase(Locale.ROOT), cx, cy, p.ink2(), 1, p.wide());
         cy += lh + 3;
@@ -1016,7 +1044,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         Ef.text(ctx, "右键模块行也能打开", cx, btnY + btnH + 6, p.ink2());
     }
 
-    private boolean clickDetail(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean clickDetail(UiWidget self, double mouseX, double mouseY, int button) {
         if (selected == null || button != 0) {
             return false;
         }
@@ -1038,10 +1066,10 @@ public class EndfieldClickGuiScreen extends GenericScreen {
 
     // ------------------------------------------------------------------ 状态条
 
-    private void paintFooter(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paintFooter(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
         int w = self.getTextureWidth();
-        Ef.fill(ctx, 0, 0, w, FOOT_H, p.panel());
+        Ef.fillGradientV(ctx, 0, 0, w, FOOT_H, EndfieldWidgets.panelTop(p), EndfieldWidgets.panelBottom(p));
         Ef.rule(ctx, 0, 0, w, p.rule());
         String left = totalEnabled() + " / " + totalModules() + " 已启用";
         Ef.text(ctx, left, 8, 3, p.ink2());

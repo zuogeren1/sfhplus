@@ -14,25 +14,25 @@ import net.minecraft.client.gui.screens.Screen;
  * <p>不继承宿主的 ElementHandler 体系，是因为自绘界面要的形状（切角、细线、等宽数字）宿主那套没有，
  * 硬接反而两边都不像。
  */
-public class EfWidget extends DrawableWidget {
+public class UiWidget extends DrawableWidget {
     public interface Painter {
-        void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY);
+        void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY);
     }
 
     public interface Clicker {
-        boolean onClick(EfWidget self, double mouseX, double mouseY, int button);
+        boolean onClick(UiWidget self, double mouseX, double mouseY, int button);
     }
 
     public interface Scroller {
-        boolean onScroll(EfWidget self, double mouseX, double mouseY, double amount);
+        boolean onScroll(UiWidget self, double mouseX, double mouseY, double amount);
     }
 
     public interface Dragger {
-        boolean onDrag(EfWidget self, double mouseX, double mouseY, int button, double deltaX, double deltaY);
+        boolean onDrag(UiWidget self, double mouseX, double mouseY, int button, double deltaX, double deltaY);
     }
 
     public interface Keys {
-        boolean onKey(EfWidget self, int keyCode, int scanCode, int modifiers);
+        boolean onKey(UiWidget self, int keyCode, int scanCode, int modifiers);
     }
 
     private final Painter painter;
@@ -42,26 +42,26 @@ public class EfWidget extends DrawableWidget {
     private Dragger dragger;
     private BooleanSupplier dragGate;
 
-    public EfWidget(int x, int y, int dx, int dy, Painter painter) {
+    public UiWidget(int x, int y, int dx, int dy, Painter painter) {
         super(x, y, dx, dy);
         this.painter = painter;
     }
 
-    public static EfWidget of(int x, int y, int dx, int dy, Painter painter) {
-        return new EfWidget(x, y, dx, dy, painter);
+    public static UiWidget of(int x, int y, int dx, int dy, Painter painter) {
+        return new UiWidget(x, y, dx, dy, painter);
     }
 
-    public EfWidget click(Clicker clicker) {
+    public UiWidget click(Clicker clicker) {
         this.clicker = clicker;
         return this;
     }
 
-    public EfWidget scroll(Scroller scroller) {
+    public UiWidget scroll(Scroller scroller) {
         this.scroller = scroller;
         return this;
     }
 
-    public EfWidget drag(Dragger dragger, BooleanSupplier gate) {
+    public UiWidget drag(Dragger dragger, BooleanSupplier gate) {
         this.dragger = dragger;
         this.dragGate = gate;
         return this;
@@ -76,7 +76,7 @@ public class EfWidget extends DrawableWidget {
         return dragger != null && dragGate != null && dragGate.getAsBoolean();
     }
 
-    public EfWidget keys(Keys keys) {
+    public UiWidget keys(Keys keys) {
         this.keyHandler = keys;
         return this;
     }

@@ -15,9 +15,10 @@ import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.utils.Debug;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
+import me.zuogeren.slimefunhelperplus.ui.SlateUi;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
 import me.zuogeren.slimefunhelperplus.util.MarkdownExportUtils;
+import me.zuogeren.slimefunhelperplus.util.hud.HudCanvas;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -151,9 +152,11 @@ public final class LitematicaMaterialListUi {
             MissingMaterialSummary summary,
             String rightBadge,
             String directSubText) {
-        int rowBg = hover ? 0xFF281E20 : 0xFF1E1719;
-        EfCanvas.fill(ctx, rx + 1, ry + 1, listW - 10, rowH - 2, rowBg);
-        EfCanvas.fill(ctx, rx + 1, ry + 1, 2, rowH - 2, 0xFFB85454);
+        int rowBg = hover ? 0x36FB7185 : 0x20FB7185;
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillRoundedRect(rx + 2.0F, ry + 1.0F, listW - 12.0F, rowH - 2.0F, 3.0F, rowBg);
+            hud.fillRoundedRect(rx + 2.0F, ry + 3.0F, 2.5F, Math.max(4.0F, rowH - 6.0F), 1.25F, SlateUi.ERR);
+        }
 
         ctx.drawItem(summary.sample(), rx + 12, ry + 6, 0, 0);
 
@@ -161,10 +164,10 @@ public final class LitematicaMaterialListUi {
         int maxStack = Math.max(1, summary.sample().getMaxStackSize());
         String stackText = MarkdownExportUtils.formatStackSummary(summary.totalCount(), maxStack);
         String bottomRight = summary.totalCount() > maxStack ? stackText + " · " + rightBadge : rightBadge;
-        int rightW = Math.max(EfCanvas.textWidth(topRight), EfCanvas.textWidth(bottomRight));
+        int rightW = Math.max(SlateUi.textWidth(topRight), SlateUi.textWidth(bottomRight));
         int textMaxW = Math.max(80, listW - 36 - 18 - rightW);
 
-        EfCanvas.text(ctx, EfCanvas.ellipsis(summary.displayName(), textMaxW), rx + 34, ry + 4, 0xFFF2D6D6);
+        SlateUi.marqueeText(ctx, summary.displayName(), rx + 34, ry + 4, textMaxW, SlateUi.INK);
 
         String sub;
         List<MissingSource> sources = summary.sources();
@@ -181,10 +184,10 @@ public final class LitematicaMaterialListUi {
             }
             sub = sb.toString();
         }
-        EfCanvas.text(ctx, EfCanvas.ellipsis(sub, textMaxW), rx + 34, ry + 16, 0xFFA8A0A4);
+        SlateUi.marqueeText(ctx, sub, rx + 34, ry + 16, textMaxW, SlateUi.INK2);
 
-        EfCanvas.text(ctx, topRight, rx + listW - 14 - EfCanvas.textWidth(topRight), ry + 4, 0xFFE89078);
-        EfCanvas.text(ctx, bottomRight, rx + listW - 14 - EfCanvas.textWidth(bottomRight), ry + 16, 0xFFD46A6A);
+        SlateUi.textRight(ctx, topRight, rx + listW - 14, ry + 4, SlateUi.WARN);
+        SlateUi.textRight(ctx, bottomRight, rx + listW - 14, ry + 16, SlateUi.ERR);
     }
 
     /** 构造「仅缺失」汇总行的悬停提示明细。 */
@@ -226,16 +229,18 @@ public final class LitematicaMaterialListUi {
             boolean isLast,
             boolean[] ancestors,
             int lineColor) {
-        for (int d = 1; d < depth; d++) {
-            if (d - 1 < ancestors.length && !ancestors[d - 1]) {
-                int ax = treeBaseX + (d - 1) * indent + 4;
-                EfCanvas.fill(ctx, ax, ry, 1, rowH, lineColor);
-            }
-        }
         int lineX = treeBaseX + Math.max(0, depth - 1) * indent + 4;
         int vertH = isLast ? (rowH / 2 + 1) : rowH;
-        EfCanvas.fill(ctx, lineX, ry, 1, vertH, lineColor);
-        EfCanvas.fill(ctx, lineX, ry + rowH / 2, 8, 1, lineColor);
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            for (int d = 1; d < depth; d++) {
+                if (d - 1 < ancestors.length && !ancestors[d - 1]) {
+                    int ax = treeBaseX + (d - 1) * indent + 4;
+                    hud.fillRect(ax, ry, 1.0F, rowH, lineColor);
+                }
+            }
+            hud.fillRect(lineX, ry, 1.0F, vertH, lineColor);
+            hud.fillRect(lineX, ry + rowH / 2, 8.0F, 1.0F, lineColor);
+        }
         return lineX + 10;
     }
 

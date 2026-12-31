@@ -216,6 +216,27 @@ public final class HudCanvas implements AutoCloseable {
         return this;
     }
 
+    /** 绘制抗锯齿虚线矩形框（四条边单批次合批提交）。 */
+    public HudCanvas dashedRect(
+            float x, float y, float w, float h, float thickness, float dashLen, float gapLen, int color) {
+        if (w <= 0.0F || h <= 0.0F || thickness <= 0.0F || dashLen <= 0.0F || isInvisible(color)) {
+            return this;
+        }
+        float half = thickness * 0.5F;
+        float x0 = x + half;
+        float y0 = y + half;
+        float x1 = x + w - half;
+        float y1 = y + h - half;
+        if (x1 <= x0 || y1 <= y0) {
+            return strokeRect(x, y, w, h, thickness, color);
+        }
+        dashedLine(x0, y0, x1, y0, thickness, dashLen, gapLen, color);
+        dashedLine(x0, y1, x1, y1, thickness, dashLen, gapLen, color);
+        dashedLine(x0, y0, x0, y1, thickness, dashLen, gapLen, color);
+        dashedLine(x1, y0, x1, y1, thickness, dashLen, gapLen, color);
+        return this;
+    }
+
     // ==================== 光滑折线与渐变面积曲线图 ====================
 
     public HudCanvas polyline(float[] xs, float[] ys, int count, float thickness, int color) {
@@ -290,6 +311,42 @@ public final class HudCanvas implements AutoCloseable {
         return fillConvexPolygon(path.xs, path.ys, path.count, color);
     }
 
+    /** 绘制带纵向平滑渐变与外缘抗锯齿的圆角矩形。 */
+    public HudCanvas fillRoundedGradientV(
+            float x, float y, float w, float h, float radius, int topColor, int bottomColor) {
+        return fillRoundedGradientV(x, y, w, h, radius, radius, radius, radius, topColor, bottomColor);
+    }
+
+    /** 绘制四角独立圆角半径的纵向平滑渐变圆角矩形。 */
+    public HudCanvas fillRoundedGradientV(
+            float x,
+            float y,
+            float w,
+            float h,
+            float rTL,
+            float rTR,
+            float rBR,
+            float rBL,
+            int topColor,
+            int bottomColor) {
+        if (w <= 0.0F || h <= 0.0F || (isInvisible(topColor) && isInvisible(bottomColor))) {
+            return this;
+        }
+        if (topColor == bottomColor) {
+            return fillRoundedRect(x, y, w, h, rTL, rTR, rBR, rBL, topColor);
+        }
+        float maxR = Math.min(w, h) * 0.5F;
+        rTL = clampRadius(rTL, maxR);
+        rTR = clampRadius(rTR, maxR);
+        rBR = clampRadius(rBR, maxR);
+        rBL = clampRadius(rBL, maxR);
+        if (rTL <= EPS && rTR <= EPS && rBR <= EPS && rBL <= EPS) {
+            return fillGradientV(x, y, w, h, topColor, bottomColor);
+        }
+        PathScratch path = buildRoundedRectPath(x, y, w, h, rTL, rTR, rBR, rBL);
+        return fillConvexPolygonGradientV(path.xs, path.ys, path.count, y, y + h, topColor, bottomColor);
+    }
+
     public HudCanvas strokeRoundedRect(float x, float y, float w, float h, float radius, float thickness, int color) {
         return strokeRoundedRect(x, y, w, h, radius, radius, radius, radius, thickness, color);
     }
@@ -337,6 +394,111 @@ public final class HudCanvas implements AutoCloseable {
         }
         PathScratch path = buildChamferRectPath(x, y, w, h, cutTL, cutTR, cutBR, cutBL);
         return fillConvexPolygon(path.xs, path.ys, path.count, color);
+    }
+
+    /** 绘制带纵向平滑渐变与外缘抗锯齿的切角矩形。 */
+    public HudCanvas fillChamferGradientV(
+            float x,
+            float y,
+            float w,
+            float h,
+            float cutTL,
+            float cutTR,
+            float cutBR,
+            float cutBL,
+            int topColor,
+            int bottomColor) {
+        if (w <= 0.0F || h <= 0.0F || (isInvisible(topColor) && isInvisible(bottomColor))) {
+            return this;
+        }
+        if (topColor == bottomColor) {
+            return fillChamferRect(x, y, w, h, cutTL, cutTR, cutBR, cutBL, topColor);
+        }
+        PathScratch path = buildChamferRectPath(x, y, w, h, cutTL, cutTR, cutBR, cutBL);
+        return fillConvexPolygonGradientV(path.xs, path.ys, path.count, y, y + h, topColor, bottomColor);
+    }
+
+    /** 绘制沿切角轮廓向外柔和扩散透明衰减的阴影。 */
+    public HudCanvas dropShadowChamfer(
+            float x,
+            float y,
+            float w,
+            float h,
+            float cutTL,
+            float cutTR,
+            float cutBR,
+            float cutBL,
+            float spread,
+            int shadowColor) {
+        if (w <= 0.0F || h <= 0.0F || spread <= 0.0F || isInvisible(shadowColor)) {
+            return this;
+        }
+        PathScratch path = buildChamferRectPath(x, y, w, h, cutTL, cutTR, cutBR, cutBL);
+        int n = path.count;
+        if (n < 3) {
+            return this;
+        }
+        float[] px = path.xs;
+        float[] py = path.ys;
+        float area2 = 0.0F;
+        for (int i = 0; i < n; i++) {
+            int next = (i + 1) % n;
+            area2 += px[i] * py[next] - px[next] * py[i];
+        }
+        if (Math.abs(area2) < EPS) {
+            return this;
+        }
+        float outSign = area2 > 0.0F ? 1.0F : -1.0F;
+        float[] enx = new float[n];
+        float[] eny = new float[n];
+        for (int i = 0; i < n; i++) {
+            int next = (i + 1) % n;
+            float dx = px[next] - px[i];
+            float dy = py[next] - py[i];
+            float len = (float) Math.hypot(dx, dy);
+            if (len < EPS) {
+                enx[i] = 0.0F;
+                eny[i] = 0.0F;
+            } else {
+                enx[i] = (dy / len) * outSign;
+                eny[i] = (-dx / len) * outSign;
+            }
+        }
+        float[] ox = new float[n];
+        float[] oy = new float[n];
+        for (int i = 0; i < n; i++) {
+            int prev = (i + n - 1) % n;
+            float mx = enx[prev] + enx[i];
+            float my = eny[prev] + eny[i];
+            float denom = mx * enx[i] + my * eny[i];
+            float vx;
+            float vy;
+            if (denom > 0.25F) {
+                vx = mx / denom;
+                vy = my / denom;
+                float mLen = (float) Math.hypot(vx, vy);
+                if (mLen > 1.45F) {
+                    float s = 1.45F / mLen;
+                    vx *= s;
+                    vy *= s;
+                }
+            } else {
+                vx = enx[i];
+                vy = eny[i];
+            }
+            ox[i] = px[i] + vx * spread;
+            oy[i] = py[i] + vy * spread;
+        }
+        int edge = transparent(shadowColor);
+        for (int i = 0; i < n; i++) {
+            int next = (i + 1) % n;
+            emitQuad(
+                    px[i], py[i], shadowColor,
+                    ox[i], oy[i], edge,
+                    ox[next], oy[next], edge,
+                    px[next], py[next], shadowColor);
+        }
+        return this;
     }
 
     /** 绘制真正斜边抗锯齿的切角矩形描边。 */
@@ -534,6 +696,99 @@ public final class HudCanvas implements AutoCloseable {
             prevOy = curOy;
         }
         return this;
+    }
+
+    /**
+     * 绘制真矢量抗锯齿圆环扇区（内外弧与首尾径向斜边均带 1 物理像素羽化），适合轮盘与仪表盘分段。
+     *
+     * <p>角度约定与 {@link #strokeArc} 一致：0° 为正右、顺时针递增。
+     */
+    public HudCanvas fillAnnularSector(
+            float cx,
+            float cy,
+            float innerR,
+            float outerR,
+            float startAngleDeg,
+            float sweepAngleDeg,
+            int color) {
+        if (outerR <= 0.0F || outerR <= innerR + EPS || Math.abs(sweepAngleDeg) < EPS || isInvisible(color)) {
+            return this;
+        }
+        if (innerR <= EPS) {
+            return fillSector(cx, cy, outerR, startAngleDeg, sweepAngleDeg, color);
+        }
+        int fullSegs = circleSegments(outerR);
+        int segs = Math.max(4, (int) Math.ceil(fullSegs * Math.abs(sweepAngleDeg) / 360.0F));
+        float aa = aaWidth();
+        float band = outerR - innerR;
+        float halfAa = Math.min(aa * 0.5F, band * 0.25F);
+        float inCore = innerR + halfAa;
+        float outCore = outerR - halfAa;
+        float inOuter = Math.max(0.0F, innerR - halfAa);
+        float outOuter = outerR + halfAa;
+        int edge = transparent(color);
+
+        double startRad = Math.toRadians(startAngleDeg);
+        double sweepRad = Math.toRadians(sweepAngleDeg);
+        boolean closedRing = Math.abs(sweepAngleDeg) >= 359.9F;
+
+        float prevCos = (float) Math.cos(startRad);
+        float prevSin = (float) Math.sin(startRad);
+        for (int i = 1; i <= segs; i++) {
+            double ang = startRad + sweepRad * i / segs;
+            float cos = (float) Math.cos(ang);
+            float sin = (float) Math.sin(ang);
+            // 核心实心扇环带
+            emitQuad(
+                    cx + prevCos * inCore, cy + prevSin * inCore, color,
+                    cx + prevCos * outCore, cy + prevSin * outCore, color,
+                    cx + cos * outCore, cy + sin * outCore, color,
+                    cx + cos * inCore, cy + sin * inCore, color);
+            if (aa > 0.0F) {
+                // 外弧羽化带
+                emitQuad(
+                        cx + prevCos * outCore, cy + prevSin * outCore, color,
+                        cx + prevCos * outOuter, cy + prevSin * outOuter, edge,
+                        cx + cos * outOuter, cy + sin * outOuter, edge,
+                        cx + cos * outCore, cy + sin * outCore, color);
+                // 内弧羽化带
+                emitQuad(
+                        cx + prevCos * inOuter, cy + prevSin * inOuter, edge,
+                        cx + prevCos * inCore, cy + prevSin * inCore, color,
+                        cx + cos * inCore, cy + sin * inCore, color,
+                        cx + cos * inOuter, cy + sin * inOuter, edge);
+            }
+            prevCos = cos;
+            prevSin = sin;
+        }
+        // 非闭合扇环为首尾两条径向直边补 1 物理像素外侧抗锯齿羽化，消除斜边锯齿
+        if (aa > 0.0F && !closedRing) {
+            float sign = sweepAngleDeg > 0.0F ? 1.0F : -1.0F;
+            emitRadialEdgeFeather(cx, cy, inCore, outCore, startRad, -sign, aa, color, edge);
+            emitRadialEdgeFeather(cx, cy, inCore, outCore, startRad + sweepRad, sign, aa, color, edge);
+        }
+        return this;
+    }
+
+    private void emitRadialEdgeFeather(
+            float cx,
+            float cy,
+            float r0,
+            float r1,
+            double rad,
+            float tangentSign,
+            float aa,
+            int color,
+            int edge) {
+        float cos = (float) Math.cos(rad);
+        float sin = (float) Math.sin(rad);
+        float tx = -sin * tangentSign * aa;
+        float ty = cos * tangentSign * aa;
+        float x0 = cx + cos * r0;
+        float y0 = cy + sin * r0;
+        float x1 = cx + cos * r1;
+        float y1 = cy + sin * r1;
+        emitQuad(x0, y0, color, x1, y1, color, x1 + tx, y1 + ty, edge, x0 + tx, y0 + ty, edge);
     }
 
     // ==================== 任意三角形、四边形与凸多边形 ====================
@@ -959,6 +1214,138 @@ public final class HudCanvas implements AutoCloseable {
         }
         if (i + 1 < n) {
             emitTriangle(xs[0], ys[0], color, xs[i], ys[i], color, xs[i + 1], ys[i + 1], color);
+        }
+    }
+
+    private HudCanvas fillConvexPolygonGradientV(
+            float[] xs, float[] ys, int count, float minY, float maxY, int topColor, int bottomColor) {
+        if (count < 3) {
+            return this;
+        }
+        float[] px = new float[count];
+        float[] py = new float[count];
+        int n = 0;
+        for (int i = 0; i < count; i++) {
+            if (n > 0 && Math.hypot(xs[i] - px[n - 1], ys[i] - py[n - 1]) < EPS) {
+                continue;
+            }
+            px[n] = xs[i];
+            py[n] = ys[i];
+            n++;
+        }
+        if (n >= 2 && Math.hypot(px[n - 1] - px[0], py[n - 1] - py[0]) < EPS) {
+            n--;
+        }
+        if (n < 3) {
+            return this;
+        }
+        float span = Math.max(EPS, maxY - minY);
+        float area2 = 0.0F;
+        for (int i = 0; i < n; i++) {
+            int next = (i + 1) % n;
+            area2 += px[i] * py[next] - px[next] * py[i];
+        }
+        if (Math.abs(area2) < EPS) {
+            return this;
+        }
+        float outSign = area2 > 0.0F ? 1.0F : -1.0F;
+        float aa = aaWidth();
+
+        if (aa <= 0.0F) {
+            int[] cols = new int[n];
+            for (int i = 0; i < n; i++) {
+                cols[i] = lerpColor(topColor, bottomColor, (py[i] - minY) / span);
+            }
+            emitPolygonFanColored(px, py, cols, n);
+            return this;
+        }
+
+        float[] enx = new float[n];
+        float[] eny = new float[n];
+        float minEdge = Float.POSITIVE_INFINITY;
+        for (int i = 0; i < n; i++) {
+            int next = (i + 1) % n;
+            float dx = px[next] - px[i];
+            float dy = py[next] - py[i];
+            float len = (float) Math.hypot(dx, dy);
+            if (len < EPS) {
+                enx[i] = 0.0F;
+                eny[i] = 0.0F;
+            } else {
+                enx[i] = (dy / len) * outSign;
+                eny[i] = (-dx / len) * outSign;
+                if (len < minEdge) {
+                    minEdge = len;
+                }
+            }
+        }
+        float inset = Math.min(aa * 0.5F, minEdge * 0.25F);
+        float outset = aa - inset;
+
+        float[] ix = new float[n];
+        float[] iy = new float[n];
+        float[] ox = new float[n];
+        float[] oy = new float[n];
+        int[] cols = new int[n];
+        for (int i = 0; i < n; i++) {
+            int prev = (i + n - 1) % n;
+            float mx = enx[prev] + enx[i];
+            float my = eny[prev] + eny[i];
+            float denom = mx * enx[i] + my * eny[i];
+            float vx;
+            float vy;
+            if (denom > 0.25F) {
+                vx = mx / denom;
+                vy = my / denom;
+                float mLen = (float) Math.hypot(vx, vy);
+                if (mLen > MAX_MITER) {
+                    float s = MAX_MITER / mLen;
+                    vx *= s;
+                    vy *= s;
+                }
+            } else {
+                float mLen = (float) Math.hypot(mx, my);
+                if (mLen > EPS) {
+                    vx = mx / mLen;
+                    vy = my / mLen;
+                } else {
+                    vx = enx[i];
+                    vy = eny[i];
+                }
+            }
+            ix[i] = px[i] - vx * inset;
+            iy[i] = py[i] - vy * inset;
+            ox[i] = px[i] + vx * outset;
+            oy[i] = py[i] + vy * outset;
+            cols[i] = lerpColor(topColor, bottomColor, (iy[i] - minY) / span);
+        }
+
+        emitPolygonFanColored(ix, iy, cols, n);
+        for (int i = 0; i < n; i++) {
+            int next = (i + 1) % n;
+            int c0 = cols[i];
+            int c1 = cols[next];
+            emitQuad(
+                    ix[i], iy[i], c0,
+                    ox[i], oy[i], transparent(c0),
+                    ox[next], oy[next], transparent(c1),
+                    ix[next], iy[next], c1);
+        }
+        return this;
+    }
+
+    private void emitPolygonFanColored(float[] xs, float[] ys, int[] cols, int n) {
+        int i = 1;
+        while (i + 2 < n) {
+            emitQuad(
+                    xs[0], ys[0], cols[0],
+                    xs[i], ys[i], cols[i],
+                    xs[i + 1], ys[i + 1], cols[i + 1],
+                    xs[i + 2], ys[i + 2], cols[i + 2]);
+            i += 2;
+        }
+        if (i + 1 < n) {
+            emitTriangle(xs[0], ys[0], cols[0], xs[i], ys[i], cols[i], xs[i + 1], ys[i + 1], cols[i + 1]);
         }
     }
 

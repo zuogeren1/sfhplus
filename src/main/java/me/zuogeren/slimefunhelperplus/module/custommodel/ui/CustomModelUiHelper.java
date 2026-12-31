@@ -1,7 +1,7 @@
 package me.zuogeren.slimefunhelperplus.module.custommodel.ui;
 
 import me.matl114.versioned.api.VDrawContext;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
+import me.zuogeren.slimefunhelperplus.util.hud.HudCanvas;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 //#if MC >= 260400
@@ -45,21 +45,31 @@ final class CustomModelUiHelper {
         return graphics;
     }
 
-    /** 空槽位底纹：每 6px 画一道浅横线。 */
+    /** 空槽位底纹：合批绘制柔和细横线。 */
     static void hatch(VDrawContext ctx, int x, int y, int w, int h, int color) {
-        for (int row = y + 3; row < y + h; row += 6) {
-            EfCanvas.fill(ctx, x, row, w, 1, color);
+        if (w <= 0 || h <= 0 || (color >>> 24) == 0) {
+            return;
+        }
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            for (int row = y + 4; row < y + h - 2; row += 7) {
+                hud.fillRect(x + 2.0F, row, Math.max(0.0F, w - 4.0F), 1.0F, color);
+            }
         }
     }
 
-    /** 预览舞台的对角取景框角标。 */
+    /** 预览舞台的对角取景框角标（合批绘制）。 */
     static void cornerMark(VDrawContext ctx, int x, int y, int size, int color, boolean topLeft) {
-        if (topLeft) {
-            EfCanvas.fill(ctx, x, y, size, 1, color);
-            EfCanvas.fill(ctx, x, y, 1, size, color);
-        } else {
-            EfCanvas.fill(ctx, x, y + size - 1, size, 1, color);
-            EfCanvas.fill(ctx, x + size - 1, y, 1, size, color);
+        if (size <= 0 || (color >>> 24) == 0) {
+            return;
+        }
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            if (topLeft) {
+                hud.fillRect(x, y, size, 1.0F, color);
+                hud.fillRect(x, y, 1.0F, size, color);
+            } else {
+                hud.fillRect(x, y + size - 1.0F, size, 1.0F, color);
+                hud.fillRect(x + size - 1.0F, y, 1.0F, size, color);
+            }
         }
     }
 }

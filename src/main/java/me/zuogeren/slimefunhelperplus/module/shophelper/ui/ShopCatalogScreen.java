@@ -15,8 +15,9 @@ import me.zuogeren.slimefunhelperplus.module.shophelper.ShopItemMatcher;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerProfile;
 import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerStore;
 import me.zuogeren.slimefunhelperplus.module.shophelper.SilentShopEngine;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SlateUi;
+import me.zuogeren.slimefunhelperplus.util.hud.HudCanvas;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -127,7 +128,6 @@ public class ShopCatalogScreen extends GenericScreen {
         }
     }
 
-    private final EfCanvas.Palette pal = EfCanvas.DARK;
     private final ShopHelperModule module;
     private final List<CatalogEntry> entries = new ArrayList<>();
 
@@ -218,7 +218,7 @@ public class ShopCatalogScreen extends GenericScreen {
     @Override
     protected void refreshWidgets() {
         super.refreshWidgets();
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .scroll(this::wheel)
                 .addTo(this);
@@ -234,12 +234,12 @@ public class ShopCatalogScreen extends GenericScreen {
                 SEARCH_W - 8,
                 48,
                 Component.literal("搜索物品/拼音/ID"));
-        this.searchBox.setTextColor(pal.ink());
+        this.searchBox.setTextColor(SlateUi.INK);
         HostControls.setValueQuietly(this.searchBox, query, this::onSearchChanged);
         this.addRenderableWidget(this.searchBox);
 
         this.qtyBox = HostControls.editBox(panelX + QTY_X + 4, panelY + QTY_Y + 4, QTY_W - 8, 5, "1");
-        this.qtyBox.setTextColor(pal.ink());
+        this.qtyBox.setTextColor(SlateUi.INK);
         HostControls.setValueQuietly(this.qtyBox, qtyText, text -> {
             this.qtyText = text == null ? "" : text;
             saveViewState();
@@ -346,15 +346,14 @@ public class ShopCatalogScreen extends GenericScreen {
 
     // ---------- 绘制 ----------
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
-        EfCanvas.fill(ctx, 0, 0, this.width, this.height, VEIL);
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+        SlateUi.backdrop(ctx, this.width, this.height, VEIL);
         updateHover(mouseX, mouseY);
 
         int px = panelX;
         int py = panelY;
-        EfCanvas.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
-        EfCanvas.fill(ctx, px, py, PANEL_W, 30, pal.panel());
-        EfCanvas.fill(ctx, px, py + 30, PANEL_W, 1, pal.rule());
+        SlateUi.window(ctx, px, py, PANEL_W, PANEL_H);
+        SlateUi.headerBar(ctx, px, py, PANEL_W, 30);
 
         paintHeader(ctx, px, py, mouseX, mouseY);
         paintGrid(ctx, px, py);
@@ -368,20 +367,19 @@ public class ShopCatalogScreen extends GenericScreen {
     }
 
     private void paintHeader(VDrawContext ctx, int px, int py, int mx, int my) {
-        String title = "商店助手 · " + serverKey;
-        if (EfCanvas.textWidth(title) > 172) {
-            title = title.substring(0, Math.min(title.length(), 18)) + "...";
-        }
-        EfCanvas.text(ctx, title, px + 8, py + 6, pal.ink());
+        SlateUi.dot(ctx, px + 11, py + 11, 2.5F, SlateUi.ACCENT);
+        SlateUi.marqueeText(ctx, "商店助手 · " + serverKey, px + 18, py + 6, 162, SlateUi.INK);
         String status = catalogComplete
                 ? ("完整缓存 " + totalCachedCount + " 项")
                 : ("已缓存 " + totalCachedCount + " 项 (建议扫描)");
-        EfCanvas.text(ctx, status, px + 8, py + 18, catalogComplete ? 0xFF7BE86E : 0xFFE8C86E);
+        SlateUi.text(ctx, status, px + 18, py + 18, catalogComplete ? SlateUi.OK : SlateUi.WARN);
 
-        EfCanvas.cutFill(
-                ctx, px + SEARCH_X, py + SEARCH_Y, SEARCH_W, SEARCH_H, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
+        SlateUi.searchBox(
+                ctx, px + SEARCH_X, py + SEARCH_Y, SEARCH_W, SEARCH_H,
+                searchBox != null && searchBox.isFocused(),
+                inside(mx - px, my - py, SEARCH_X, SEARCH_Y, SEARCH_W, SEARCH_H));
 
-        paintSmallButton(
+        SlateUi.tab(
                 ctx,
                 px + FILTER_X,
                 py + TOP_BTN_Y,
@@ -399,15 +397,16 @@ public class ShopCatalogScreen extends GenericScreen {
                 "扫描",
                 false,
                 inside(mx - px, my - py, SCAN_X, TOP_BTN_Y, SCAN_W, TOP_BTN_H));
-        paintSmallButton(
+        SlateUi.button(
                 ctx,
                 px + CLEAR_X,
                 py + TOP_BTN_Y,
                 CLEAR_W,
                 TOP_BTN_H,
                 "清",
-                false,
-                inside(mx - px, my - py, CLEAR_X, TOP_BTN_Y, CLEAR_W, TOP_BTN_H));
+                SlateUi.Tone.DANGER,
+                inside(mx - px, my - py, CLEAR_X, TOP_BTN_Y, CLEAR_W, TOP_BTN_H),
+                true);
     }
 
     private void paintGrid(VDrawContext ctx, int px, int py) {
@@ -415,10 +414,10 @@ public class ShopCatalogScreen extends GenericScreen {
             String msg = totalCachedCount == 0
                     ? "当前服暂无商店缓存，请先点右上角「扫描」或执行 !!shophelper scan"
                     : "没有匹配的缓存商品（可切换搜索词或关闭「仅看背包」）";
-            List<String> lines = EfCanvas.wrap(msg, 240);
+            List<String> lines = SlateUi.wrap(msg, 240);
             int ty = py + 110;
             for (String line : lines) {
-                EfCanvas.text(ctx, line, px + 144 - EfCanvas.textWidth(line) / 2, ty, pal.ink2());
+                SlateUi.textCenter(ctx, line, px + 144, ty, SlateUi.INK2);
                 ty += 12;
             }
             return;
@@ -436,19 +435,19 @@ public class ShopCatalogScreen extends GenericScreen {
             int cy = py + GRID_Y + row * (CELL_SIZE + CELL_GAP);
             boolean selected = idx == selectedIndex;
             boolean hovered = i == hoveredCell;
-            int bg = selected ? 0xFF364226 : (hovered ? 0xFF343434 : pal.chip());
-            EfCanvas.cutFill(ctx, cx, cy, CELL_SIZE, CELL_SIZE, bg, pal.cut(), EfCanvas.Corner.BR);
-            if (selected) {
-                EfCanvas.fill(ctx, cx, cy, CELL_SIZE, 1, pal.signal());
-                EfCanvas.fill(ctx, cx, cy + CELL_SIZE - 1, CELL_SIZE, 1, pal.signal());
-            } else if (entry.ownedCount > 0) {
-                EfCanvas.fill(ctx, cx + 2, cy + CELL_SIZE - 2, CELL_SIZE - 4, 1, 0xFF55CC55);
+            int bg = selected ? SlateUi.ROW_SELECTED : (hovered ? SlateUi.ROW_HOVER : SlateUi.CARD_TOP);
+            int border = selected ? SlateUi.ACCENT : (hovered ? SlateUi.BORDER_STRONG : SlateUi.BORDER);
+            try (HudCanvas hud = HudCanvas.of(ctx)) {
+                hud.fillRoundedRect(cx, cy, CELL_SIZE, CELL_SIZE, SlateUi.CARD_R, bg);
+                hud.strokeRoundedRect(cx, cy, CELL_SIZE, CELL_SIZE, SlateUi.CARD_R, selected ? 1.3F : 1.0F, border);
+                if (!selected && entry.ownedCount > 0) {
+                    hud.fillCircle(cx + CELL_SIZE - 5.0F, cy + 5.0F, 2.2F, SlateUi.OK);
+                }
             }
             ctx.drawItem(entry.sample, cx + 7, cy + 7, 0, 0);
             if (entry.ownedCount > 0) {
                 String badge = entry.ownedCount > 99 ? "99+" : String.valueOf(entry.ownedCount);
-                int bw = EfCanvas.textWidth(badge);
-                EfCanvas.text(ctx, badge, cx + CELL_SIZE - bw - 2, cy + CELL_SIZE - 10, 0xFF8CFF78);
+                SlateUi.textRight(ctx, badge, cx + CELL_SIZE - 2, cy + CELL_SIZE - 10, SlateUi.OK);
             }
         }
     }
@@ -475,21 +474,21 @@ public class ShopCatalogScreen extends GenericScreen {
                 false,
                 inside(relX, relY, NEXT_X, PAGER_Y, PAGER_BTN_W, PAGER_H));
         String label = "第 " + (page + 1) + " / " + pageCount() + " 页 (" + entries.size() + " 项)";
-        EfCanvas.text(ctx, label, px + 146 - EfCanvas.textWidth(label) / 2, py + PAGER_Y + 5, pal.ink2());
+        SlateUi.textCenter(ctx, label, px + 146, py + PAGER_Y + 5, SlateUi.INK2);
     }
 
     private void paintSidebar(VDrawContext ctx, int px, int py, int mx, int my) {
-        EfCanvas.cutFill(ctx, px + SIDE_X, py + SIDE_Y, SIDE_W, SIDE_H, pal.panel(), pal.cutWide(), EfCanvas.Corner.BR);
+        SlateUi.card(ctx, px + SIDE_X, py + SIDE_Y, SIDE_W, SIDE_H);
         CatalogEntry entry = selectedEntry();
         if (entry == null) {
-            EfCanvas.text(ctx, "请先在左侧选择商品", px + SIDE_X + 18, py + SIDE_Y + 96, pal.ink2());
+            SlateUi.text(ctx, "请先在左侧选择商品", px + SIDE_X + 18, py + SIDE_Y + 96, SlateUi.INK2);
             return;
         }
         ctx.drawItem(entry.sample, px + SIDE_X + 8, py + SIDE_Y + 8, 0, 0);
-        List<String> nameLines = EfCanvas.wrap(entry.displayName, SIDE_W - 34);
+        List<String> nameLines = SlateUi.wrap(entry.displayName, SIDE_W - 34);
         int ny = py + SIDE_Y + 6;
         for (int i = 0; i < Math.min(2, nameLines.size()); i++) {
-            EfCanvas.text(ctx, nameLines.get(i), px + SIDE_X + 28, ny, pal.ink());
+            SlateUi.text(ctx, nameLines.get(i), px + SIDE_X + 28, ny, SlateUi.INK);
             ny += 10;
         }
         int relX = mx - px;
@@ -497,7 +496,7 @@ public class ShopCatalogScreen extends GenericScreen {
         String loc = (entry.cached.shopTitle.isEmpty() ? "未知页" : entry.cached.shopTitle)
                 + " #"
                 + entry.cached.slotIndex;
-        EfCanvas.text(ctx, EfCanvas.ellipsis(loc, SIDE_W - 46), px + SIDE_X + 7, py + SIDE_Y + 28, pal.ink2());
+        SlateUi.marqueeText(ctx, loc, px + SIDE_X + 7, py + SIDE_Y + 28, SIDE_W - 46, SlateUi.INK2);
         paintSmallButton(
                 ctx,
                 px + PROBE_BTN_X,
@@ -512,12 +511,12 @@ public class ShopCatalogScreen extends GenericScreen {
                 + ShopItemMatcher.formatPrice(entry.cached.buyPrice)
                 + "  卖 $"
                 + ShopItemMatcher.formatPrice(entry.cached.sellPrice);
-        EfCanvas.text(
+        SlateUi.text(
                 ctx,
                 priceSummary,
                 px + SIDE_X + 7,
                 py + SIDE_Y + 41,
-                (entry.cached.buyPrice >= 0.0D || entry.cached.sellPrice >= 0.0D) ? 0xFFE8D86E : pal.ink2());
+                (entry.cached.buyPrice >= 0.0D || entry.cached.sellPrice >= 0.0D) ? SlateUi.WARN : SlateUi.INK2);
 
         int loreY = py + SIDE_Y + 53;
         int maxLoreY = py + QTY_Y - 8;
@@ -526,19 +525,21 @@ public class ShopCatalogScreen extends GenericScreen {
             if (clean.isEmpty()) {
                 continue;
             }
-            for (String wrapped : EfCanvas.wrap(clean, SIDE_W - 14)) {
+            for (String wrapped : SlateUi.wrap(clean, SIDE_W - 14)) {
                 if (loreY > maxLoreY) {
                     break;
                 }
-                EfCanvas.text(ctx, wrapped, px + SIDE_X + 7, loreY, 0xFFBBBBBB);
+                SlateUi.text(ctx, wrapped, px + SIDE_X + 7, loreY, SlateUi.INK2);
                 loreY += 10;
             }
             if (loreY > maxLoreY) {
                 break;
             }
         }
-        EfCanvas.text(ctx, "数量:", px + SIDE_X + 7, py + QTY_Y + 4, pal.ink());
-        EfCanvas.cutFill(ctx, px + QTY_X, py + QTY_Y, QTY_W, QTY_H, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
+        SlateUi.text(ctx, "数量:", px + SIDE_X + 7, py + QTY_Y + 4, SlateUi.INK);
+        SlateUi.searchBox(ctx, px + QTY_X, py + QTY_Y, QTY_W, QTY_H,
+                qtyBox != null && qtyBox.isFocused(),
+                inside(relX, relY, QTY_X, QTY_Y, QTY_W, QTY_H));
         paintSmallButton(
                 ctx,
                 px + ADD64_X,
@@ -564,15 +565,6 @@ public class ShopCatalogScreen extends GenericScreen {
         }
 
         boolean buyHot = inside(relX, relY, BUY_BTN_X, BUY_BTN_Y, SIDE_BTN_W, SIDE_BTN_H);
-        EfCanvas.cutFill(
-                ctx,
-                px + BUY_BTN_X,
-                py + BUY_BTN_Y,
-                SIDE_BTN_W,
-                SIDE_BTN_H,
-                buyHot ? 0xFF8BE03C : 0xFF4F8E24,
-                pal.cut(),
-                EfCanvas.Corner.BR);
         int buyQty = parseBuyAmount();
         int effectivePreviewQty = entry.freeCapacity > 0 && buyQty > entry.freeCapacity ? entry.freeCapacity : buyQty;
         String buyTxt = entry.cached.buyPrice >= 0.0D
@@ -582,19 +574,15 @@ public class ShopCatalogScreen extends GenericScreen {
                         + ShopItemMatcher.formatPrice(entry.cached.buyPrice * effectivePreviewQty)
                         + ")")
                 : ("静默购买 (" + buyQty + ")");
-        EfCanvas.text(
-                ctx,
-                buyTxt,
-                px + BUY_BTN_X + (SIDE_BTN_W - EfCanvas.textWidth(buyTxt)) / 2,
-                py + BUY_BTN_Y + 5,
-                buyHot ? pal.onSignal() : 0xFFFFFFFF);
+        SlateUi.button(ctx, px + BUY_BTN_X, py + BUY_BTN_Y, SIDE_BTN_W, SIDE_BTN_H,
+                buyTxt, SlateUi.Tone.PRIMARY, buyHot, true);
 
-        EfCanvas.text(
+        SlateUi.text(
                 ctx,
                 "背包持有: " + entry.ownedCount + " 个",
                 px + BUY_BTN_X,
                 py + 203,
-                entry.ownedCount > 0 ? 0xFF8CFF78 : pal.ink2());
+                entry.ownedCount > 0 ? SlateUi.OK : SlateUi.INK2);
 
         int[] sellWidths = {28, 28, 32, 32};
         String[] sellLabels = {"卖1", "卖8", "卖64", "全卖"};
@@ -765,16 +753,13 @@ public class ShopCatalogScreen extends GenericScreen {
 
     private void paintSmallButton(
             VDrawContext ctx, int x, int y, int w, int h, String label, boolean active, boolean hot) {
-        int bg = active ? pal.signal() : (hot ? 0xFF424242 : pal.chip());
-        int fg = active ? pal.onSignal() : pal.ink();
-        EfCanvas.cutFill(ctx, x, y, w, h, bg, pal.cut(), EfCanvas.Corner.BR);
-        EfCanvas.text(ctx, label, x + (w - EfCanvas.textWidth(label)) / 2, y + (h - 8) / 2, fg);
+        SlateUi.button(ctx, x, y, w, h, label, active ? SlateUi.Tone.ACCENT : SlateUi.Tone.SECONDARY, hot, true);
     }
 
     // ---------- 交互 ----------
 
     private static boolean inside(int mx, int my, int x, int y, int w, int h) {
-        return EfCanvas.inside(mx, my, x, y, w, h);
+        return SlateUi.inside(mx, my, x, y, w, h);
     }
 
     private void updateHover(int mouseX, int mouseY) {
@@ -836,21 +821,25 @@ public class ShopCatalogScreen extends GenericScreen {
         int menuH = contextMenuHeight();
         int mx = contextMenuX;
         int my = contextMenuY;
-        EfCanvas.fill(ctx, mx - 1, my - 1, menuW + 2, menuH + 2, 0xFF4A4A4A);
-        EfCanvas.cutFill(ctx, mx, my, menuW, menuH, 0xFF1E1E1E, 2, EfCanvas.Corner.BR);
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillRoundedGradientV(mx, my, menuW, menuH, SlateUi.CARD_R, SlateUi.CARD_TOP, SlateUi.CARD_BOT);
+            hud.strokeRoundedRect(mx, my, menuW, menuH, SlateUi.CARD_R, 1.0F, SlateUi.BORDER_STRONG);
+        }
         for (int i = 0; i < CONTEXT_ACTIONS.size(); i++) {
             ContextMenuAction action = CONTEXT_ACTIONS.get(i);
             int itemX = mx + CTX_MENU_PAD;
             int itemY = my + CTX_MENU_PAD + i * CTX_MENU_ITEM_H;
             int itemW = menuW - CTX_MENU_PAD * 2;
             boolean hot = inside(mouseX, mouseY, itemX, itemY, itemW, CTX_MENU_ITEM_H);
-            int bg = hot ? action.hoverBg() : 0xFF282828;
-            int fg = hot ? 0xFFFFFFFF : action.textColor();
-            EfCanvas.fill(ctx, itemX, itemY, itemW, CTX_MENU_ITEM_H, bg);
+            int bg = hot ? action.hoverBg() : 0x00000000;
+            int fg = hot ? SlateUi.INK : action.textColor();
             if (hot) {
-                EfCanvas.fill(ctx, itemX, itemY, 2, CTX_MENU_ITEM_H, action.textColor());
+                try (HudCanvas hud = HudCanvas.of(ctx)) {
+                    hud.fillRoundedRect(itemX, itemY, itemW, CTX_MENU_ITEM_H, 2.5F, bg);
+                    hud.fillRoundedRect(itemX + 1.0F, itemY + 2.0F, 2.0F, CTX_MENU_ITEM_H - 4.0F, 1.0F, action.textColor());
+                }
             }
-            EfCanvas.text(ctx, action.label(), itemX + 10, itemY + (CTX_MENU_ITEM_H - 8) / 2, fg);
+            SlateUi.text(ctx, action.label(), itemX + 10, itemY + (CTX_MENU_ITEM_H - SlateUi.lineH()) / 2, fg);
         }
     }
 
@@ -868,7 +857,7 @@ public class ShopCatalogScreen extends GenericScreen {
         }
     }
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         int absX = (int) Math.floor(mouseX);
         int absY = (int) Math.floor(mouseY);
         if (contextMenuOpen) {
@@ -1021,7 +1010,7 @@ public class ShopCatalogScreen extends GenericScreen {
         return false;
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         if (contextMenuOpen) {
             closeContextMenu();
         }

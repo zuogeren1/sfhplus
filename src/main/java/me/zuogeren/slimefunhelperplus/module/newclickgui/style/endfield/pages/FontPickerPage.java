@@ -11,10 +11,11 @@ import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EfCanvas;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldWidgets;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
@@ -42,7 +43,7 @@ public class FontPickerPage extends GenericScreen {
     private final Settings settings;
 
     private String query = "";
-    private int scroll;
+    private final SmoothScroll scroll = new SmoothScroll();
     private EditBox searchBox;
 
     private int winX;
@@ -139,7 +140,7 @@ public class FontPickerPage extends GenericScreen {
         super.init0();
         this.x = 0;
         this.y = 0;
-        this.scroll = 0;
+        this.scroll.reset();
         // 第一次打开就把字体扫掉：绘制时每帧扫会把界面卡住
         fonts();
     }
@@ -154,7 +155,7 @@ public class FontPickerPage extends GenericScreen {
         contentLeft = winX + PAD;
         contentWidth = Math.min(winW - PAD * 2, 560);
 
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .scroll(this::wheel)
                 .addTo(this);
@@ -167,7 +168,7 @@ public class FontPickerPage extends GenericScreen {
                 "搜索字体名");
         HostControls.setValueQuietly(box, query, text -> {
             query = text;
-            scroll = 0;
+            scroll.reset();
         });
         this.searchBox = box;
         this.addRenderableWidget(box);
@@ -205,19 +206,24 @@ public class FontPickerPage extends GenericScreen {
 
     private void buildRows() {
         rows.clear();
-        int y = bodyTop() - scroll;
+        int scrollPx = scroll.intValue();
+        int y = bodyTop() - scrollPx;
         for (LocalFontTextDrawer.FontFile font : shown()) {
             rows.add(new Row(y, font));
             y += ROW_H;
         }
-        totalHeight = (y + scroll) - bodyTop();
+        totalHeight = (y + scrollPx) - bodyTop();
     }
 
     // ------------------------------------------------------------------ 绘制
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
         buildRows();
+        int prevScroll = scroll.intValue();
+        if (scroll.update(maxScroll(), NewClickGui.animations()) || scroll.intValue() != prevScroll) {
+            buildRows();
+        }
         hovered = null;
 
         paintBar(ctx, mouseX, mouseY);
@@ -230,8 +236,11 @@ public class FontPickerPage extends GenericScreen {
 
     private void paintBar(VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
-        Ef.fill(ctx, winX, winY, winW, BAR_H, p.barBg());
+        Ef.fillGradientV(ctx, winX, winY, winW, BAR_H,
+                Ef.mix(p.barBg(), 0xFFFFFFFF, 0.03F),
+                Ef.mix(p.barBg(), 0xFF000000, 0.08F));
         Ef.fill(ctx, winX, winY, winW, 3, p.signal());
+        Ef.rule(ctx, winX, winY + BAR_H - 1, winW, p.barRule());
 
         boolean backHot = mouseX >= winX + 6 && mouseX <= winX + 40 && mouseY >= winY + 5 && mouseY <= winY + 17;
         if (backHot) {
@@ -258,7 +267,7 @@ public class FontPickerPage extends GenericScreen {
 
         int boxW = searchWidth();
         boolean focused = searchBox != null && searchBox.isFocused();
-        Ef.fill(ctx, contentLeft, y + 4, boxW, 13, p.paper());
+        Ef.cutFill(ctx, contentLeft, y + 4, boxW, 13, p.paper(), p.cut());
         Ef.cutOutline(ctx, contentLeft, y + 4, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
         if (focused) {
             Ef.fill(ctx, contentLeft + 1, y + 15, boxW - 2, 2, p.trace());
@@ -278,7 +287,7 @@ public class FontPickerPage extends GenericScreen {
     private void paintBody(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
         int top = bodyTop();
         int height = bodyHeight();
-        Ef.fill(ctx, winX, top, winW, height, p.paper());
+        EndfieldWidgets.paintPaperSurface(ctx, p, winX, top, winW, height);
 
         ctx.enableScissor(winX, top, winX + winW, top + height);
         try {
@@ -299,7 +308,7 @@ public class FontPickerPage extends GenericScreen {
         } finally {
             ctx.disableScissor();
         }
-        Ef.scrollbar(ctx, winX + winW - 4, top + 2, height - 6, scroll, totalHeight, height, p.rule(), p.ink2());
+        Ef.scrollbar(ctx, winX + winW - 4, top + 2, height - 6, scroll.intValue(), totalHeight, height, p.rule(), p.ink2());
     }
 
     private void paintRow(
@@ -324,7 +333,7 @@ public class FontPickerPage extends GenericScreen {
         int fileW = Ef.textWidth(fileNameOf(path));
         int metaX = contentLeft + contentWidth - chipW - 8 - fileW;
         int nameW = Math.max(40, metaX - contentLeft - 10);
-        Ef.text(ctx, Ef.ellipsis(font.displayName(), nameW), contentLeft, row.y + 5, p.ink());
+        Ef.marqueeText(ctx, font.displayName(), contentLeft, row.y + 5, nameW, p.ink());
         if (metaX > contentLeft + 40) {
             Ef.text(ctx, fileNameOf(path), metaX, row.y + 5, p.ink2());
         }
@@ -364,7 +373,7 @@ public class FontPickerPage extends GenericScreen {
 
     // ------------------------------------------------------------------ 交互
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         int mx = (int) mouseX;
         int my = (int) mouseY;
 
@@ -405,12 +414,12 @@ public class FontPickerPage extends GenericScreen {
         onClose();
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         if (mouseY < bodyTop() || mouseY >= bodyBottom()) {
             return false;
         }
         buildRows();
-        scroll = Math.max(0, Math.min(maxScroll(), scroll - (int) (Math.signum(amount) * 18)));
+        scroll.scrollBy(-Math.signum(amount) * 28.0D, maxScroll());
         return true;
     }
 

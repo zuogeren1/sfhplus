@@ -8,8 +8,10 @@ import me.matl114.renderer.text.TextDrawer;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SlateUi;
+import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
+import me.zuogeren.slimefunhelperplus.util.hud.HudCanvas;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -112,13 +114,11 @@ public final class AfkBotManagerScreen extends GenericScreen {
     private static final int COLOR_ONLINE = 0xFF8EF05B;
     private static final int COLOR_CONNECTING = 0xFF56CCF2;
     private static final int COLOR_WAITING = 0xFFFFC154;
-    private static final int COLOR_IDLE = 0xFF6A6A6A;
-    private static final int COLOR_DANGER = 0xFFFF7A7A;
-    private static final int COLOR_DANGER_BG = 0xFF4A2020;
+    private static final int COLOR_IDLE = SlateUi.INK_DIM;
+    private static final int COLOR_DANGER = SlateUi.ERR;
 
     private static @Nullable String lastSelectedBotId;
 
-    private final EfCanvas.Palette pal = EfCanvas.DARK;
     private final AfkBotModule module;
 
     private int panelX;
@@ -130,9 +130,10 @@ public final class AfkBotManagerScreen extends GenericScreen {
     private boolean iasPickerOpen = false;
     private boolean deleteConfirmArmed = false;
 
-    private int listScrollPx = 0;
-    private int logScrollLinesFromBottom = 0;
-    private int iasScrollIndex = 0;
+    private final SmoothScroll listScroll = new SmoothScroll();
+    private final SmoothScroll logScrollFromBottom = new SmoothScroll();
+    private final SmoothScroll iasScroll = new SmoothScroll();
+    private int lastLogMaxScrollPx = 0;
     private List<AfkBotIasHelper.IasAccountInfo> cachedIasAccounts = List.of();
 
     private String chatDraft = "";
@@ -202,7 +203,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
     @Override
     protected void refreshWidgets() {
         super.refreshWidgets();
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .scroll(this::wheel)
                 .addTo(this);
@@ -225,7 +226,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
                 256,
                 this::sendChatDraft);
         chatBox.setHint(Component.literal("输入消息或 /命令，按 Enter 发送"));
-        chatBox.setTextColor(pal.ink());
+        chatBox.setTextColor(SlateUi.INK);
         HostControls.setValueQuietly(chatBox, chatDraft, text -> chatDraft = text == null ? "" : text);
         addRenderableWidget(chatBox);
 
@@ -260,7 +261,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
                 FORM_FIELD_W - 10,
                 maxLen,
                 hint);
-        box.setTextColor(pal.ink());
+        box.setTextColor(SlateUi.INK);
         addRenderableWidget(box);
         return box;
     }
@@ -333,7 +334,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
         creatingNew = false;
         iasPickerOpen = false;
         deleteConfirmArmed = false;
-        logScrollLinesFromBottom = 0;
+        logScrollFromBottom.reset();
         feedbackText = "";
         if (rightTab == RightTab.EDIT) {
             loadFormFromSelected();
@@ -465,7 +466,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
             if (chatBox != null) {
                 HostControls.setValueQuietly(chatBox, "", t -> chatDraft = t == null ? "" : t);
             }
-            logScrollLinesFromBottom = 0;
+            logScrollFromBottom.reset();
         } else {
             feedbackText = "小号当前不在线，无法发送消息";
             feedbackColor = COLOR_DANGER;
@@ -474,20 +475,19 @@ public final class AfkBotManagerScreen extends GenericScreen {
 
     // ---------- 绘制 ----------
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         ensureValidSelection();
         syncEditBoxVisibility();
 
-        EfCanvas.fill(ctx, 0, 0, this.width, this.height, VEIL);
+        SlateUi.backdrop(ctx, this.width, this.height, VEIL);
 
         int px = panelX;
         int py = panelY;
         int mx = mouseX - px;
         int my = mouseY - py;
 
-        EfCanvas.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
-        EfCanvas.fill(ctx, px, py, PANEL_W, TOP_H, pal.panel());
-        EfCanvas.fill(ctx, px, py + TOP_H, PANEL_W, 1, pal.rule());
+        SlateUi.window(ctx, px, py, PANEL_W, PANEL_H);
+        SlateUi.headerBar(ctx, px, py, PANEL_W, TOP_H);
 
         paintTopBar(ctx, px, py, mx, my);
         paintBotList(ctx, px, py, mx, my);
@@ -495,16 +495,16 @@ public final class AfkBotManagerScreen extends GenericScreen {
     }
 
     private void paintTopBar(VDrawContext ctx, int px, int py, int mx, int my) {
-        EfCanvas.fill(ctx, px, py, 3, TOP_H, pal.signal());
-        EfCanvas.text(ctx, "AFK BOT", px + 10, py + 11, pal.signal());
-        int xAfter = px + 10 + EfCanvas.textWidth("AFK BOT");
-        EfCanvas.text(ctx, " · 多小号管理", xAfter, py + 11, pal.ink());
+        SlateUi.dot(ctx, px + 12, py + TOP_H * 0.5F, 3.0F, SlateUi.ACCENT);
+        SlateUi.text(ctx, "AFK BOT", px + 20, py + 11, SlateUi.ACCENT);
+        int xAfter = px + 20 + SlateUi.textWidth("AFK BOT");
+        SlateUi.text(ctx, " · 多小号管理", xAfter, py + 11, SlateUi.INK);
 
         String summary = "在线 " + module.manager.onlineCount()
                 + " / 运行 " + module.manager.runningCount()
                 + " / 共 " + module.manager.totalCount();
-        int sumX = xAfter + EfCanvas.textWidth(" · 多小号管理") + 10;
-        EfCanvas.text(ctx, summary, sumX, py + 11, pal.ink2());
+        int sumX = xAfter + SlateUi.textWidth(" · 多小号管理") + 10;
+        SlateUi.text(ctx, summary, sumX, py + 11, SlateUi.INK2);
 
         drawChipBtn(ctx, px + BTN_ADD_X, py + TOP_BTN_Y, 48, TOP_BTN_H, "+ 新增",
                 creatingNew, inside(mx, my, BTN_ADD_X, TOP_BTN_Y, 48, TOP_BTN_H));
@@ -512,29 +512,29 @@ public final class AfkBotManagerScreen extends GenericScreen {
                 false, inside(mx, my, BTN_START_ALL_X, TOP_BTN_Y, 52, TOP_BTN_H));
         drawDangerBtn(ctx, px + BTN_STOP_ALL_X, py + TOP_BTN_Y, 52, TOP_BTN_H, "全部停止",
                 inside(mx, my, BTN_STOP_ALL_X, TOP_BTN_Y, 52, TOP_BTN_H));
-        drawChipBtn(ctx, px + BTN_CLOSE_X, py + TOP_BTN_Y, 20, TOP_BTN_H, "×",
-                false, inside(mx, my, BTN_CLOSE_X, TOP_BTN_Y, 20, TOP_BTN_H));
+        SlateUi.button(ctx, px + BTN_CLOSE_X, py + TOP_BTN_Y, 20, TOP_BTN_H, "×",
+                SlateUi.Tone.SUBTLE, inside(mx, my, BTN_CLOSE_X, TOP_BTN_Y, 20, TOP_BTN_H), true);
     }
 
     private void paintBotList(VDrawContext ctx, int px, int py, int mx, int my) {
         int lx = px + LIST_X;
         int ly = py + LIST_Y;
-        EfCanvas.fill(ctx, lx, ly, LIST_W, LIST_H, pal.panel());
-        EfCanvas.cutOutline(ctx, lx, ly, LIST_W, LIST_H, pal.rule(), 0);
+        SlateUi.card(ctx, lx, ly, LIST_W, LIST_H);
 
         List<AfkBotSession> bots = module.manager.listSessions();
         if (bots.isEmpty()) {
-            EfCanvas.text(ctx, "暂无小号，点右上「+ 新增」", lx + 12, ly + 18, pal.ink2());
+            SlateUi.text(ctx, "暂无小号，点右上「+ 新增」", lx + 12, ly + 18, SlateUi.INK2);
             return;
         }
 
         int contentH = bots.size() * (CARD_H + CARD_GAP) - CARD_GAP + 8;
         int maxScroll = Math.max(0, contentH - LIST_H);
-        listScrollPx = Math.max(0, Math.min(maxScroll, listScrollPx));
+        listScroll.update(maxScroll, true);
+        int scrollPx = listScroll.intValue();
 
         ctx.enableScissor(lx + 1, ly + 1, lx + LIST_W - 1, ly + LIST_H - 1);
         try {
-            int startY = ly + 4 - listScrollPx;
+            int startY = ly + 4 - scrollPx;
             for (int i = 0; i < bots.size(); i++) {
                 AfkBotSession bot = bots.get(i);
                 int cy = startY + i * (CARD_H + CARD_GAP);
@@ -546,19 +546,16 @@ public final class AfkBotManagerScreen extends GenericScreen {
                 boolean hovered = inside(mx, my, LIST_X + CARD_X_PAD, cy - py, CARD_W, CARD_H)
                         && my >= LIST_Y && my < LIST_Y + LIST_H;
 
-                int bg = selected
-                        ? EfCanvas.mix(pal.chip(), pal.signal(), 0.14F)
-                        : (hovered ? EfCanvas.mix(pal.chip(), 0xFFFFFFFF, 0.08F) : pal.chip());
-                EfCanvas.cutFill(ctx, cx, cy, CARD_W, CARD_H, bg, pal.cut(), EfCanvas.Corner.BR);
-                if (selected) {
-                    EfCanvas.cutOutline(ctx, cx, cy, CARD_W, CARD_H, pal.signal(), pal.cut(), EfCanvas.Corner.BR);
+                int stateColor = colorForState(bot.state());
+                int bg = selected ? SlateUi.ROW_SELECTED : (hovered ? SlateUi.ROW_HOVER : SlateUi.FIELD_BG);
+                int border = selected ? SlateUi.ACCENT_BORDER : (hovered ? SlateUi.BORDER_STRONG : SlateUi.BORDER);
+                try (HudCanvas hud = HudCanvas.of(ctx)) {
+                    hud.fillRoundedRect(cx, cy, CARD_W, CARD_H, SlateUi.BTN_R, bg);
+                    hud.strokeRoundedRect(cx, cy, CARD_W, CARD_H, SlateUi.BTN_R, 1.0F, border);
+                    hud.fillRoundedRect(cx + 1.0F, cy + 4.0F, 2.5F, CARD_H - 8.0F, 1.25F, stateColor);
                 }
 
-                int stateColor = colorForState(bot.state());
-                EfCanvas.fill(ctx, cx, cy, 3, CARD_H, stateColor);
-
-                String title = EfCanvas.ellipsis(bot.botId(), CARD_W - 44);
-                EfCanvas.text(ctx, title, cx + 7, cy + 6, pal.ink());
+                SlateUi.marqueeText(ctx, bot.botId(), cx + 8, cy + 6, CARD_W - 44, SlateUi.INK);
 
                 boolean running = bot.isActiveOrQueued();
                 int tx = cx + CARD_W - CARD_TOGGLE_W - 4;
@@ -568,47 +565,47 @@ public final class AfkBotManagerScreen extends GenericScreen {
                 if (running) {
                     drawDangerBtn(ctx, tx, ty, CARD_TOGGLE_W, CARD_TOGGLE_H, "停", toggleHover);
                 } else {
-                    drawAccentBtn(ctx, tx, ty, CARD_TOGGLE_W, CARD_TOGGLE_H, "启", toggleHover);
+                    SlateUi.button(ctx, tx, ty, CARD_TOGGLE_W, CARD_TOGGLE_H, "启",
+                            SlateUi.Tone.SUCCESS, toggleHover, true);
                 }
 
                 String badge = shortStateBadge(bot);
-                int badgeW = EfCanvas.textWidth(badge);
-                String acc = EfCanvas.ellipsis(bot.profile().accountDisplay(), Math.max(20, CARD_W - badgeW - 14));
-                EfCanvas.text(ctx, acc, cx + 7, cy + 23, pal.ink2());
-                EfCanvas.text(ctx, badge, cx + CARD_W - badgeW - 5, cy + 23, stateColor);
+                int badgeW = SlateUi.textWidth(badge);
+                SlateUi.marqueeText(ctx, bot.profile().accountDisplay(), cx + 8, cy + 23,
+                        Math.max(20, CARD_W - badgeW - 14), SlateUi.INK2);
+                SlateUi.textRight(ctx, badge, cx + CARD_W - 5, cy + 23, stateColor);
             }
         } finally {
             ctx.disableScissor();
         }
 
         if (maxScroll > 0) {
-            EfCanvas.scrollbar(
-                    ctx, lx + LIST_W - 4, ly + 4, LIST_H - 8, listScrollPx, contentH, LIST_H, pal.rule(), pal.signal());
+            SlateUi.scrollbar(ctx, lx + LIST_W - 5, ly + 4, LIST_H - 8, scrollPx, contentH, LIST_H);
         }
     }
 
     private void paintRightPane(VDrawContext ctx, int px, int py, int mx, int my) {
         int rx = px + RIGHT_X;
         int ry = py + RIGHT_Y;
-        EfCanvas.fill(ctx, rx, ry, RIGHT_W, RIGHT_H, pal.panel());
-        EfCanvas.cutOutline(ctx, rx, ry, RIGHT_W, RIGHT_H, pal.rule(), 0);
-        EfCanvas.fill(ctx, rx, ry + SUBHEADER_H, RIGHT_W, 1, pal.rule());
+        SlateUi.card(ctx, rx, ry, RIGHT_W, RIGHT_H);
+        SlateUi.divider(ctx, rx + 1, ry + SUBHEADER_H, RIGHT_W - 2);
 
         if (creatingNew) {
-            EfCanvas.text(ctx, "新增后台挂机小号", rx + 10, ry + 9, pal.signal());
+            SlateUi.dot(ctx, rx + 11, ry + 13, 2.5F, SlateUi.ACCENT);
+            SlateUi.text(ctx, "新增后台挂机小号", rx + 18, ry + 9, SlateUi.INK);
             paintEditForm(ctx, px, py, mx, my);
             return;
         }
 
         AfkBotSession sel = selectedSession();
         if (sel == null) {
-            EfCanvas.text(ctx, "请选择左侧小号，或点击右上角「+ 新增」", rx + 12, ry + 44, pal.ink2());
+            SlateUi.text(ctx, "请选择左侧小号，或点击右上角「+ 新增」", rx + 12, ry + 44, SlateUi.INK2);
             return;
         }
 
-        drawChipBtn(ctx, px + TAB_CTRL_X, py + SUB_BTN_Y, TAB_CTRL_W, SUB_BTN_H, "控制与日志",
+        SlateUi.tab(ctx, px + TAB_CTRL_X, py + SUB_BTN_Y, TAB_CTRL_W, SUB_BTN_H, "控制与日志",
                 rightTab == RightTab.CONTROL, inside(mx, my, TAB_CTRL_X, SUB_BTN_Y, TAB_CTRL_W, SUB_BTN_H));
-        drawChipBtn(ctx, px + TAB_EDIT_X, py + SUB_BTN_Y, TAB_EDIT_W, SUB_BTN_H, "编辑配置",
+        SlateUi.tab(ctx, px + TAB_EDIT_X, py + SUB_BTN_Y, TAB_EDIT_W, SUB_BTN_H, "编辑配置",
                 rightTab == RightTab.EDIT, inside(mx, my, TAB_EDIT_X, SUB_BTN_Y, TAB_EDIT_W, SUB_BTN_H));
 
         boolean running = sel.isActiveOrQueued();
@@ -638,8 +635,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
     private void paintControlTab(VDrawContext ctx, int px, int py, int mx, int my, AfkBotSession sel) {
         int sx = px + STATUS_BOX_X;
         int sy = py + STATUS_BOX_Y;
-        EfCanvas.fill(ctx, sx, sy, STATUS_BOX_W, STATUS_BOX_H, 0xFF1A1A1D);
-        EfCanvas.cutOutline(ctx, sx, sy, STATUS_BOX_W, STATUS_BOX_H, pal.rule(), 0);
+        SlateUi.insetBox(ctx, sx, sy, STATUS_BOX_W, STATUS_BOX_H, SlateUi.BORDER);
 
         String stateStr = sel.state().label();
         if (sel.state() == AfkBotSession.State.ONLINE) {
@@ -649,19 +645,18 @@ public final class AfkBotManagerScreen extends GenericScreen {
         } else if (sel.state() == AfkBotSession.State.RECONNECTING) {
             stateStr += " (" + sel.reconnectSecondsLeft() + "s)";
         }
-        EfCanvas.text(ctx, "状态: ", sx + 6, sy + 5, pal.ink2());
-        EfCanvas.text(ctx, stateStr, sx + 34, sy + 5, colorForState(sel.state()));
+        SlateUi.text(ctx, "状态: ", sx + 6, sy + 5, SlateUi.INK2);
+        SlateUi.text(ctx, stateStr, sx + 34, sy + 5, colorForState(sel.state()));
 
         if (sel.state() == AfkBotSession.State.ONLINE) {
             String hp = "HP " + String.format("%.1f", sel.lastHealth());
-            EfCanvas.text(ctx, hp, sx + STATUS_BOX_W - EfCanvas.textWidth(hp) - 6, sy + 5, COLOR_DANGER);
+            SlateUi.textRight(ctx, hp, sx + STATUS_BOX_W - 6, sy + 5, COLOR_DANGER);
         }
 
-        String accLine = EfCanvas.ellipsis("账号: " + sel.accountSummary(), STATUS_BOX_W - 12);
-        EfCanvas.text(ctx, accLine, sx + 6, sy + 19, pal.ink());
+        SlateUi.marqueeText(ctx, "账号: " + sel.accountSummary(), sx + 6, sy + 19, STATUS_BOX_W - 12, SlateUi.INK);
 
         String thirdLine;
-        int thirdColor = pal.ink2();
+        int thirdColor = SlateUi.INK2;
         String err = sel.lastError();
         if (sel.state() == AfkBotSession.State.ONLINE) {
             String addr = sel.activeAddress() == null ? "未知" : sel.activeAddress();
@@ -673,10 +668,10 @@ public final class AfkBotManagerScreen extends GenericScreen {
             String preview = sel.previewResolvedAddress(null);
             thirdLine = "目标服: " + (preview == null || preview.isBlank() ? "跟随主客户端当前服" : preview);
         }
-        EfCanvas.text(ctx, EfCanvas.ellipsis(thirdLine, STATUS_BOX_W - 12), sx + 6, sy + 33, thirdColor);
+        SlateUi.marqueeText(ctx, thirdLine, sx + 6, sy + 33, STATUS_BOX_W - 12, thirdColor);
 
         List<AfkBotSession.ChatLine> chatLines = sel.allChat();
-        EfCanvas.text(ctx, "聊天与系统日志 (" + chatLines.size() + ")", px + LOG_X, py + LOG_HDR_Y + 2, pal.ink2());
+        SlateUi.text(ctx, "聊天与系统日志 (" + chatLines.size() + ")", px + LOG_X, py + LOG_HDR_Y + 2, SlateUi.INK2);
         drawChipBtn(
                 ctx,
                 px + BTN_CLEAR_LOG_X,
@@ -689,8 +684,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
 
         int lx = px + LOG_X;
         int ly = py + LOG_Y;
-        EfCanvas.fill(ctx, lx, ly, LOG_W, LOG_H, 0xFF131316);
-        EfCanvas.cutOutline(ctx, lx, ly, LOG_W, LOG_H, pal.rule(), 0);
+        SlateUi.insetBox(ctx, lx, ly, LOG_W, LOG_H, SlateUi.BORDER);
 
         List<FormattedCharSequence> wrapped = new ArrayList<>();
         var mcFont = Minecraft.getInstance().font;
@@ -703,56 +697,59 @@ public final class AfkBotManagerScreen extends GenericScreen {
         }
 
         int rowH = 10;
-        int visibleRows = (LOG_H - 6) / rowH;
-        int maxScroll = Math.max(0, wrapped.size() - visibleRows);
-        logScrollLinesFromBottom = Math.max(0, Math.min(maxScroll, logScrollLinesFromBottom));
+        int viewH = Math.max(1, LOG_H - 6);
+        int contentH = wrapped.size() * rowH;
+        int maxScrollPx = Math.max(0, contentH - viewH);
+        lastLogMaxScrollPx = maxScrollPx;
+        logScrollFromBottom.update(maxScrollPx, true);
+        int fromBottomPx = logScrollFromBottom.intValue();
 
         if (wrapped.isEmpty()) {
-            EfCanvas.text(ctx, "暂无日志（小号上线后的聊天与系统消息会记录在此）", lx + 6, ly + 8, pal.ink2());
+            SlateUi.text(ctx, "暂无日志（小号上线后的聊天与系统消息会记录在此）", lx + 6, ly + 8, SlateUi.INK_DIM);
         } else {
-            int endExclusive = wrapped.size() - logScrollLinesFromBottom;
-            int startIdx = Math.max(0, endExclusive - visibleRows);
-            TextDrawer drawer = EfCanvas.font();
+            int topPx = Math.max(0, maxScrollPx - fromBottomPx);
+            TextDrawer drawer = SlateUi.font();
             ctx.enableScissor(lx + 1, ly + 1, lx + LOG_W - 1, ly + LOG_H - 1);
             try {
-                int dy = ly + 4;
-                for (int i = startIdx; i < endExclusive; i++) {
-                    ctx.drawText(drawer, wrapped.get(i), lx + 5, dy, pal.ink(), false);
-                    dy += rowH;
+                int first = Math.max(0, topPx / rowH);
+                for (int i = first; i < wrapped.size(); i++) {
+                    int dy = ly + 3 + i * rowH - topPx;
+                    if (dy >= ly + LOG_H) {
+                        break;
+                    }
+                    if (dy + rowH <= ly) {
+                        continue;
+                    }
+                    ctx.drawText(drawer, wrapped.get(i), lx + 5, dy, SlateUi.INK, false);
                 }
             } finally {
                 ctx.disableScissor();
             }
-            if (maxScroll > 0) {
-                int topOffset = maxScroll - logScrollLinesFromBottom;
-                EfCanvas.scrollbar(
-                        ctx, lx + LOG_W - 4, ly + 3, LOG_H - 6, topOffset, wrapped.size(), visibleRows, pal.rule(), pal.signal());
+            if (maxScrollPx > 0) {
+                SlateUi.scrollbar(ctx, lx + LOG_W - 5, ly + 3, LOG_H - 6, topPx, contentH, viewH);
             }
         }
 
         int cx = px + CHAT_INPUT_X;
         int cy = py + CHAT_INPUT_Y;
         boolean focused = chatBox != null && chatBox.isFocused();
-        EfCanvas.fill(ctx, cx, cy, CHAT_INPUT_W, CHAT_INPUT_H, 0xFF151518);
-        EfCanvas.cutOutline(ctx, cx, cy, CHAT_INPUT_W, CHAT_INPUT_H, focused ? pal.signal() : pal.rule(), 0);
+        SlateUi.searchBox(ctx, cx, cy, CHAT_INPUT_W, CHAT_INPUT_H, focused,
+                inside(mx, my, CHAT_INPUT_X, CHAT_INPUT_Y, CHAT_INPUT_W, CHAT_INPUT_H));
 
         boolean canSend = sel.state() == AfkBotSession.State.ONLINE;
         boolean sendHover = inside(mx, my, CHAT_SEND_X, CHAT_INPUT_Y, CHAT_SEND_W, CHAT_INPUT_H);
-        if (canSend) {
-            drawAccentBtn(ctx, px + CHAT_SEND_X, cy, CHAT_SEND_W, CHAT_INPUT_H, "发送", sendHover);
-        } else {
-            drawChipBtn(ctx, px + CHAT_SEND_X, cy, CHAT_SEND_W, CHAT_INPUT_H, "未在线", false, false);
-        }
+        SlateUi.button(ctx, px + CHAT_SEND_X, cy, CHAT_SEND_W, CHAT_INPUT_H,
+                canSend ? "发送" : "未在线", SlateUi.Tone.PRIMARY, sendHover, canSend);
     }
 
     private void paintEditForm(VDrawContext ctx, int px, int py, int mx, int my) {
         drawFormRowChrome(ctx, px, py, FORM_ROW_1_Y, "小号名称", idBox);
 
-        EfCanvas.text(ctx, "账号模式", px + FORM_LABEL_X, py + FORM_ROW_2_Y + 5, pal.ink2());
+        SlateUi.text(ctx, "账号模式", px + FORM_LABEL_X, py + FORM_ROW_2_Y + 5, SlateUi.INK2);
         boolean isOffline = formMode == AfkBotModule.AccountMode.OFFLINE;
-        drawChipBtn(ctx, px + FORM_FIELD_X, py + FORM_ROW_2_Y, 64, FORM_FIELD_H, "离线账号",
+        SlateUi.tab(ctx, px + FORM_FIELD_X, py + FORM_ROW_2_Y, 64, FORM_FIELD_H, "离线账号",
                 isOffline, inside(mx, my, FORM_FIELD_X, FORM_ROW_2_Y, 64, FORM_FIELD_H));
-        drawChipBtn(ctx, px + FORM_FIELD_X + 68, py + FORM_ROW_2_Y, 64, FORM_FIELD_H, "IAS 账号",
+        SlateUi.tab(ctx, px + FORM_FIELD_X + 68, py + FORM_ROW_2_Y, 64, FORM_FIELD_H, "IAS 账号",
                 !isOffline, inside(mx, my, FORM_FIELD_X + 68, FORM_ROW_2_Y, 64, FORM_FIELD_H));
         if (!isOffline) {
             String pickLabel = iasPickerOpen ? "返回表单" : "选择IAS ▾";
@@ -767,7 +764,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
 
         if (isOffline) {
             drawFormRowChrome(ctx, px, py, FORM_ROW_3_Y, "离线用户名", offlineUserBox);
-            EfCanvas.text(ctx, "离线模式无需密码；正版验证服请切到「IAS 账号」", px + FORM_FIELD_X, py + FORM_ROW_4_Y + 5, pal.ink2());
+            SlateUi.text(ctx, "离线模式无需密码；正版验证服请切到「IAS 账号」", px + FORM_FIELD_X, py + FORM_ROW_4_Y + 5, SlateUi.INK2);
         } else {
             drawFormRowChrome(ctx, px, py, FORM_ROW_3_Y, "IAS 账号", iasAccountBox);
             drawFormRowChrome(ctx, px, py, FORM_ROW_4_Y, "IAS 密码", iasPasswordBox);
@@ -776,15 +773,15 @@ public final class AfkBotManagerScreen extends GenericScreen {
         drawFormRowChrome(ctx, px, py, FORM_ROW_6_Y, "进服命令", joinCmdBox);
 
         if (feedbackText != null && !feedbackText.isEmpty()) {
-            EfCanvas.text(ctx, EfCanvas.ellipsis(feedbackText, RIGHT_W - 20), px + FORM_LABEL_X, py + FORM_FEEDBACK_Y + 3, feedbackColor);
+            SlateUi.text(ctx, SlateUi.ellipsis(feedbackText, RIGHT_W - 20), px + FORM_LABEL_X, py + FORM_FEEDBACK_Y + 3, feedbackColor);
         }
 
         int bx = px + FORM_LABEL_X;
         int by = py + FORM_SAVE_Y;
         drawAccentBtn(ctx, bx, by, 76, FORM_BTN_H, "保存配置",
                 inside(mx, my, FORM_LABEL_X, FORM_SAVE_Y, 76, FORM_BTN_H));
-        drawChipBtn(ctx, bx + 82, by, 84, FORM_BTN_H, "保存并启动",
-                false, inside(mx, my, FORM_LABEL_X + 82, FORM_SAVE_Y, 84, FORM_BTN_H));
+        SlateUi.button(ctx, bx + 82, by, 84, FORM_BTN_H, "保存并启动",
+                SlateUi.Tone.ACCENT, inside(mx, my, FORM_LABEL_X + 82, FORM_SAVE_Y, 84, FORM_BTN_H), true);
         drawChipBtn(ctx, bx + 172, by, 54, FORM_BTN_H, "取消",
                 false, inside(mx, my, FORM_LABEL_X + 172, FORM_SAVE_Y, 54, FORM_BTN_H));
     }
@@ -792,90 +789,78 @@ public final class AfkBotManagerScreen extends GenericScreen {
     private void paintIasPicker(VDrawContext ctx, int px, int py, int mx, int my) {
         int ix = px + IAS_LIST_X;
         int iy = py + IAS_LIST_Y;
-        EfCanvas.fill(ctx, ix, iy, IAS_LIST_W, IAS_LIST_H, 0xFF151518);
-        EfCanvas.cutOutline(ctx, ix, iy, IAS_LIST_W, IAS_LIST_H, pal.rule(), 0);
+        SlateUi.insetBox(ctx, ix, iy, IAS_LIST_W, IAS_LIST_H, SlateUi.BORDER);
 
         if (!AfkBotIasHelper.isIasLoaded()) {
-            EfCanvas.text(ctx, "未安装 In-Game Account Switcher (ias) 模组", ix + 8, iy + 12, COLOR_WAITING);
+            SlateUi.text(ctx, "未安装 In-Game Account Switcher (ias) 模组", ix + 8, iy + 12, COLOR_WAITING);
             return;
         }
         if (cachedIasAccounts.isEmpty()) {
-            EfCanvas.text(ctx, "IAS 账号列表为空，请先在 IAS 界面添加账号", ix + 8, iy + 12, pal.ink2());
+            SlateUi.text(ctx, "IAS 账号列表为空，请先在 IAS 界面添加账号", ix + 8, iy + 12, SlateUi.INK2);
             return;
         }
-        int visible = Math.max(1, (IAS_LIST_H - 4) / IAS_ROW_H);
-        int maxScroll = Math.max(0, cachedIasAccounts.size() - visible);
-        iasScrollIndex = Math.max(0, Math.min(maxScroll, iasScrollIndex));
+        int viewH = Math.max(1, IAS_LIST_H - 4);
+        int contentH = cachedIasAccounts.size() * IAS_ROW_H;
+        int maxScrollPx = Math.max(0, contentH - viewH);
+        iasScroll.update(maxScrollPx, true);
+        int scrollPx = iasScroll.intValue();
 
         ctx.enableScissor(ix + 1, iy + 1, ix + IAS_LIST_W - 1, iy + IAS_LIST_H - 1);
         try {
-            for (int i = 0; i < visible && iasScrollIndex + i < cachedIasAccounts.size(); i++) {
-                AfkBotIasHelper.IasAccountInfo acc = cachedIasAccounts.get(iasScrollIndex + i);
-                int ry = iy + 2 + i * IAS_ROW_H;
-                boolean hovered = inside(mx, my, IAS_LIST_X + 2, ry - py, IAS_LIST_W - 10, IAS_ROW_H - 2);
+            int first = Math.max(0, scrollPx / IAS_ROW_H);
+            for (int i = first; i < cachedIasAccounts.size(); i++) {
+                int ry = iy + 2 + i * IAS_ROW_H - scrollPx;
+                if (ry >= iy + IAS_LIST_H) {
+                    break;
+                }
+                if (ry + IAS_ROW_H <= iy) {
+                    continue;
+                }
+                AfkBotIasHelper.IasAccountInfo acc = cachedIasAccounts.get(i);
+                boolean hovered = inside(mx, my, IAS_LIST_X + 2, ry - py, IAS_LIST_W - 10, IAS_ROW_H - 2)
+                        && my >= IAS_LIST_Y && my < IAS_LIST_Y + IAS_LIST_H;
                 boolean current = acc.name().equalsIgnoreCase(formIasAccount);
-                int bg = current
-                        ? EfCanvas.mix(pal.chip(), pal.signal(), 0.20F)
-                        : (hovered ? EfCanvas.mix(pal.chip(), 0xFFFFFFFF, 0.10F) : pal.chip());
-                EfCanvas.fill(ctx, ix + 2, ry, IAS_LIST_W - 10, IAS_ROW_H - 2, bg);
+                SlateUi.rowBg(ctx, ix + 2, ry, IAS_LIST_W - 10, IAS_ROW_H - 2, current, hovered, i % 2 == 1);
                 String tag = (acc.online() ? "正版" : "离线") + (acc.requiresPassword() ? " · 加密" : "");
-                EfCanvas.text(ctx, "#" + acc.index() + " " + acc.name(), ix + 8, ry + 5, current ? pal.signal() : pal.ink());
-                int tagW = EfCanvas.textWidth(tag);
-                EfCanvas.text(ctx, tag, ix + IAS_LIST_W - tagW - 14, ry + 5, acc.online() ? COLOR_ONLINE : pal.ink2());
+                int tagW = SlateUi.textWidth(tag);
+                int nameMaxW = Math.max(24, IAS_LIST_W - 26 - tagW);
+                SlateUi.marqueeText(ctx, "#" + acc.index() + " " + acc.name(), ix + 8, ry + 5, nameMaxW,
+                        current ? SlateUi.ACCENT : SlateUi.INK);
+                SlateUi.textRight(ctx, tag, ix + IAS_LIST_W - 14, ry + 5, acc.online() ? COLOR_ONLINE : SlateUi.INK2);
             }
         } finally {
             ctx.disableScissor();
         }
-        if (maxScroll > 0) {
-            EfCanvas.scrollbar(
-                    ctx, ix + IAS_LIST_W - 4, iy + 3, IAS_LIST_H - 6, iasScrollIndex, cachedIasAccounts.size(), visible, pal.rule(), pal.signal());
+        if (maxScrollPx > 0) {
+            SlateUi.scrollbar(ctx, ix + IAS_LIST_W - 5, iy + 3, IAS_LIST_H - 6, scrollPx, contentH, viewH);
         }
-        EfCanvas.text(ctx, "点击列表项即可填入 IAS 账号（滚轮翻页）", ix + 2, iy + IAS_LIST_H + 8, pal.ink2());
+        SlateUi.text(ctx, "点击列表项即可填入 IAS 账号（滚轮翻页）", ix + 2, iy + IAS_LIST_H + 8, SlateUi.INK2);
     }
 
     private void drawFormRowChrome(VDrawContext ctx, int px, int py, int rowY, String label, @Nullable EditBox box) {
-        EfCanvas.text(ctx, label, px + FORM_LABEL_X, py + rowY + 5, pal.ink2());
+        SlateUi.text(ctx, label, px + FORM_LABEL_X, py + rowY + 5, SlateUi.INK2);
         int fx = px + FORM_FIELD_X;
         int fy = py + rowY;
         boolean focused = box != null && box.isFocused();
-        EfCanvas.fill(ctx, fx, fy, FORM_FIELD_W, FORM_FIELD_H, 0xFF151518);
-        EfCanvas.cutOutline(ctx, fx, fy, FORM_FIELD_W, FORM_FIELD_H, focused ? pal.signal() : pal.rule(), 0);
+        SlateUi.searchBox(ctx, fx, fy, FORM_FIELD_W, FORM_FIELD_H, focused, false);
     }
 
     private void drawChipBtn(
             VDrawContext ctx, int x, int y, int w, int h, String label, boolean active, boolean hovered) {
-        int bg = active
-                ? EfCanvas.mix(pal.chip(), pal.signal(), 0.24F)
-                : (hovered ? EfCanvas.mix(pal.chip(), 0xFFFFFFFF, 0.10F) : pal.chip());
-        int fg = active ? pal.signal() : pal.ink();
-        EfCanvas.cutFill(ctx, x, y, w, h, bg, pal.cut(), EfCanvas.Corner.BR);
-        if (active || hovered) {
-            EfCanvas.cutOutline(ctx, x, y, w, h, active ? pal.signal() : pal.ink2(), pal.cut(), EfCanvas.Corner.BR);
-        }
-        String text = EfCanvas.ellipsis(label, w - 6);
-        EfCanvas.text(ctx, text, x + (w - EfCanvas.textWidth(text)) / 2, y + (h - 8) / 2, fg);
+        SlateUi.button(ctx, x, y, w, h, label, active ? SlateUi.Tone.ACCENT : SlateUi.Tone.SECONDARY, hovered, true);
     }
 
     private void drawAccentBtn(VDrawContext ctx, int x, int y, int w, int h, String label, boolean hovered) {
-        int bg = hovered ? EfCanvas.mix(pal.signal(), 0xFFFFFFFF, 0.16F) : pal.signal();
-        EfCanvas.cutFill(ctx, x, y, w, h, bg, pal.cut(), EfCanvas.Corner.BR);
-        String text = EfCanvas.ellipsis(label, w - 4);
-        EfCanvas.text(ctx, text, x + (w - EfCanvas.textWidth(text)) / 2, y + (h - 8) / 2, pal.onSignal());
+        SlateUi.button(ctx, x, y, w, h, label, SlateUi.Tone.PRIMARY, hovered, true);
     }
 
     private void drawDangerBtn(VDrawContext ctx, int x, int y, int w, int h, String label, boolean hovered) {
-        int bg = hovered ? 0xFF6B2828 : COLOR_DANGER_BG;
-        EfCanvas.cutFill(ctx, x, y, w, h, bg, pal.cut(), EfCanvas.Corner.BR);
-        if (hovered) {
-            EfCanvas.cutOutline(ctx, x, y, w, h, COLOR_DANGER, pal.cut(), EfCanvas.Corner.BR);
-        }
-        String text = EfCanvas.ellipsis(label, w - 4);
-        EfCanvas.text(ctx, text, x + (w - EfCanvas.textWidth(text)) / 2, y + (h - 8) / 2, COLOR_DANGER);
+        SlateUi.button(ctx, x, y, w, h, label, SlateUi.Tone.DANGER, hovered, true);
     }
 
     // ---------- 交互 ----------
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         if (button != 0) {
             return false;
         }
@@ -911,7 +896,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
         if (inside(mx, my, LIST_X, LIST_Y, LIST_W, LIST_H)) {
             deleteConfirmArmed = false;
             List<AfkBotSession> bots = module.manager.listSessions();
-            int relY = my - LIST_Y - 4 + listScrollPx;
+            int relY = my - LIST_Y - 4 + listScroll.intValue();
             if (relY >= 0) {
                 int stride = CARD_H + CARD_GAP;
                 int idx = relY / stride;
@@ -995,7 +980,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
             }
             if (inside(mx, my, BTN_CLEAR_LOG_X, LOG_HDR_Y, BTN_CLEAR_LOG_W, BTN_CLEAR_LOG_H)) {
                 sel.clearChatLog();
-                logScrollLinesFromBottom = 0;
+                logScrollFromBottom.reset();
                 return true;
             }
             if (inside(mx, my, CHAT_SEND_X, CHAT_INPUT_Y, CHAT_SEND_W, CHAT_INPUT_H)) {
@@ -1025,7 +1010,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
             iasPickerOpen = !iasPickerOpen;
             if (iasPickerOpen) {
                 cachedIasAccounts = AfkBotIasHelper.listAccounts();
-                iasScrollIndex = 0;
+                iasScroll.reset();
             }
             syncEditBoxVisibility();
             return true;
@@ -1033,9 +1018,8 @@ public final class AfkBotManagerScreen extends GenericScreen {
 
         if (iasPickerOpen) {
             if (inside(mx, my, IAS_LIST_X, IAS_LIST_Y, IAS_LIST_W, IAS_LIST_H)) {
-                int relY = my - IAS_LIST_Y - 2;
-                int row = relY / IAS_ROW_H;
-                int idx = iasScrollIndex + row;
+                int relY = my - IAS_LIST_Y - 2 + iasScroll.intValue();
+                int idx = relY / IAS_ROW_H;
                 if (relY >= 0 && idx >= 0 && idx < cachedIasAccounts.size()) {
                     AfkBotIasHelper.IasAccountInfo chosen = cachedIasAccounts.get(idx);
                     formIasAccount = chosen.name();
@@ -1079,7 +1063,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
         return false;
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         if (amount == 0.0D) {
             return false;
         }
@@ -1088,17 +1072,21 @@ public final class AfkBotManagerScreen extends GenericScreen {
         int delta = amount > 0.0D ? -1 : 1;
 
         if (inside(mx, my, LIST_X, LIST_Y, LIST_W, LIST_H)) {
-            listScrollPx = Math.max(0, listScrollPx + delta * 24);
+            int botCount = module.manager.listSessions().size();
+            int contentH = botCount == 0 ? 0 : botCount * (CARD_H + CARD_GAP) - CARD_GAP + 8;
+            int maxPx = Math.max(0, contentH - LIST_H);
+            listScroll.scrollBy(delta * 32.0D, maxPx);
             return true;
         }
         if (!creatingNew && rightTab == RightTab.CONTROL && inside(mx, my, LOG_X, LOG_Y, LOG_W, LOG_H)) {
-            logScrollLinesFromBottom = Math.max(0, logScrollLinesFromBottom - delta * 2);
+            logScrollFromBottom.scrollBy(-delta * 30.0D, lastLogMaxScrollPx);
             return true;
         }
         if ((creatingNew || rightTab == RightTab.EDIT)
                 && iasPickerOpen
                 && inside(mx, my, IAS_LIST_X, IAS_LIST_Y, IAS_LIST_W, IAS_LIST_H)) {
-            iasScrollIndex = Math.max(0, iasScrollIndex + delta);
+            int maxIasPx = Math.max(0, cachedIasAccounts.size() * IAS_ROW_H - Math.max(1, IAS_LIST_H - 4));
+            iasScroll.scrollBy(delta * IAS_ROW_H * 2.0D, maxIasPx);
             return true;
         }
         return false;
@@ -1145,6 +1133,6 @@ public final class AfkBotManagerScreen extends GenericScreen {
     }
 
     private static boolean inside(int mx, int my, int x, int y, int w, int h) {
-        return EfCanvas.inside(mx, my, x, y, w, h);
+        return SlateUi.inside(mx, my, x, y, w, h);
     }
 }

@@ -9,8 +9,8 @@ import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
 import me.zuogeren.slimefunhelperplus.module.custommodel.ModelCatalog;
 import me.zuogeren.slimefunhelperplus.module.custommodel.model.ModelRuntime;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SlateUi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
@@ -70,8 +70,6 @@ public class ActionPreviewScreen extends GenericScreen {
     /** 每页动作数：分类切换条占掉一行后，面板只剩 151px，7 行刚好不溢出。 */
     private static final int ACT_PER_PAGE = 7;
 
-    private static final float WIPE_MS = 260.0F;
-
     /** 面板之外的压暗：世界还看得见，但不会和面板抢注意力。 */
     private static final int VEIL = 0x40000000;
 
@@ -86,15 +84,12 @@ public class ActionPreviewScreen extends GenericScreen {
     };
     private static final int HOVER_ROW = 10;
 
-    private final EfCanvas.Palette pal = EfCanvas.DARK;
-
     private int panelX;
     private int panelY;
     private int page;
     /** 当前分类筛选；{@code null} 表示全部。 */
     private ModelRuntime.Category category = ModelRuntime.Category.MAIN;
     private int hovered = HOVER_NONE;
-    private long hoverStart = System.currentTimeMillis();
 
     public ActionPreviewScreen() {
         super(Component.translatable("custom-model.preview.title"), 0, 0);
@@ -145,7 +140,7 @@ public class ActionPreviewScreen extends GenericScreen {
     @Override
     protected void refreshWidgets() {
         super.refreshWidgets();
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .scroll(this::wheel)
                 .addTo(this);
@@ -190,18 +185,17 @@ public class ActionPreviewScreen extends GenericScreen {
 
     // ------------------------------------------------------------------ 绘制
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         // 模型可能在页面开着时被换掉（配置重载），预览实例跟着重建，否则预览会停在旧模型上
         if (!CustomModelManager.previewActive()) {
             CustomModelManager.beginPreview();
         }
-        EfCanvas.fill(ctx, 0, 0, this.width, this.height, VEIL);
+        SlateUi.backdrop(ctx, this.width, this.height, VEIL);
         updateHover(mouseX, mouseY);
         int px = panelX;
         int py = panelY;
-        EfCanvas.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
-        EfCanvas.fill(ctx, px, py, LEFT_W, PANEL_H, pal.panel());
-        EfCanvas.cutFill(ctx, px + RIGHT_X, py, RIGHT_W, PANEL_H, pal.panel(), pal.cutPanel(), EfCanvas.Corner.BR);
+        SlateUi.window(ctx, px, py, PANEL_W, PANEL_H);
+        SlateUi.vDivider(ctx, px + LEFT_W, py + 6, PANEL_H - 12);
         paintStage(ctx, px, py);
         paintNav(ctx, px, py);
         paintTabs(ctx, px, py);
@@ -211,28 +205,32 @@ public class ActionPreviewScreen extends GenericScreen {
     private void paintStage(VDrawContext ctx, int px, int py) {
         int sx = px + STAGE_X;
         int sy = py + STAGE_Y;
-        EfCanvas.fill(ctx, sx, sy, STAGE_W, STAGE_H, pal.chip());
+        SlateUi.card(ctx, sx, sy, STAGE_W, STAGE_H);
         hatch(ctx, sx, sy, STAGE_W, STAGE_H, 0x0AFFFFFF);
-        cornerMark(ctx, sx + 4, sy + 4, 8, pal.rule(), true);
-        cornerMark(ctx, sx + STAGE_W - 12, sy + STAGE_H - 12, 8, pal.rule(), false);
+        cornerMark(ctx, sx + 5, sy + 5, 8, SlateUi.BORDER_STRONG, true);
+        cornerMark(ctx, sx + STAGE_W - 13, sy + STAGE_H - 13, 8, SlateUi.BORDER_STRONG, false);
 
         paintModel(ctx, sx, sy + FIG_TOP, STAGE_W, FIG_H);
 
         String file = CustomModelManager.loadedFile();
         String name = file.isEmpty() ? "未加载模型" : ModelCatalog.displayName(file);
-        EfCanvas.text(ctx, EfCanvas.ellipsis(name, 200), sx + 8, sy + 7, pal.ink());
+        SlateUi.dot(ctx, sx + 12, sy + 11, 2.5F, SlateUi.ACCENT);
+        SlateUi.marqueeText(ctx, name, sx + 19, sy + 7, 190, SlateUi.INK);
 
         ModelRuntime runtime = CustomModelManager.runtime();
         String badge = runtime == null ? "-" : "单次";
-        EfCanvas.fill(ctx, sx + STAGE_W - 8 - 3, sy + 10, 3, 3, pal.signal());
-        EfCanvas.text(ctx, badge, sx + STAGE_W - 8 - 3 - 4 - EfCanvas.textWidth(badge), sy + 7, pal.ink2());
+        int bw = Math.max(30, SlateUi.textWidth(badge) + 10);
+        SlateUi.pill(ctx, sx + STAGE_W - 8 - bw, sy + 5, bw, 13, badge,
+                SlateUi.ACCENT_SOFT, SlateUi.ACCENT_BORDER, SlateUi.ACCENT);
 
         String current = currentLabel(runtime);
-        EfCanvas.text(ctx, EfCanvas.ellipsis(current, STAGE_W - 16), sx + 8, sy + STAGE_H - 26, pal.ink());
         String stats = runtime == null ? ""
                 : Component.translatable("custom-model.preview.stats", runtime.boneCount(), runtime.extras().size()).getString();
-        EfCanvas.text(ctx, stats, sx + STAGE_W - 8 - EfCanvas.textWidth(stats), sy + STAGE_H - 26, pal.ink2());
-        EfCanvas.fill(ctx, sx + 8, sy + STAGE_H - 14, STAGE_W - 16, 3, 0xFF3A3A3A);
+        int statsW = SlateUi.textWidth(stats);
+        int currentMaxW = Math.max(40, STAGE_W - 16 - (statsW > 0 ? statsW + 8 : 0));
+        SlateUi.marqueeText(ctx, current, sx + 8, sy + STAGE_H - 26, currentMaxW, SlateUi.INK);
+        SlateUi.textRight(ctx, stats, sx + STAGE_W - 8, sy + STAGE_H - 26, SlateUi.INK2);
+        SlateUi.progressBar(ctx, sx + 8, sy + STAGE_H - 13, STAGE_W - 16, 4, runtime == null ? 0.0F : 1.0F, SlateUi.ACCENT);
     }
 
     private String currentLabel(ModelRuntime runtime) {
@@ -259,33 +257,20 @@ public class ActionPreviewScreen extends GenericScreen {
 
     private void paintNav(VDrawContext ctx, int px, int py) {
         int pages = pageCount();
-        // 箭头用 ASCII：界面字体不一定带 ◀ ▶ 这类符号，缺字会画成方块
         paintNavButton(ctx, px + PREV_X, py + NAV_Y, "<", page > 0, hovered == HOVER_PREV);
         paintNavButton(ctx, px + NEXT_X, py + NAV_Y, ">", page < pages - 1, hovered == HOVER_NEXT);
         String text = (page + 1) + " / " + pages;
-        EfCanvas.fill(ctx, px + PAGE_X, py + PAGE_Y, PAGE_W, PAGE_H, 0x48000000);
-        EfCanvas.text(ctx, text, px + PAGE_X + (PAGE_W - EfCanvas.textWidth(text)) / 2,
-                py + PAGE_Y + (PAGE_H - EfCanvas.lineH()) / 2, pal.ink2());
+        SlateUi.insetBox(ctx, px + PAGE_X, py + PAGE_Y, PAGE_W, PAGE_H, SlateUi.BORDER);
+        SlateUi.textCenter(ctx, text, px + PAGE_X + PAGE_W / 2,
+                py + PAGE_Y + (PAGE_H - SlateUi.lineH()) / 2, SlateUi.INK2);
 
         boolean hot = hovered == HOVER_BACK;
-        float wipe = hot ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
-        EfCanvas.wipeCut(ctx, px + BACK_X, py + BACK_Y, BACK_W, BACK_H, pal.chip(), pal.signal(), wipe,
-                pal.cutWide(), EfCanvas.Corner.BR);
-        String label = "< 返回";
-        EfCanvas.text(ctx, label, px + BACK_X + (BACK_W - EfCanvas.textWidth(label)) / 2,
-                py + BACK_Y + (BACK_H - EfCanvas.lineH()) / 2, hot ? pal.onSignal() : pal.ink());
+        SlateUi.button(ctx, px + BACK_X, py + BACK_Y, BACK_W, BACK_H, "< 返回",
+                SlateUi.Tone.PRIMARY, hot, true);
     }
 
     private void paintNavButton(VDrawContext ctx, int x, int y, String glyph, boolean enabled, boolean hot) {
-        float wipe = hot && enabled ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
-        if (enabled && hot) {
-            EfCanvas.wipeCut(ctx, x, y, NAV_SIZE, NAV_SIZE, pal.chip(), pal.signal(), wipe, pal.cut(), EfCanvas.Corner.BR);
-        } else {
-            EfCanvas.cutFill(ctx, x, y, NAV_SIZE, NAV_SIZE, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
-        }
-        int ink = !enabled ? 0xFF5C5C5C : (hot ? pal.onSignal() : pal.ink());
-        EfCanvas.text(ctx, glyph, x + (NAV_SIZE - EfCanvas.textWidth(glyph)) / 2,
-                y + (NAV_SIZE - EfCanvas.lineH()) / 2, ink);
+        SlateUi.button(ctx, x, y, NAV_SIZE, NAV_SIZE, glyph, SlateUi.Tone.SECONDARY, hot, enabled);
     }
 
     /**
@@ -308,16 +293,7 @@ public class ActionPreviewScreen extends GenericScreen {
             int ty = py + TAB_Y;
             boolean active = category == cats[i];
             boolean hot = hovered == HOVER_TAB + i;
-            if (active) {
-                EfCanvas.cutFill(ctx, tx, ty, TAB_W, TAB_H, pal.signal(), 2, EfCanvas.Corner.BR);
-            } else if (hot) {
-                EfCanvas.cutFill(ctx, tx, ty, TAB_W, TAB_H, pal.chip(), 2, EfCanvas.Corner.BR);
-            } else {
-                EfCanvas.cutFill(ctx, tx, ty, TAB_W, TAB_H, pal.panel(), 2, EfCanvas.Corner.BR);
-            }
-            int ink = active ? pal.onSignal() : (hot ? pal.ink() : pal.ink2());
-            EfCanvas.text(ctx, labels[i], tx + (TAB_W - EfCanvas.textWidth(labels[i])) / 2,
-                    ty + (TAB_H - EfCanvas.lineH()) / 2, ink);
+            SlateUi.tab(ctx, tx, ty, TAB_W, TAB_H, labels[i], active, hot);
         }
     }
 
@@ -325,7 +301,7 @@ public class ActionPreviewScreen extends GenericScreen {
         List<ModelRuntime.ExtraOption> list = options();
         if (list.isEmpty()) {
             String empty = Component.translatable("custom-model.preview.empty").getString();
-            EfCanvas.text(ctx, empty, px + LIST_X + (LIST_W - EfCanvas.textWidth(empty)) / 2, py + 120, pal.ink2());
+            SlateUi.textCenter(ctx, empty, px + LIST_X + LIST_W / 2, py + 120, SlateUi.INK2);
             return;
         }
         ModelRuntime runtime = CustomModelManager.runtime();
@@ -340,24 +316,22 @@ public class ActionPreviewScreen extends GenericScreen {
             int ry = py + LIST_Y + i * ROW_STEP;
             boolean active = isActive(runtime, option);
             boolean hot = hovered == HOVER_ROW + i;
-            float wipe = hot ? EfCanvas.mech(EfCanvas.progress(hoverStart, WIPE_MS)) : 0.0F;
             if (active) {
-                EfCanvas.cutFill(ctx, rx, ry, LIST_W, ROW_H, pal.signal(), pal.cut(), EfCanvas.Corner.BR);
-            } else if (hot) {
-                EfCanvas.wipeCut(ctx, rx, ry, LIST_W, ROW_H, pal.chip(), EfCanvas.alpha(pal.signal(), 0.18F), wipe,
-                        pal.cut(), EfCanvas.Corner.BR);
+                SlateUi.rowBg(ctx, rx, ry, LIST_W, ROW_H, true, false, false);
             } else {
-                EfCanvas.cutFill(ctx, rx, ry, LIST_W, ROW_H, pal.chip(), pal.cut(), EfCanvas.Corner.BR);
+                SlateUi.insetBox(ctx, rx, ry, LIST_W, ROW_H, hot ? SlateUi.BORDER_STRONG : SlateUi.BORDER);
+                if (hot) {
+                    SlateUi.rowBg(ctx, rx, ry, LIST_W, ROW_H, false, true, false);
+                }
             }
-            int ink = active ? pal.onSignal() : (hot ? pal.ink() : pal.ink2());
+            int ink = active ? SlateUi.INK : (hot ? SlateUi.INK : SlateUi.INK2);
             String no = String.format(Locale.ROOT, "%02d", index + 1);
-            EfCanvas.text(ctx, no, rx + 5, ry + (ROW_H - EfCanvas.lineH()) / 2, active ? 0x99161616 : 0xFF6A6A6A);
-            String label = EfCanvas.ellipsis(option.label(), LIST_W - 34);
-            EfCanvas.text(ctx, label, rx + 20, ry + (ROW_H - EfCanvas.lineH()) / 2, ink);
+            SlateUi.text(ctx, no, rx + 7, ry + (ROW_H - SlateUi.lineH()) / 2,
+                    active ? SlateUi.ACCENT : SlateUi.INK_DIM);
+            SlateUi.marqueeText(ctx, option.label(), rx + 22, ry + (ROW_H - SlateUi.lineH()) / 2, LIST_W - 36, ink);
             if (option.variant()) {
-                // 服装预设是静态覆盖层，没有时长；用一个小方块和动作区分开
-                EfCanvas.fill(ctx, rx + LIST_W - 8, ry + ROW_H / 2 - 2, 3, 3,
-                        active ? pal.onSignal() : pal.signal());
+                SlateUi.dot(ctx, rx + LIST_W - 8, ry + ROW_H * 0.5F, 2.2F,
+                        active ? SlateUi.OK : SlateUi.ACCENT);
             }
         }
     }
@@ -389,7 +363,7 @@ public class ActionPreviewScreen extends GenericScreen {
     // ------------------------------------------------------------------ 交互
 
     private static boolean inside(int mx, int my, int x, int y, int w, int h) {
-        return EfCanvas.inside(mx, my, x, y, w, h);
+        return SlateUi.inside(mx, my, x, y, w, h);
     }
 
     private int rowAt(int mx, int my) {
@@ -427,7 +401,6 @@ public class ActionPreviewScreen extends GenericScreen {
         }
         if (next != hovered) {
             this.hovered = next;
-            this.hoverStart = System.currentTimeMillis();
         }
     }
 
@@ -445,7 +418,7 @@ public class ActionPreviewScreen extends GenericScreen {
         return -1;
     }
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         if (button != 0) {
             return false;
         }
@@ -500,7 +473,7 @@ public class ActionPreviewScreen extends GenericScreen {
         this.page = Math.max(0, Math.min(pageCount() - 1, this.page + step));
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         if (pageCount() <= 1 || amount == 0.0D) {
             return false;
         }

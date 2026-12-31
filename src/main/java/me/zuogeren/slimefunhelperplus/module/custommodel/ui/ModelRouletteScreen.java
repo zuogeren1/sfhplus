@@ -13,8 +13,9 @@ import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
 import me.zuogeren.slimefunhelperplus.module.custommodel.ModelCatalog;
 import me.zuogeren.slimefunhelperplus.module.custommodel.model.ModelRuntime;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SlateUi;
+import me.zuogeren.slimefunhelperplus.util.hud.HudCanvas;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
@@ -23,8 +24,8 @@ import net.minecraft.network.chat.Component;
  * 动画轮盘：8 个选项按圆环排开，中间留空好让角色露出来，滚轮与两侧箭头翻页。
  *
  * <p>版式与交互照 YSM 客户端轮盘移植（槽位夹角、2° 缝隙、悬停时外沿鼓出一圈、
- * 文字块贴着扇区中心），绘制只用本仓库的 {@link EfCanvas} / {@link VDrawContext} 原语：
- * 扇区几何来自 {@link RouletteGeometry}，逐行光栅化与命中判定共用同一块多边形。
+ * 文字块贴着扇区中心），绘制走 {@link HudCanvas} / {@link SlateUi} 抗锯齿矢量扇环管线，
+ * 命中判定用极坐标半径与夹角与扇环几何严格对齐。
  *
  * <p>数据走 {@link ModelRuntime#extras()}：服装预设与额外动作各占一层，点一下切换、再点取消；
  * 结果交给 {@link CustomModelManager#selectExtra(String)}。带分类的模型是两级轮盘：
@@ -68,16 +69,11 @@ public class ModelRouletteScreen extends GenericScreen {
         }
     }
 
-    /** 轮盘固定用深色样式：它铺在世界画面上，浅色纸面会把角色挡掉。 */
-    private final EfCanvas.Palette pal = EfCanvas.palette(false);
-
     private final List<ModelRuntime.ExtraOption> options = new ArrayList<>();
     /** 主轮盘：服装预设、没有分类的动作、每个分类一个入口。 */
     private List<Slot> rootSlots = List.of();
     /** 分类名 → 该组动作（末尾带返回格）。 */
     private Map<String, List<Slot>> categorySlots = Map.of();
-    /** 每个槽位的扇区多边形（屏幕坐标），命中判定用。 */
-    private final double[][][] sectors = new double[RouletteTheme.SLOTS][][];
 
     /** 当前层级：0 = 主轮盘，1 = 某个分类的子轮盘。 */
     private int level;
@@ -92,10 +88,6 @@ public class ModelRouletteScreen extends GenericScreen {
     private int hoveredSlot = -1;
     private boolean hoverPrev;
     private boolean hoverNext;
-    /** 扇区光栅化结果：每行一段，{slot, y, x0, x1}；窗口尺寸不变就不重算。 */
-    private List<int[]> slices = List.of();
-    /** 悬停时鼓出来的那一圈，只画当前悬停的格。 */
-    private List<int[]> lips = List.of();
 
     public ModelRouletteScreen() {
         super(Component.translatable("custom-model.roulette.title"), 0, 0);
@@ -181,8 +173,6 @@ public class ModelRouletteScreen extends GenericScreen {
         // 改窗口大小会重跑 init0：主轮盘回到记住的那一页，子轮盘只把页码夹回本层范围
         int wanted = level == 0 ? rememberedPage : this.page;
         this.page = Math.max(0, Math.min(wanted, pageCount() - 1));
-        buildSectors();
-        buildSlices();
     }
 
     @Override
@@ -195,7 +185,7 @@ public class ModelRouletteScreen extends GenericScreen {
         super.refreshWidgets();
         CustomModelModule.logDebug("[SFH+] 轮盘界面 " + this.width + "x" + this.height + " 项=" + options.size()
                 + " scale=" + scale);
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .scroll(this::wheel)
                 .addTo(this);
@@ -212,61 +202,47 @@ public class ModelRouletteScreen extends GenericScreen {
 
     // ------------------------------------------------------------------ 几何
 
-    private void buildSectors() {
-        for (int slot = 0; slot < RouletteTheme.SLOTS; slot++) {
-            double center = RouletteTheme.FIRST_ANGLE + slot * RouletteTheme.SLOT_ANGLE;
-            double start = center - RouletteTheme.SLOT_ANGLE / 2.0D + RouletteTheme.SLOT_GAP;
-            double end = center + RouletteTheme.SLOT_ANGLE / 2.0D - RouletteTheme.SLOT_GAP;
-            // 命中范围比看得见的环多一圈，鼠标停在鼓出来的那一圈上不会闪
-            this.sectors[slot] = RouletteGeometry.sector(centerX, centerY,
-                    RouletteTheme.WHEEL_INNER_R * scale, RouletteTheme.WHEEL_HOVER_R * scale, start, end);
-        }
-    }
-
-    private void buildSlices() {
-        List<int[]> base = new ArrayList<>();
-        List<int[]> lip = new ArrayList<>();
-        for (int slot = 0; slot < RouletteTheme.SLOTS; slot++) {
-            double center = RouletteTheme.FIRST_ANGLE + slot * RouletteTheme.SLOT_ANGLE;
-            double start = center - RouletteTheme.SLOT_ANGLE / 2.0D + RouletteTheme.SLOT_GAP;
-            double end = center + RouletteTheme.SLOT_ANGLE / 2.0D - RouletteTheme.SLOT_GAP;
-            rasterize(base, slot, RouletteGeometry.sector(centerX, centerY,
-                    RouletteTheme.WHEEL_INNER_R * scale, RouletteTheme.WHEEL_OUTER_R * scale, start, end));
-            rasterize(lip, slot, RouletteGeometry.sector(centerX, centerY,
-                    RouletteTheme.WHEEL_OUTER_R * scale, RouletteTheme.WHEEL_HOVER_R * scale, start, end));
-        }
-        this.slices = base;
-        this.lips = lip;
-    }
-
     /** 扇区里能放下的文字宽度（弦宽）。 */
     private int labelWidth() {
         return Math.max(28, Math.round(2.0F * RouletteTheme.LABEL_R * scale
                 * (float) Math.sin(RouletteTheme.SLOT_ANGLE / 2.0D)));
     }
 
-    private void rasterize(List<int[]> out, int slot, double[][] polygon) {
-        int top = Integer.MAX_VALUE;
-        int bottom = Integer.MIN_VALUE;
-        for (double[] point : polygon) {
-            top = Math.min(top, (int) Math.floor(point[1]));
-            bottom = Math.max(bottom, (int) Math.ceil(point[1]));
+    /** 极坐标精确命中当前槽位，与矢量圆弧扇环严格对齐。 */
+    private int hitSector(double mouseX, double mouseY, int visibleSlots) {
+        double dx = mouseX - centerX;
+        double dy = mouseY - centerY;
+        double dist = Math.hypot(dx, dy);
+        double minR = RouletteTheme.WHEEL_INNER_R * scale;
+        double maxR = RouletteTheme.WHEEL_HOVER_R * scale;
+        if (dist < minR || dist > maxR) {
+            return -1;
         }
-        for (int y = top; y <= bottom; y++) {
-            int[] span = RouletteGeometry.span(polygon, y);
-            if (span != null && span[1] > span[0]) {
-                out.add(new int[]{slot, y, span[0], span[1]});
-            }
+        double ang = Math.atan2(dy, dx);
+        if (ang < 0.0D) {
+            ang += Math.PI * 2.0D;
         }
+        int slot = (int) Math.floor(ang / RouletteTheme.SLOT_ANGLE) % RouletteTheme.SLOTS;
+        if (slot < 0 || slot >= visibleSlots) {
+            return -1;
+        }
+        double center = RouletteTheme.FIRST_ANGLE + slot * RouletteTheme.SLOT_ANGLE;
+        double delta = Math.abs(ang - center);
+        if (delta > RouletteTheme.SLOT_ANGLE * 0.5D - RouletteTheme.SLOT_GAP) {
+            return -1;
+        }
+        return slot;
     }
 
     // ------------------------------------------------------------------ 绘制
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
-        EfCanvas.fill(ctx, 0, 0, this.width, this.height, RouletteTheme.VEIL);
-        // 顶部与底部各压一道淡渐变：眉标和操作提示压在世界上也读得清
-        ctx.fillGuiGradient(0, 0, this.width, HEADER_H + 6, 0x90000000, 0x00000000, 0);
-        ctx.fillGuiGradient(0, this.height - FOOTER_H - 6, this.width, this.height, 0x00000000, 0x90000000, 0);
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillRect(0.0F, 0.0F, this.width, this.height, RouletteTheme.VEIL);
+            hud.fillGradientV(0.0F, 0.0F, this.width, HEADER_H + 10.0F, 0x88000000, 0x00000000);
+            hud.fillGradientV(0.0F, this.height - FOOTER_H - 10.0F, this.width, FOOTER_H + 10.0F,
+                    0x00000000, 0x88000000);
+        }
         updateHover(mouseX, mouseY);
         ModelRuntime runtime = CustomModelManager.runtime();
         paintSlices(ctx, runtime);
@@ -284,40 +260,51 @@ public class ModelRouletteScreen extends GenericScreen {
     private void paintSlices(VDrawContext ctx, ModelRuntime runtime) {
         List<Slot> slots = entries();
         int base = page * RouletteTheme.SLOTS;
-        for (int[] slice : slices) {
-            int index = base + slice[0];
-            if (index >= slots.size()) {
-                continue;
-            }
-            boolean active = isActive(runtime, slots.get(index));
-            boolean hot = slice[0] == hoveredSlot;
-            int color = RouletteTheme.SLICE;
-            if (active) {
-                color = hot ? RouletteTheme.sliceActiveHover(pal) : RouletteTheme.sliceActive(pal);
-            }
-            ctx.fill(slice[2], slice[1], slice[3], slice[1] + 1, color);
-        }
-        if (hoveredSlot < 0) {
-            return;
-        }
-        // 悬停是擦在格底上的一层：格底已经画过，这里只叠颜色，凸出来的一圈直接盖在世界上面
-        if (!isActive(runtime, slots.get(base + hoveredSlot))) {
-            for (int[] slice : slices) {
-                if (slice[0] == hoveredSlot) {
-                    ctx.fill(slice[2], slice[1], slice[3], slice[1] + 1, RouletteTheme.sliceHover(pal));
+        float innerR = RouletteTheme.WHEEL_INNER_R * scale;
+        float outerR = RouletteTheme.WHEEL_OUTER_R * scale;
+        float hoverR = RouletteTheme.WHEEL_HOVER_R * scale;
+        float gapDeg = (float) Math.toDegrees(RouletteTheme.SLOT_GAP);
+        float slotDeg = 360.0F / RouletteTheme.SLOTS;
+        float sweepDeg = slotDeg - gapDeg * 2.0F;
+
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            for (int slot = 0; slot < RouletteTheme.SLOTS; slot++) {
+                int index = base + slot;
+                if (index >= slots.size()) {
+                    continue;
+                }
+                boolean active = isActive(runtime, slots.get(index));
+                boolean hot = slot == hoveredSlot;
+                float startDeg = slot * slotDeg + gapDeg;
+
+                if (active) {
+                    int fill = hot ? RouletteTheme.SLICE_ACTIVE_HOVER : RouletteTheme.SLICE_ACTIVE;
+                    hud.fillAnnularSector(centerX, centerY, innerR, hot ? hoverR : outerR, startDeg, sweepDeg, fill);
+                    hud.strokeArc(centerX, centerY, (hot ? hoverR : outerR) - 0.8F,
+                            startDeg, sweepDeg, 1.8F, SlateUi.INK);
+                } else if (hot) {
+                    hud.fillAnnularSector(centerX, centerY, innerR, outerR, startDeg, sweepDeg, RouletteTheme.SLICE);
+                    hud.fillAnnularSector(centerX, centerY, innerR, outerR, startDeg, sweepDeg,
+                            RouletteTheme.SLICE_HOVER);
+                    hud.fillAnnularSector(centerX, centerY, outerR, hoverR, startDeg, sweepDeg,
+                            RouletteTheme.SLICE_LIP);
+                    hud.strokeArc(centerX, centerY, hoverR - 0.9F, startDeg, sweepDeg, 2.0F, RouletteTheme.RIM_ACTIVE);
+                } else {
+                    hud.fillAnnularSector(centerX, centerY, innerR, outerR, startDeg, sweepDeg, RouletteTheme.SLICE);
+                    hud.strokeArc(centerX, centerY, outerR - 0.5F, startDeg, sweepDeg, 1.0F, RouletteTheme.RIM);
                 }
             }
-        }
-        for (int[] lip : lips) {
-            if (lip[0] == hoveredSlot) {
-                ctx.fill(lip[2], lip[1], lip[3], lip[1] + 1, RouletteTheme.sliceLip(pal));
-            }
+            // 圆心半透圆盘与抗锯齿细描边
+            float centerR = Math.max(10.0F, innerR - 3.5F);
+            hud.fillCircle(centerX, centerY, centerR, RouletteTheme.CENTER_BG);
+            hud.strokeCircle(centerX, centerY, centerR, 1.1F,
+                    level > 0 ? RouletteTheme.RIM_ACTIVE : RouletteTheme.CENTER_RIM);
         }
     }
 
     private void paintLabels(VDrawContext ctx, ModelRuntime runtime) {
         List<Slot> slots = entries();
-        int rowH = EfCanvas.lineH();
+        int rowH = SlateUi.lineH();
         int maxWidth = labelWidth();
         int base = page * RouletteTheme.SLOTS;
         for (int slot = 0; slot < RouletteTheme.SLOTS; slot++) {
@@ -329,34 +316,26 @@ public class ModelRouletteScreen extends GenericScreen {
             double angle = RouletteTheme.FIRST_ANGLE + slot * RouletteTheme.SLOT_ANGLE;
             int labelX = centerX + (int) Math.round(RouletteTheme.LABEL_R * scale * Math.cos(angle));
             int labelY = centerY + (int) Math.round(RouletteTheme.LABEL_R * scale * Math.sin(angle));
-            int ink = RouletteTheme.labelInk(pal, isActive(runtime, entry));
+            int ink = RouletteTheme.labelInk(isActive(runtime, entry));
             List<String> lines = wrapLabel(entry.label(), maxWidth);
             int top = labelY - lines.size() * rowH / 2;
             for (String line : lines) {
-                EfCanvas.text(ctx, line, labelX - EfCanvas.textWidth(line) / 2, top, ink);
+                SlateUi.textCenter(ctx, line, labelX, top, ink);
                 top += rowH;
             }
         }
     }
 
-    /**
-     * 子轮盘在圆心写分类名：轮盘中间本来就是空的，正好当面包屑，也提示这里能点回上一级。
-     * 主轮盘不写 —— 那里要留给角色。
-     */
-    /**
-     * 圆心显示**当前所在目录**，不是返回按钮：根目录写「根目录」，子轮盘写分类名。
-     *
-     * <p>返回走子轮盘末尾那一格（{@link Slot#ofBack()}），圆心只做指示。
-     */
+    /** 圆心显示当前所在目录，子轮盘可点圆心返回根目录。 */
     private void paintCenter(VDrawContext ctx) {
-        int maxWidth = Math.max(20, Math.round(RouletteTheme.WHEEL_INNER_R * 2.0F * scale) - 8);
-        String text = EfCanvas.ellipsis(level == 0 ? ROOT_LABEL : openCategory, maxWidth);
-        EfCanvas.text(ctx, text, centerX - EfCanvas.textWidth(text) / 2, centerY - EfCanvas.lineH() / 2, RouletteTheme.TEXT_DIM);
+        int maxWidth = Math.max(20, Math.round(RouletteTheme.WHEEL_INNER_R * 2.0F * scale) - 10);
+        String text = SlateUi.ellipsis(level == 0 ? ROOT_LABEL : openCategory, maxWidth);
+        SlateUi.textCenter(ctx, text, centerX, centerY - SlateUi.lineH() / 2, RouletteTheme.TEXT_DIM);
     }
 
     /** 两行以内按扇区宽度折行，超出就省略：长名字不会爬到隔壁扇区上去。 */
     private List<String> wrapLabel(String label, int maxWidth) {
-        List<String> lines = EfCanvas.wrap(label, maxWidth);
+        List<String> lines = SlateUi.wrap(label, maxWidth);
         if (lines.size() <= 2) {
             return lines;
         }
@@ -366,7 +345,7 @@ public class ModelRouletteScreen extends GenericScreen {
         }
         List<String> capped = new ArrayList<>(2);
         capped.add(lines.get(0));
-        capped.add(EfCanvas.ellipsis(rest.toString(), maxWidth));
+        capped.add(SlateUi.ellipsis(rest.toString(), maxWidth));
         return capped;
     }
 
@@ -379,62 +358,46 @@ public class ModelRouletteScreen extends GenericScreen {
         int size = RouletteTheme.ARROW_SIZE;
         int x = arrowX(direction) - size / 2;
         int y = centerY - size / 2;
-        EfCanvas.Corner corner = direction < 0 ? EfCanvas.Corner.TL : EfCanvas.Corner.BR;
-        if (enabled && hot) {
-            EfCanvas.cutFill(ctx, x, y, size, size, RouletteTheme.arrowHover(pal), pal.cutWide(), corner);
-        } else if (enabled) {
-            EfCanvas.cutFill(ctx, x, y, size, size, RouletteTheme.ARROW_FILL, pal.cutWide(), corner);
-        }
-        EfCanvas.cutOutline(ctx, x, y, size, size,
-                enabled ? RouletteTheme.ARROW_EDGE : RouletteTheme.ARROW_EDGE_DEAD, pal.cutWide(), corner);
-        int ink = RouletteTheme.ARROW_INK;
-        if (!enabled) {
-            ink = RouletteTheme.ARROW_INK_DEAD;
-        } else if (hot) {
-            ink = RouletteTheme.textActive(pal);
-        }
-        EfCanvas.text(ctx, glyph, x + (size - EfCanvas.textWidth(glyph)) / 2 + 1, y + (size - EfCanvas.lineH()) / 2 + 1, ink);
+        int bg = !enabled ? 0x6018181D : (hot ? SlateUi.ACCENT : SlateUi.HEADER_TOP);
+        int border = !enabled ? 0x18FFFFFF : (hot ? SlateUi.ACCENT : SlateUi.BORDER_STRONG);
+        int ink = !enabled ? SlateUi.INK_DIM : (hot ? SlateUi.ACCENT_FG : SlateUi.INK);
+        SlateUi.pill(ctx, x, y, size, size, glyph, bg, border, ink);
     }
 
     private void paintPageText(VDrawContext ctx) {
         String text = (page + 1) + " / " + pageCount();
-        int width = EfCanvas.textWidth(text) + 12;
+        int width = Math.max(40, SlateUi.textWidth(text) + 16);
         int x = centerX - width / 2;
-        // 窗口太矮时页码会压到底部提示上，先往上收，宁可贴着轮盘下沿
-        int y = Math.min(centerY + Math.round(RouletteTheme.WHEEL_OUTER_R * scale) + 12,
-                this.height - FOOTER_H - 12);
-        EfCanvas.fill(ctx, x, y, width, 12, RouletteTheme.PAGE_BG);
-        EfCanvas.text(ctx, text, x + 6, y + 2, RouletteTheme.PAGE_INK);
+        int y = Math.min(centerY + Math.round(RouletteTheme.WHEEL_OUTER_R * scale) + 14,
+                this.height - FOOTER_H - 16);
+        SlateUi.pill(ctx, x, y, width, 16, text, SlateUi.HEADER_TOP, SlateUi.BORDER, SlateUi.INK2);
     }
 
     private void paintHeader(VDrawContext ctx, ModelRuntime runtime) {
-        EfCanvas.tracked(ctx, "// ANIMATIONS", PAD, 8, RouletteTheme.TEXT_DIM, 1);
         String file = CustomModelManager.loadedFile();
-        // 标题用模型自己写的名字（metadata.name），没写才退回文件名
         String model = file.isEmpty() ? "" : ModelCatalog.displayName(file);
         int columnWidth = Math.max(60, this.width - PAD * 2);
         String title = model.isEmpty()
                 ? Component.translatable("custom-model.roulette.no-model").getString() : model;
-        EfCanvas.text(ctx, EfCanvas.ellipsis(title, columnWidth), PAD, 20, RouletteTheme.TEXT);
-
-        // 右对齐遇上中文会量宽不准、压到屏幕外，改成左对齐第三行
         String current = Component.translatable("custom-model.roulette.current", currentLabel(runtime)).getString();
-        EfCanvas.text(ctx, EfCanvas.ellipsis(current, columnWidth), PAD, 32,
-                RouletteTheme.textActive(pal));
+        int badgeW = Math.min(columnWidth, Math.max(SlateUi.textWidth(title) + 28, SlateUi.textWidth(current) + 28));
+        SlateUi.card(ctx, PAD, 8, badgeW, 30, SlateUi.BORDER);
+        SlateUi.dot(ctx, PAD + 10, 17, 2.6F, SlateUi.ACCENT);
+        SlateUi.text(ctx, SlateUi.ellipsis(title, badgeW - 22), PAD + 18, 12, RouletteTheme.TEXT);
+        SlateUi.text(ctx, SlateUi.ellipsis(current, badgeW - 22), PAD + 18, 24, SlateUi.ACCENT);
     }
 
     private void paintFooter(VDrawContext ctx) {
         String hint = Component.translatable(level > 0
                 ? "custom-model.roulette.hint-nested" : "custom-model.roulette.hint").getString();
-        hint = EfCanvas.ellipsis(hint, this.width - PAD * 2);
-        EfCanvas.text(ctx, hint, (this.width - EfCanvas.textWidth(hint)) / 2, this.height - 14, RouletteTheme.TEXT_DIM);
+        hint = SlateUi.ellipsis(hint, this.width - PAD * 2);
+        SlateUi.textCenter(ctx, hint, this.width / 2, this.height - 14, RouletteTheme.TEXT_DIM);
     }
 
     private void paintEmpty(VDrawContext ctx) {
-        String text = EfCanvas.ellipsis(Component.translatable("custom-model.roulette.empty").getString(),
+        String text = SlateUi.ellipsis(Component.translatable("custom-model.roulette.empty").getString(),
                 this.width - PAD * 2);
-        EfCanvas.text(ctx, text, (this.width - EfCanvas.textWidth(text)) / 2, centerY - EfCanvas.lineH() / 2,
-                RouletteTheme.TEXT_DIM);
+        SlateUi.textCenter(ctx, text, this.width / 2, centerY - SlateUi.lineH() / 2, RouletteTheme.TEXT_DIM);
     }
 
     // ------------------------------------------------------------------ 状态
@@ -507,20 +470,15 @@ public class ModelRouletteScreen extends GenericScreen {
     }
 
     private void updateHover(double mouseX, double mouseY) {
-        this.hoveredSlot = -1;
         List<Slot> slots = entries();
         int base = page * RouletteTheme.SLOTS;
-        for (int slot = 0; slot < RouletteTheme.SLOTS && base + slot < slots.size(); slot++) {
-            if (RouletteGeometry.contains(sectors[slot], mouseX, mouseY)) {
-                this.hoveredSlot = slot;
-                break;
-            }
-        }
+        int visible = Math.min(RouletteTheme.SLOTS, Math.max(0, slots.size() - base));
+        this.hoveredSlot = hitSector(mouseX, mouseY, visible);
         this.hoverPrev = hitArrow(mouseX, mouseY, -1) && page > 0;
         this.hoverNext = hitArrow(mouseX, mouseY, 1) && page < pageCount() - 1;
     }
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         if (button == 1) {
             // 右键是「关掉整个轮盘」，子轮盘里也一样，所以不走会先退一级的 onClose
             super.onClose();
@@ -556,7 +514,7 @@ public class ModelRouletteScreen extends GenericScreen {
         return false;
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         if (pageCount() <= 1 || amount == 0.0D) {
             return false;
         }

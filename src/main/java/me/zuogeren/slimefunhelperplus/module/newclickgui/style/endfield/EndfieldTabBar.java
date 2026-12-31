@@ -1,7 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield;
 
 import me.matl114.versioned.api.VDrawContext;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
 
 /**
  * 顶部分类条：主屏与各分类页共用的一条命令栏。
@@ -95,7 +94,10 @@ public final class EndfieldTabBar {
             int mouseX, int mouseY) {
         layout(winW, light);
         int h = barH;
-        Ef.fill(ctx, x, y, winW, h, p.barBg());
+        Ef.fillGradientV(ctx, x, y, winW, h,
+                Ef.mix(p.barBg(), 0xFFFFFFFF, 0.03F),
+                Ef.mix(p.barBg(), 0xFF000000, 0.08F));
+        Ef.rule(ctx, x, y + h - 1, winW, p.barRule());
         paintTriBar(ctx, p, x, y, winW);
 
         Ef.cutFill(ctx, x + 6, y + 5, 12, 12, p.signal(), p.cut());

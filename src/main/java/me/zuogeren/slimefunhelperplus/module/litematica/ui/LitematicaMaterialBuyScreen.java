@@ -27,11 +27,13 @@ import me.zuogeren.slimefunhelperplus.module.shophelper.ShopServerStore;
 import me.zuogeren.slimefunhelperplus.module.shophelper.SilentShopEngine;
 import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopMaterialStock;
 import me.zuogeren.slimefunhelperplus.module.shophelper.craft.ShopRecipePlanner;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SlateUi;
+import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
 import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftingRecipeIndex;
+import me.zuogeren.slimefunhelperplus.util.hud.HudCanvas;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -210,7 +212,6 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     private final MaterialListBase materialList;
     private final Map<String, Integer> nearbyChestExcluded;
     private final int scannedChestContainerCount;
-    private final EfCanvas.Palette pal = EfCanvas.currentPalette();
 
     private final List<MaterialRow> allRows = new ArrayList<>();
     private final List<MaterialRow> filteredRows = new ArrayList<>();
@@ -227,7 +228,8 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     private int panelY;
     private EditBox searchBox;
     private String query = "";
-    private int scrollOffset = 0;
+    private final SmoothScroll scroll = new SmoothScroll();
+    private boolean qtyBoxesSyncPending = false;
     private int directCount = 0;
     private int craftableCount = 0;
     private int unavailableCount = 0;
@@ -293,7 +295,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     @Override
     protected void refreshWidgets() {
         super.refreshWidgets();
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .scroll(this::wheel)
                 .addTo(this);
@@ -306,11 +308,53 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 SEARCH_W - 8,
                 48,
                 Component.literal("搜索材料"));
-        this.searchBox.setTextColor(pal.ink());
+        this.searchBox.setTextColor(SlateUi.INK);
         HostControls.setValueQuietly(this.searchBox, query, this::onSearchChanged);
         this.addRenderableWidget(this.searchBox);
         this.rowQtyBoxes.clear();
         syncRowQtyBoxes();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (qtyBoxesSyncPending) {
+            qtyBoxesSyncPending = false;
+            syncRowQtyBoxes();
+        }
+    }
+
+    /** 仅更新已挂载输入框的坐标与可见性，不增删控件树，供平滑滚动逐帧跟随。 */
+    private void updateMountedQtyBoxPositions() {
+        if (rowQtyBoxes.isEmpty()) {
+            return;
+        }
+        Map<MaterialRow, Integer> targetBoxY = new LinkedHashMap<>();
+        for (VisibleSlot slot : computeVisibleSlots()) {
+            DisplayEntry entry = slot.entry();
+            if (entry.isMissingSummary() || entry.isTreeNode() || entry.row() == null || entry.row().kind == RowKind.UNAVAILABLE) {
+                continue;
+            }
+            if (slot.relY() < LIST_Y || slot.relY() + slot.height() > LIST_Y + LIST_H) {
+                continue;
+            }
+            targetBoxY.put(entry.row(), panelY + slot.relY() + 10);
+        }
+        for (Map.Entry<MaterialRow, EditBox> e : rowQtyBoxes.entrySet()) {
+            EditBox box = e.getValue();
+            Integer nextY = targetBoxY.get(e.getKey());
+            if (nextY != null) {
+                if (box.getY() != nextY) {
+                    box.setY(nextY);
+                }
+                box.setVisible(true);
+                box.active = true;
+            } else {
+                box.setVisible(false);
+                box.active = false;
+                box.setFocused(false);
+            }
+        }
     }
 
     private void syncRowQtyBoxes() {
@@ -319,6 +363,9 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         for (VisibleSlot slot : visible) {
             DisplayEntry entry = slot.entry();
             if (entry.isMissingSummary() || entry.isTreeNode() || entry.row() == null || entry.row().kind == RowKind.UNAVAILABLE) {
+                continue;
+            }
+            if (slot.relY() < LIST_Y || slot.relY() + slot.height() > LIST_Y + LIST_H) {
                 continue;
             }
             targetBoxY.put(entry.row(), panelY + slot.relY() + 10);
@@ -345,6 +392,8 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 if (existing.getY() != boxY) {
                     existing.setY(boxY);
                 }
+                existing.setVisible(true);
+                existing.active = true;
             } else {
                 EditBox box = HostControls.editBox(
                         panelX + LIST_X + QTY_BOX_REL_X + 3,
@@ -352,7 +401,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                         QTY_BOX_W - 6,
                         6,
                         "1");
-                box.setTextColor(pal.ink());
+                box.setTextColor(SlateUi.INK);
                 attachRowQtyResponder(box, row);
                 this.addRenderableWidget(box);
                 rowQtyBoxes.put(row, box);
@@ -753,8 +802,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 }
             }
         }
-        int maxScroll = maxScrollOffset();
-        scrollOffset = Math.max(0, Math.min(scrollOffset, maxScroll));
+        scroll.clamp(maxScrollOffset());
         this.unpricedProbeCount = collectPriceProbeTargets(true).size();
         this.totalProbeCount = collectPriceProbeTargets(false).size();
     }
@@ -777,48 +825,46 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         }
     }
 
+    private int totalDisplayHeight() {
+        int h = 0;
+        for (DisplayEntry entry : displayEntries) {
+            h += entry.height();
+        }
+        return h;
+    }
+
     private int maxScrollOffset() {
-        if (displayEntries.isEmpty()) {
-            return 0;
-        }
-        int used = 0;
-        int start = displayEntries.size();
-        for (int i = displayEntries.size() - 1; i >= 0; i--) {
-            int h = displayEntries.get(i).height();
-            if (used + h > LIST_H) {
-                break;
-            }
-            used += h;
-            start = i;
-        }
-        return Math.min(start, displayEntries.size() - 1);
+        return Math.max(0, totalDisplayHeight() - LIST_H);
     }
 
     private List<VisibleSlot> computeVisibleSlots() {
         List<VisibleSlot> slots = new ArrayList<>();
-        int curY = 0;
-        for (int i = scrollOffset; i < displayEntries.size(); i++) {
+        int curY = LIST_Y - scroll.intValue();
+        for (int i = 0; i < displayEntries.size(); i++) {
             DisplayEntry entry = displayEntries.get(i);
             int h = entry.height();
-            if (curY + h > LIST_H) {
-                break;
+            if (curY + h > LIST_Y && curY < LIST_Y + LIST_H) {
+                slots.add(new VisibleSlot(i, entry, curY, h));
             }
-            slots.add(new VisibleSlot(i, entry, LIST_Y + curY, h));
             curY += h;
         }
         return slots;
     }
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
-        EfCanvas.fill(ctx, 0, 0, this.width, this.height, VEIL);
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+        int prevScroll = scroll.intValue();
+        scroll.update(maxScrollOffset(), true);
+        if (scroll.intValue() != prevScroll) {
+            updateMountedQtyBoxPositions();
+            qtyBoxesSyncPending = true;
+        }
+        SlateUi.backdrop(ctx, this.width, this.height, VEIL);
         int px = panelX;
         int py = panelY;
-        EfCanvas.cutFill(ctx, px, py, PANEL_W, PANEL_H, pal.paper(), pal.cutPanel(), EfCanvas.Corner.BR);
-        EfCanvas.fill(ctx, px, py, PANEL_W, 1, pal.rule());
-        EfCanvas.fill(ctx, px, py + PANEL_H - 1, PANEL_W, 1, pal.rule());
+        SlateUi.window(ctx, px, py, PANEL_W, PANEL_H);
+        SlateUi.headerBar(ctx, px, py, PANEL_W, 24);
+        SlateUi.headerTitle(ctx, px, py, 24, "投影缺失材料 · 商店补购", SlateUi.ACCENT);
 
-        String titleStr = "投影缺失材料 · 商店补购";
-        EfCanvas.text(ctx, titleStr, px + 10, py + 10, pal.ink());
         String summary = "直售 "
                 + directCount
                 + " · 可合成 "
@@ -828,11 +874,11 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 + (totalDeductedFromDumpChest > 0 ? " · 卸货箱 " + totalDeductedFromDumpChest : "")
                 + " | "
                 + serverKey;
-        EfCanvas.text(ctx, summary, px + PANEL_W - 10 - EfCanvas.textWidth(summary), py + 10, pal.ink2());
+        SlateUi.textRight(ctx, summary, px + PANEL_W - 10, py + 8, SlateUi.INK2);
 
         int relX = mouseX - px;
         int relY = mouseY - py;
-        // 面板上方外部快捷按钮条（模仿 QuickButton，减轻面板内部拥挤）
+        // 面板上方外部快捷按钮条
         boolean shulkerOn = ShopHelperModule.INSTANCE != null && ShopHelperModule.INSTANCE.autoPackShulker.get();
         String shulkerTxt = shulkerOn
                 ? "潜影盒:开 空" + emptyShulkerCount + "/需" + selectedBoxesNeeded
@@ -853,22 +899,17 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 ctx, px + SCAN_BTN_X, py + TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H, "扫描商店", false,
                 inside(relX, relY, SCAN_BTN_X, TOP_BAR_Y, SCAN_BTN_W, TOP_BAR_H));
 
-        EfCanvas.cutFill(
-                ctx,
-                px + SEARCH_X,
-                py + TOOLBAR_Y,
-                SEARCH_W,
-                TOOL_H,
-                pal.panel(),
-                pal.cut(),
-                EfCanvas.Corner.BR);
+        SlateUi.searchBox(
+                ctx, px + SEARCH_X, py + TOOLBAR_Y, SEARCH_W, TOOL_H,
+                searchBox != null && searchBox.isFocused(),
+                inside(relX, relY, SEARCH_X, TOOLBAR_Y, SEARCH_W, TOOL_H));
         paintToolbarButton(
                 ctx, px + SEL_ALL_X, py + TOOLBAR_Y, SEL_BTN_W, TOOL_H, "全选", false,
                 inside(relX, relY, SEL_ALL_X, TOOLBAR_Y, SEL_BTN_W, TOOL_H));
         paintToolbarButton(
                 ctx, px + SEL_NONE_X, py + TOOLBAR_Y, SEL_BTN_W + 4, TOOL_H, "全不选", false,
                 inside(relX, relY, SEL_NONE_X, TOOLBAR_Y, SEL_BTN_W + 4, TOOL_H));
-        paintToolbarButton(
+        SlateUi.tab(
                 ctx, px + MISSING_BTN_X, py + TOOLBAR_Y, MISSING_BTN_W, TOOL_H, "仅缺失", onlyMissingMaterials,
                 inside(relX, relY, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H));
 
@@ -878,7 +919,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     }
 
     private void paintList(VDrawContext ctx, int px, int py, int relX, int relY) {
-        EfCanvas.fill(ctx, px + LIST_X, py + LIST_Y, LIST_W, LIST_H, pal.panel());
+        SlateUi.card(ctx, px + LIST_X, py + LIST_Y, LIST_W, LIST_H);
         if (onlyMissingMaterials ? filteredMissingSummaries.isEmpty() : filteredRows.isEmpty()) {
             String msg;
             if (onlyMissingMaterials) {
@@ -892,16 +933,19 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             } else {
                 msg = "没有符合筛选条件的缺失材料";
             }
-            List<String> wrapped = EfCanvas.wrap(msg, LIST_W - 40);
+            List<String> wrapped = SlateUi.wrap(msg, LIST_W - 40);
             int ty = py + LIST_Y + Math.max(20, (LIST_H - wrapped.size() * 12) / 2);
             for (String line : wrapped) {
-                EfCanvas.text(ctx, line, px + LIST_X + (LIST_W - EfCanvas.textWidth(line)) / 2, ty, pal.ink2());
+                SlateUi.textCenter(ctx, line, px + LIST_X + LIST_W / 2, ty, SlateUi.INK2);
                 ty += 12;
             }
             return;
         }
 
         List<VisibleSlot> visible = computeVisibleSlots();
+        boolean inList = inside(relX, relY, LIST_X, LIST_Y, LIST_W - 8, LIST_H);
+        ctx.enableScissor(px + LIST_X + 1, py + LIST_Y + 1, px + LIST_X + LIST_W - 1, py + LIST_Y + LIST_H - 1);
+        try {
         for (VisibleSlot slot : visible) {
             DisplayEntry entry = slot.entry();
             if (entry.isMissingSummary()) {
@@ -919,45 +963,28 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             int rx = px + LIST_X;
             int ry = py + slot.relY();
             int rowRelY = slot.relY();
-            boolean rowHover = inside(relX, relY, LIST_X, rowRelY, LIST_W - 8, ROW_H - 1);
-            int rowBg;
-            if (row.kind == RowKind.UNAVAILABLE) {
-                rowBg = 0xFF1A1A1D;
-            } else if (row.selected) {
-                rowBg = rowHover ? 0xFF283121 : 0xFF22291D;
-            } else {
-                rowBg = rowHover ? 0xFF2A2A2E : pal.chip();
-            }
-            EfCanvas.fill(ctx, rx + 1, ry + 1, LIST_W - 10, ROW_H - 2, rowBg);
+            boolean rowHover = inList && inside(relX, relY, LIST_X, rowRelY, LIST_W - 8, ROW_H - 1);
+            SlateUi.rowBg(ctx, rx + 2, ry + 1, LIST_W - 12, ROW_H - 2,
+                    row.kind != RowKind.UNAVAILABLE && row.selected, rowHover, slot.index() % 2 == 1);
 
-            // 复选框（商店中不存在的项禁用并置灰）
             int cx = rx + CHECK_REL_X;
             int cy = ry + (ROW_H - CHECK_SIZE) / 2;
-            if (row.kind == RowKind.UNAVAILABLE) {
-                EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, 0xFF2A2A2E);
-                EfCanvas.text(ctx, "×", cx + 3, cy + 2, 0xFF885555);
-            } else {
-                EfCanvas.fill(ctx, cx, cy, CHECK_SIZE, CHECK_SIZE, row.selected ? pal.signal() : 0xFF3A3A3A);
-                if (row.selected) {
-                    EfCanvas.text(ctx, "✓", cx + 2, cy + 2, pal.onSignal());
-                }
-            }
+            SlateUi.checkbox(ctx, cx, cy, CHECK_SIZE, row.kind != RowKind.UNAVAILABLE, row.selected);
 
             ctx.drawItem(row.sample, rx + 24, ry + 6, 0, 0);
             boolean hasTree = row.hasTree();
             int textMaxW = (row.kind == RowKind.UNAVAILABLE && !hasTree) ? 270 : (hasTree ? 178 : 198);
-            String title = trimToWidth(row.displayName, textMaxW);
             int titleColor = row.kind == RowKind.UNAVAILABLE
-                    ? (hasTree ? 0xFFC8B4AE : 0xFF8A8A8E)
-                    : (row.selected ? pal.ink() : pal.ink2());
-            EfCanvas.text(ctx, title, rx + 44, ry + 4, titleColor);
+                    ? (hasTree ? 0xFFC8B4AE : SlateUi.INK_DIM)
+                    : (row.selected ? SlateUi.INK : SlateUi.INK2);
+            SlateUi.marqueeText(ctx, row.displayName, rx + 44, ry + 4, textMaxW, titleColor);
 
             String sub;
-            int subColor = pal.ink2();
+            int subColor = SlateUi.INK2;
             String chestSuffix = row.chestExcludedAmount > 0 ? " · 箱有" + row.chestExcludedAmount : "";
             if (row.buyAmount <= 0 && row.chestExcludedAmount > 0) {
                 sub = "缺 " + row.shortage + " · 周围箱子已备齐 ×" + row.chestExcludedAmount;
-                subColor = 0xFF6AE89E;
+                subColor = SlateUi.OK;
             } else if (row.kind == RowKind.UNAVAILABLE && row.partialTree != null) {
                 int buyKinds = row.partialTree.buyableNeeds().size();
                 int reuseKinds = row.partialTree.reuseNeeds().size();
@@ -971,39 +998,39 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 } else {
                     sub = "缺 " + row.shortage + " · 含" + missKinds + "种不可购原料";
                 }
-                subColor = 0xFFD99A6C;
+                subColor = SlateUi.WARN;
             } else if (row.kind == RowKind.CRAFT_FROM_RAW && hasTree && row.craftPlan != null) {
                 int rawKinds = row.craftPlan.rawNeeds().size();
                 int reuseKinds = row.craftPlan.reuseNeeds().size();
                 if (rawKinds == 0 && reuseKinds > 0) {
                     sub = "缺 " + row.shortage + " · 复用 " + reuseKinds + " 种库存材料" + chestSuffix;
-                    subColor = 0xFF6AE89E;
+                    subColor = SlateUi.OK;
                 } else if (reuseKinds > 0) {
                     sub = "缺 " + row.shortage + " · 复用" + reuseKinds + "+买" + rawKinds + "种" + chestSuffix;
-                    subColor = 0xFF66D4E8;
+                    subColor = SlateUi.ACCENT;
                 } else {
                     sub = "缺 " + row.shortage + " · 原料 " + rawKinds + " 种" + chestSuffix;
-                    subColor = 0xFF66D4E8;
+                    subColor = SlateUi.ACCENT;
                 }
             } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan == null) {
                 sub = "库存复用材料已被上方勾选项占用" + chestSuffix;
-                subColor = 0xFFE8A866;
+                subColor = SlateUi.WARN;
             } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan != null) {
                 sub = "缺 " + row.shortage + " · 潜影盒取出 " + row.craftPlan.expectedProduced() + " 个" + chestSuffix;
-                subColor = 0xFF6AE89E;
+                subColor = SlateUi.OK;
             } else if (row.kind == RowKind.DIRECT_SHOP && row.shulkerReuseAmount > 0) {
                 int netBuy = row.netDirectBuyAmount();
                 sub = netBuy == 0
                         ? "缺 " + row.shortage + " · 潜影盒已有 ×" + row.shulkerReuseAmount + chestSuffix
                         : "缺 " + row.shortage + " · 取盒" + row.shulkerReuseAmount + "+买" + netBuy + chestSuffix;
-                subColor = netBuy == 0 ? 0xFF6AE89E : 0xFF8CD6E8;
+                subColor = netBuy == 0 ? SlateUi.OK : SlateUi.ACCENT;
             } else if (row.chestExcludedAmount > 0) {
                 sub = "缺 " + row.shortage + " 个 · 箱有" + row.chestExcludedAmount + " 仍需买" + row.buyAmount;
-                subColor = 0xFF8CD6E8;
+                subColor = SlateUi.ACCENT;
             } else {
                 sub = "缺 " + row.shortage + " 个 · 已有 " + row.available + " 个";
             }
-            EfCanvas.text(ctx, trimToWidth(sub, textMaxW), rx + 44, ry + 16, subColor);
+            SlateUi.marqueeText(ctx, sub, rx + 44, ry + 16, textMaxW, subColor);
 
             if (row.kind == RowKind.UNAVAILABLE) {
                 if (hasTree && row.partialTree != null) {
@@ -1017,7 +1044,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                             row.treeExpanded,
                             inside(relX, relY, LIST_X + EXPAND_REL_X, rowRelY + 6, EXPAND_BTN_W, 16));
                     String topTag = "可合成 · 缺上游";
-                    EfCanvas.text(ctx, topTag, rx + LIST_W - 14 - EfCanvas.textWidth(topTag), ry + 4, 0xFFE88A66);
+                    SlateUi.textRight(ctx, topTag, rx + LIST_W - 14, ry + 4, SlateUi.WARN);
                     boolean hasBuy = !row.partialTree.buyableNeeds().isEmpty();
                     String bottomTag;
                     int bottomColor;
@@ -1026,29 +1053,22 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                             bottomTag = "可购 $"
                                     + ShopItemMatcher.formatPrice(row.partialTree.knownCost())
                                     + (row.partialTree.hasUnknownPrice() ? "+" : "");
-                            bottomColor = 0xFF8BE03C;
+                            bottomColor = SlateUi.OK;
                         } else {
                             bottomTag = "可购原料待查价";
-                            bottomColor = pal.ink2();
+                            bottomColor = SlateUi.INK2;
                         }
                     } else if (!row.partialTree.reuseNeeds().isEmpty()) {
                         bottomTag = "含库存复用";
-                        bottomColor = 0xFF6AE89E;
+                        bottomColor = SlateUi.OK;
                     } else {
                         bottomTag = "原料均无售";
-                        bottomColor = 0xFFD46A6A;
+                        bottomColor = SlateUi.ERR;
                     }
-                    EfCanvas.text(
-                            ctx, bottomTag, rx + LIST_W - 14 - EfCanvas.textWidth(bottomTag), ry + 16, bottomColor);
+                    SlateUi.textRight(ctx, bottomTag, rx + LIST_W - 14, ry + 16, bottomColor);
                     continue;
                 }
-                String missingTag = "商店中不存在";
-                EfCanvas.text(
-                        ctx,
-                        missingTag,
-                        rx + LIST_W - 16 - EfCanvas.textWidth(missingTag),
-                        ry + 10,
-                        0xFFD46A6A);
+                SlateUi.textRight(ctx, "商店中不存在", rx + LIST_W - 16, ry + 10, SlateUi.ERR);
                 continue;
             }
 
@@ -1066,7 +1086,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             paintToolbarButton(
                     ctx, rx + MINUS_REL_X, ry + 6, STEP_BTN_W, 16, "-", false,
                     inside(relX, relY, LIST_X + MINUS_REL_X, rowRelY + 6, STEP_BTN_W, 16));
-            EfCanvas.fill(ctx, rx + QTY_BOX_REL_X, ry + 6, QTY_BOX_W, 16, 0xFF151518);
+            SlateUi.insetBox(ctx, rx + QTY_BOX_REL_X, ry + 6, QTY_BOX_W, 16, SlateUi.BORDER);
             paintToolbarButton(
                     ctx, rx + PLUS_REL_X, ry + 6, STEP_BTN_W, 16, "+", false,
                     inside(relX, relY, LIST_X + PLUS_REL_X, rowRelY + 6, STEP_BTN_W, 16));
@@ -1075,25 +1095,20 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                     inside(relX, relY, LIST_X + PLUS64_REL_X, rowRelY + 6, STEP64_BTN_W, 16));
 
             if (row.buyAmount <= 0 && row.chestExcludedAmount > 0) {
-                String tag = "箱内已备齐";
-                String zero = "$0";
-                EfCanvas.text(ctx, tag, rx + LIST_W - 14 - EfCanvas.textWidth(tag), ry + 4, 0xFF6AE89E);
-                EfCanvas.text(ctx, zero, rx + LIST_W - 14 - EfCanvas.textWidth(zero), ry + 16, 0xFF8BE03C);
+                SlateUi.textRight(ctx, "箱内已备齐", rx + LIST_W - 14, ry + 4, SlateUi.OK);
+                SlateUi.textRight(ctx, "$0", rx + LIST_W - 14, ry + 16, SlateUi.OK);
             } else if (row.kind == RowKind.DIRECT_SHOP && row.cached != null) {
                 int netBuy = row.netDirectBuyAmount();
                 if (netBuy == 0) {
-                    String tag = "取潜影盒";
-                    String zero = "$0";
-                    EfCanvas.text(ctx, tag, rx + LIST_W - 14 - EfCanvas.textWidth(tag), ry + 4, 0xFF6AE89E);
-                    EfCanvas.text(ctx, zero, rx + LIST_W - 14 - EfCanvas.textWidth(zero), ry + 16, 0xFF8BE03C);
+                    SlateUi.textRight(ctx, "取潜影盒", rx + LIST_W - 14, ry + 4, SlateUi.OK);
+                    SlateUi.textRight(ctx, "$0", rx + LIST_W - 14, ry + 16, SlateUi.OK);
                 } else if (row.cached.buyPrice >= 0.0D) {
                     String unitStr = "$" + ShopItemMatcher.formatPrice(row.cached.buyPrice) + "/个";
                     String subTotalStr = "$" + ShopItemMatcher.formatPrice(row.cached.buyPrice * netBuy);
-                    EfCanvas.text(ctx, unitStr, rx + LIST_W - 14 - EfCanvas.textWidth(unitStr), ry + 4, 0xFFCCC078);
-                    EfCanvas.text(ctx, subTotalStr, rx + LIST_W - 14 - EfCanvas.textWidth(subTotalStr), ry + 16, 0xFF8BE03C);
+                    SlateUi.textRight(ctx, unitStr, rx + LIST_W - 14, ry + 4, SlateUi.WARN);
+                    SlateUi.textRight(ctx, subTotalStr, rx + LIST_W - 14, ry + 16, SlateUi.OK);
                 } else {
-                    String unknownStr = "待查价";
-                    EfCanvas.text(ctx, unknownStr, rx + LIST_W - 14 - EfCanvas.textWidth(unknownStr), ry + 10, pal.ink2());
+                    SlateUi.textRight(ctx, "待查价", rx + LIST_W - 14, ry + 10, SlateUi.INK2);
                 }
             } else if (row.kind == RowKind.CRAFT_FROM_RAW && row.craftPlan != null) {
                 boolean hasBuy = !row.craftPlan.rawNeeds().isEmpty();
@@ -1101,28 +1116,26 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 String tag = hasBuy
                         ? (hasReuse ? "复用+买料" : "买料合成")
                         : (row.craftPlan.steps().isEmpty() ? "取潜影盒" : "复用合成");
-                int tagColor = hasBuy ? 0xFF66D4E8 : 0xFF6AE89E;
-                EfCanvas.text(ctx, tag, rx + LIST_W - 14 - EfCanvas.textWidth(tag), ry + 4, tagColor);
+                int tagColor = hasBuy ? SlateUi.ACCENT : SlateUi.OK;
+                SlateUi.textRight(ctx, tag, rx + LIST_W - 14, ry + 4, tagColor);
                 String costTxt = !hasBuy
                         ? "$0"
                         : (row.craftPlan.knownCost() > 0.0D || !row.craftPlan.hasUnknownPrice()
                                 ? "$" + ShopItemMatcher.formatPrice(row.craftPlan.knownCost())
                                         + (row.craftPlan.hasUnknownPrice() ? "+" : "")
                                 : "原料待查价");
-                EfCanvas.text(ctx, costTxt, rx + LIST_W - 14 - EfCanvas.textWidth(costTxt), ry + 16, 0xFF8BE03C);
+                SlateUi.textRight(ctx, costTxt, rx + LIST_W - 14, ry + 16, SlateUi.OK);
             } else if (row.kind == RowKind.CRAFT_FROM_RAW) {
-                String tag = "材料已占用";
-                EfCanvas.text(ctx, tag, rx + LIST_W - 14 - EfCanvas.textWidth(tag), ry + 10, 0xFFE8A866);
+                SlateUi.textRight(ctx, "材料已占用", rx + LIST_W - 14, ry + 10, SlateUi.WARN);
             }
         }
+        } finally {
+            ctx.disableScissor();
+        }
 
-        int maxScroll = maxScrollOffset();
-        if (maxScroll > 0 && !visible.isEmpty()) {
-            int trackX = px + LIST_X + LIST_W - 6;
-            EfCanvas.fill(ctx, trackX, py + LIST_Y + 2, 4, LIST_H - 4, 0x40FFFFFF);
-            int thumbH = Math.max(16, (LIST_H - 4) * visible.size() / Math.max(1, displayEntries.size()));
-            int thumbY = py + LIST_Y + 2 + ((LIST_H - 4 - thumbH) * scrollOffset / Math.max(1, maxScroll));
-            EfCanvas.fill(ctx, trackX, thumbY, 4, thumbH, pal.signal());
+        if (!visible.isEmpty()) {
+            SlateUi.scrollbar(ctx, px + LIST_X + LIST_W - 5, py + LIST_Y + 4, LIST_H - 8,
+                    scroll.intValue(), totalDisplayHeight(), LIST_H);
         }
     }
 
@@ -1131,7 +1144,8 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         if (summary == null) {
             return;
         }
-        boolean hover = inside(relX, relY, LIST_X, slot.relY(), LIST_W - 8, ROW_H - 1);
+        boolean hover = inside(relX, relY, LIST_X, LIST_Y, LIST_W - 8, LIST_H)
+                && inside(relX, relY, LIST_X, slot.relY(), LIST_W - 8, ROW_H - 1);
         LitematicaMaterialListUi.paintMissingSummaryRow(
                 ctx,
                 px + LIST_X,
@@ -1154,32 +1168,35 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         int rx = px + LIST_X;
         int ry = py + slot.relY();
         int rowRelY = slot.relY();
-        boolean hover = inside(relX, relY, LIST_X + 18, rowRelY, LIST_W - 26, TREE_ROW_H - 1);
+        boolean hover = inside(relX, relY, LIST_X, LIST_Y, LIST_W - 8, LIST_H)
+                && inside(relX, relY, LIST_X + 18, rowRelY, LIST_W - 26, TREE_ROW_H - 1);
 
         boolean isUnavailableOwner = owner.kind == RowKind.UNAVAILABLE;
         boolean bright = owner.selected || isUnavailableOwner;
         int bg;
         if (isUnavailableOwner) {
             bg = node.unavailable()
-                    ? (hover ? 0xFF281D1E : 0xFF1F1718)
-                    : (hover ? 0xFF1F2723 : 0xFF181E1C);
+                    ? (hover ? 0x32FB7185 : 0x1CFB7185)
+                    : (hover ? 0x244ADE80 : 0x144ADE80);
         } else {
             bg = owner.selected
-                    ? (hover ? 0xFF212B2E : 0xFF192023)
-                    : (hover ? 0xFF232327 : 0xFF1A1A1D);
+                    ? (hover ? 0x2A818CF8 : 0x16818CF8)
+                    : (hover ? SlateUi.ROW_HOVER : 0x06FFFFFF);
         }
-        EfCanvas.fill(ctx, rx + 18, ry, LIST_W - 27, TREE_ROW_H - 1, bg);
         int barColor;
         if (node.unavailable()) {
-            barColor = node.children().isEmpty() ? 0xFFB85454 : 0xFFC28A4E;
+            barColor = node.children().isEmpty() ? SlateUi.ERR : SlateUi.WARN;
         } else if (isUnavailableOwner) {
-            barColor = 0xFF4F9A6E;
+            barColor = SlateUi.OK;
         } else {
-            barColor = owner.selected ? 0xFF428EA1 : 0xFF44484D;
+            barColor = owner.selected ? SlateUi.ACCENT : SlateUi.INK_DIM;
         }
-        EfCanvas.fill(ctx, rx + 18, ry, 2, TREE_ROW_H - 1, barColor);
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillRoundedRect(rx + 18.0F, ry, LIST_W - 28.0F, TREE_ROW_H - 1.0F, 2.5F, bg);
+            hud.fillRect(rx + 18.0F, ry + 1.0F, 2.0F, TREE_ROW_H - 3.0F, barColor);
+        }
 
-        int lineColor = isUnavailableOwner ? 0xFF6B5A5C : (owner.selected ? 0xFF4C8090 : 0xFF55595E);
+        int lineColor = isUnavailableOwner ? 0x55FB7185 : (owner.selected ? 0x66818CF8 : 0x33FFFFFF);
         int iconX = LitematicaMaterialListUi.paintTreeGuides(
                 ctx,
                 rx + 24,
@@ -1204,30 +1221,30 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             } else {
                 rightTag = "复用 · 背包×" + node.reusedLooseCount();
             }
-            rightColor = bright ? 0xFF6AE89E : 0xFF568B6E;
+            rightColor = bright ? SlateUi.OK : SlateUi.INK2;
         } else if (node.unavailable()) {
             if (node.children().isEmpty()) {
                 rightTag = reused > 0 ? "不可购买(缺" + remainingAcq + ")" : "不可购买";
-                rightColor = 0xFFD46A6A;
+                rightColor = SlateUi.ERR;
             } else {
                 rightTag = "缺上游原料";
-                rightColor = 0xFFE8A866;
+                rightColor = SlateUi.WARN;
             }
         } else if (node.fromShop()) {
             String buyPrefix = reused > 0 ? "直购×" + remainingAcq : (isUnavailableOwner ? "可购" : "直购");
             if (node.cached() != null && node.cached().buyPrice >= 0.0D) {
                 rightTag = buyPrefix + " · $" + ShopItemMatcher.formatPrice(node.knownCost());
-                rightColor = bright ? 0xFF8BE03C : 0xFF6A9450;
+                rightColor = bright ? SlateUi.OK : SlateUi.INK2;
             } else {
                 rightTag = buyPrefix + " · 待查价";
-                rightColor = pal.ink2();
+                rightColor = SlateUi.INK2;
             }
         } else {
             rightTag = reused > 0 ? "复用+合成" : "中间合成";
-            rightColor = bright ? 0xFF66D4E8 : 0xFF568B96;
+            rightColor = bright ? SlateUi.ACCENT : SlateUi.INK2;
         }
 
-        int rightW = EfCanvas.textWidth(rightTag);
+        int rightW = SlateUi.textWidth(rightTag);
         int textX = iconX + 20;
         int maxLabelW = Math.max(40, (rx + LIST_W - 22 - rightW) - textX);
         String namePart = nodeLabel(node) + " ×" + node.requiredCount();
@@ -1238,19 +1255,20 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         }
         int labelColor;
         if (node.unavailable()) {
-            labelColor = node.children().isEmpty() ? 0xFFE69A9A : 0xFFE8C89E;
+            labelColor = node.children().isEmpty() ? 0xFFFCA5A5 : 0xFFFDE68A;
         } else if (reused > 0 && remainingAcq == 0) {
-            labelColor = bright ? 0xFFCDEEE0 : pal.ink2();
+            labelColor = bright ? 0xFFBBF7D0 : SlateUi.INK2;
         } else if (node.fromShop()) {
-            labelColor = bright ? pal.ink() : pal.ink2();
+            labelColor = bright ? SlateUi.INK : SlateUi.INK2;
         } else {
-            labelColor = bright ? 0xFFCDE7EE : pal.ink2();
+            labelColor = bright ? 0xFFE0E7FF : SlateUi.INK2;
         }
-        EfCanvas.text(ctx, trimToWidth(namePart, maxLabelW), textX, ry + 6, labelColor);
-        EfCanvas.text(ctx, rightTag, rx + LIST_W - 14 - rightW, ry + 6, rightColor);
+        SlateUi.marqueeText(ctx, namePart, textX, ry + 6, maxLabelW, labelColor);
+        SlateUi.textRight(ctx, rightTag, rx + LIST_W - 14, ry + 6, rightColor);
     }
 
     private void paintFooter(VDrawContext ctx, int px, int py, int relX, int relY) {
+        SlateUi.divider(ctx, px + 1, py + FOOTER_Y - 5, PANEL_W - 2);
         int selectedDirect = 0;
         int selectedCraft = 0;
         int selectedCount = 0;
@@ -1310,19 +1328,12 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                     + ShopItemMatcher.formatPrice(estCost)
                     + (hasUnknownPrice ? "+" : "");
         }
-        EfCanvas.text(ctx, trimToWidth(stats, EXPORT_X - 16), px + 10, py + FOOTER_Y + 6, pal.ink());
+        SlateUi.text(ctx, SlateUi.ellipsis(stats, EXPORT_X - 16), px + 10, py + FOOTER_Y + 6, SlateUi.INK2);
 
         boolean hasExportable = hasExportableUnavailable();
         boolean exportHot = hasExportable && inside(relX, relY, EXPORT_X, FOOTER_Y, EXPORT_W, FOOTER_H);
-        int exportBg = !hasExportable ? 0xFF333336 : (exportHot ? 0xFF38383C : pal.chip());
-        EfCanvas.cutFill(ctx, px + EXPORT_X, py + FOOTER_Y, EXPORT_W, FOOTER_H, exportBg, pal.cut(), EfCanvas.Corner.BR);
-        String exportTxt = "导出MD";
-        EfCanvas.text(
-                ctx,
-                exportTxt,
-                px + EXPORT_X + (EXPORT_W - EfCanvas.textWidth(exportTxt)) / 2,
-                py + FOOTER_Y + 7,
-                hasExportable ? pal.ink() : 0xFF6A6A6E);
+        SlateUi.button(ctx, px + EXPORT_X, py + FOOTER_Y, EXPORT_W, FOOTER_H,
+                "导出MD", SlateUi.Tone.SECONDARY, exportHot, hasExportable);
 
         paintToolbarButton(
                 ctx, px + BACK_X, py + FOOTER_Y, BACK_W, FOOTER_H, "返回", false,
@@ -1330,15 +1341,8 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
 
         boolean buyHot = inside(relX, relY, BUY_X, FOOTER_Y, BUY_W, FOOTER_H);
         boolean canBuy = (selectedDirect + selectedCraft) > 0;
-        int buyBg = !canBuy ? 0xFF333336 : (buyHot ? 0xFF8BE03C : 0xFF4F8E24);
-        EfCanvas.cutFill(ctx, px + BUY_X, py + FOOTER_Y, BUY_W, FOOTER_H, buyBg, pal.cut(), EfCanvas.Corner.BR);
-        String buyTxt = "开始购买";
-        EfCanvas.text(
-                ctx,
-                buyTxt,
-                px + BUY_X + (BUY_W - EfCanvas.textWidth(buyTxt)) / 2,
-                py + FOOTER_Y + 7,
-                !canBuy ? pal.ink2() : (buyHot ? pal.onSignal() : 0xFFFFFFFF));
+        SlateUi.button(ctx, px + BUY_X, py + FOOTER_Y, BUY_W, FOOTER_H,
+                "开始购买", SlateUi.Tone.PRIMARY, buyHot, canBuy);
     }
 
     private void paintTooltip(VDrawContext ctx, int mouseX, int mouseY, int relX, int relY) {
@@ -1450,6 +1454,9 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 lines.add(Component.literal("§7当前筛选列表暂无可查价的商店材料"));
             }
             ctx.drawTooltip(lines, Optional.empty(), mouseX, mouseY);
+            return;
+        }
+        if (!inside(relX, relY, LIST_X, LIST_Y, LIST_W - 8, LIST_H)) {
             return;
         }
         List<VisibleSlot> visible = computeVisibleSlots();
@@ -1632,21 +1639,15 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
 
     private void paintToolbarButton(
             VDrawContext ctx, int x, int y, int w, int h, String label, boolean active, boolean hovered) {
-        int bg = active
-                ? (hovered ? pal.signal() : 0xFF3B4A27)
-                : (hovered ? 0xFF38383C : pal.chip());
-        EfCanvas.cutFill(ctx, x, y, w, h, bg, pal.cut(), EfCanvas.Corner.BR);
-        int fg = active ? (hovered ? pal.onSignal() : pal.signal()) : pal.ink();
-        String drawn = trimToWidth(label, Math.max(8, w - 4));
-        EfCanvas.text(ctx, drawn, x + (w - EfCanvas.textWidth(drawn)) / 2, y + (h - 8) / 2, fg);
+        SlateUi.button(ctx, x, y, w, h, label, active ? SlateUi.Tone.ACCENT : SlateUi.Tone.SECONDARY, hovered, true);
     }
 
     private void paintQuickButton(
             VDrawContext ctx, int x, int y, int w, int h, String label, boolean active, boolean hovered) {
-        EfCanvas.quickButton(ctx, pal, x, y, w, h, label, active, hovered);
+        SlateUi.quickButton(ctx, x, y, w, h, label, active, hovered);
     }
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         if (button != 0) {
             return false;
         }
@@ -1713,7 +1714,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         }
         if (inside(rx, ry, MISSING_BTN_X, TOOLBAR_Y, MISSING_BTN_W, TOOL_H)) {
             onlyMissingMaterials = !onlyMissingMaterials;
-            scrollOffset = 0;
+            scroll.reset();
             rebuildDisplayEntries();
             syncRowQtyBoxes();
             return true;
@@ -1732,6 +1733,9 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             return true;
         }
 
+        if (!inside(rx, ry, LIST_X, LIST_Y, LIST_W - 8, LIST_H)) {
+            return false;
+        }
         List<VisibleSlot> visible = computeVisibleSlots();
         for (VisibleSlot slot : visible) {
             int rowRelY = slot.relY();
@@ -1992,18 +1996,15 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
                 directRequests, craftOrders, directExtracts, this.baseStock.copy(), prepPlan);
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         int maxScroll = maxScrollOffset();
         if (maxScroll <= 0 || amount == 0.0D) {
             return false;
         }
-        int next = Math.max(0, Math.min(maxScroll, scrollOffset + (amount > 0.0D ? -1 : 1)));
-        if (next != scrollOffset) {
-            scrollOffset = next;
-            syncRowQtyBoxes();
-            return true;
-        }
-        return false;
+        double delta = amount > 0.0D ? -36.0D : 36.0D;
+        scroll.scrollBy(delta, maxScroll);
+        qtyBoxesSyncPending = true;
+        return true;
     }
 
     private static String nodeLabel(ShopRecipePlanner.PlanNode node) {
@@ -2028,14 +2029,10 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     }
 
     private static boolean inside(int x, int y, int rx, int ry, int rw, int rh) {
-        return EfCanvas.inside(x, y, rx, ry, rw, rh);
+        return SlateUi.inside(x, y, rx, ry, rw, rh);
     }
 
     private static int parsePositiveInt(String text, int fallback) {
         return LitematicaMaterialListUi.parseNonNegativeInt(text, fallback);
-    }
-
-    private static String trimToWidth(String text, int maxWidth) {
-        return EfCanvas.ellipsis(text, maxWidth);
     }
 }

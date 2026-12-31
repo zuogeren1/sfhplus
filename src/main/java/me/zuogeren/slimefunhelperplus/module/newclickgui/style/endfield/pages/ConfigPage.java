@@ -57,6 +57,7 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.RecordFieldOps;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.ValueCodec;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EfCanvas;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldColorPalette;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldTabBar;
@@ -64,8 +65,8 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Endfield
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.FieldEditor;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
-import me.zuogeren.slimefunhelperplus.ui.EfCanvas;
-import me.zuogeren.slimefunhelperplus.ui.EfWidget;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
+import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
@@ -125,8 +126,8 @@ public class ConfigPage extends GenericScreen {
     private boolean allSelected = true;
     private Config selected;
     private String query = "";
-    private int railScroll;
-    private int itemScroll;
+    private final SmoothScroll railScroll = new SmoothScroll();
+    private final SmoothScroll itemScroll = new SmoothScroll();
 
     /** 搜索结果的缓存：拼音转换不便宜，同一个词每帧对全表重算会拖慢界面。 */
     private boolean shownAll;
@@ -145,7 +146,7 @@ public class ConfigPage extends GenericScreen {
 
     /** 下拉盖住的是记录里的第几格；不是记录型时为 -1。 */
     private int dropdownPart = -1;
-    private int dropScroll;
+    private final SmoothScroll dropScroll = new SmoothScroll();
 
     /** 打开中的调色盘浮层（WrapColor / WrapRGBA / 可选 TextColor 共用）。 */
     private final EndfieldColorPalette palettePanel = new EndfieldColorPalette();
@@ -215,13 +216,13 @@ public class ConfigPage extends GenericScreen {
         super.init0();
         this.x = 0;
         this.y = 0;
-        this.railScroll = 0;
-        this.itemScroll = 0;
+        this.railScroll.reset();
+        this.itemScroll.reset();
         // 行要按新尺寸重排：贴行的输入框与下拉都按旧坐标算，先收起来（文本顺手提交）
         editor.close();
         dropdownKey = null;
         dropdownPart = -1;
-        dropScroll = 0;
+        dropScroll.reset();
         palettePanel.close();
         this.roots.clear();
         this.itemCache.clear();
@@ -252,7 +253,7 @@ public class ConfigPage extends GenericScreen {
         barH = tabBar.measure(winW, light());
         railW = Math.max(96, Math.min(160, winW / 4));
 
-        EfWidget.of(0, 0, this.width, this.height, this::paint)
+        UiWidget.of(0, 0, this.width, this.height, this::paint)
                 .click(this::click)
                 .scroll(this::wheel)
                 .keys(this::captureKey)
@@ -269,7 +270,7 @@ public class ConfigPage extends GenericScreen {
                 "搜索配置项");
         HostControls.setValueQuietly(box, query, text -> {
             query = text;
-            itemScroll = 0;
+            itemScroll.reset();
         });
         this.searchBox = box;
         this.addRenderableWidget(box);
@@ -896,7 +897,8 @@ public class ConfigPage extends GenericScreen {
     private void buildLines() {
         lines.clear();
         List<Item> shown = shown();
-        int y = listTop() - itemScroll;
+        int scrollPx = itemScroll.intValue();
+        int y = listTop() - scrollPx;
         Config currentOwner = null;
         String current = null;
         for (Item item : shown) {
@@ -910,7 +912,7 @@ public class ConfigPage extends GenericScreen {
             lines.add(new Line(y, height, currentOwner, current, item));
             y += height;
         }
-        listHeight = (y + itemScroll) - listTop();
+        listHeight = (y + scrollPx) - listTop();
     }
 
     private int maxItemScroll() {
@@ -1023,9 +1025,14 @@ public class ConfigPage extends GenericScreen {
 
     // ------------------------------------------------------------------ 绘制
 
-    private void paint(EfWidget self, VDrawContext ctx, int mouseX, int mouseY) {
+    private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
+        railScroll.update(maxRailScroll(), NewClickGui.animations());
         buildLines();
+        int prevItemScroll = itemScroll.intValue();
+        if (itemScroll.update(maxItemScroll(), NewClickGui.animations()) || itemScroll.intValue() != prevItemScroll) {
+            buildLines();
+        }
         hovered = null;
         formatArgumentHover = null;
         editorHover = null;
@@ -1059,7 +1066,7 @@ public class ConfigPage extends GenericScreen {
         int boxX = winX + 8;
         int boxW = searchWidth();
         boolean focused = searchBox != null && searchBox.isFocused();
-        Ef.fill(ctx, boxX, y + 4, boxW, 13, p.paper());
+        Ef.cutFill(ctx, boxX, y + 4, boxW, 13, p.paper(), p.cut());
         Ef.cutOutline(ctx, boxX, y + 4, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
         if (focused) {
             // 聚焦时下沿换 2px 的当前位置线，颜色跟主题走
@@ -1081,7 +1088,7 @@ public class ConfigPage extends GenericScreen {
     private void paintBody(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
         int top = bodyTop();
         int height = bodyHeight();
-        Ef.fill(ctx, winX, top, winW, height, p.paper());
+        EndfieldWidgets.paintPaperSurface(ctx, p, winX, top, winW, height);
         Ef.fill(ctx, winX + railW - 1, top, 1, height, p.rule());
 
         ctx.enableScissor(winX, top, winX + winW, top + height);
@@ -1093,14 +1100,14 @@ public class ConfigPage extends GenericScreen {
         }
 
         Ef.scrollbar(
-                ctx, winX + winW - 4, top + 2, height - 6, itemScroll, listHeight, listViewH(), p.rule(), p.ink2());
+                ctx, winX + winW - 4, top + 2, height - 6, itemScroll.intValue(), listHeight, listViewH(), p.rule(), p.ink2());
     }
 
     private void paintRail(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
         int x = winX;
         int chipX = x + 8;
         int chipW = Math.max(40, railW - 16);
-        int y = railRowsTop() - railScroll;
+        int y = railRowsTop() - railScroll.intValue();
         if (!roots.isEmpty()) {
             paintRailChip(ctx, p, chipX, y, chipW, "ALL", allRootItems().size(), allSelected, mouseX, mouseY);
             y += RAIL_STEP;
@@ -1137,7 +1144,7 @@ public class ConfigPage extends GenericScreen {
         int numberW = Ef.textWidth(number);
         // 切角会啃掉右下角，右侧数字必须让开切角宽度
         int nameW = Math.max(20, chipW - 10 - numberW - p.cutWide());
-        Ef.text(ctx, Ef.ellipsis(label, nameW), chipX + 5, y + 3, fg);
+        Ef.marqueeText(ctx, label, chipX + 5, y + 3, nameW, fg);
         Ef.text(ctx, number, chipX + chipW - p.cutWide() - 4 - numberW, y + 3, current ? p.onSignal() : p.ink2());
     }
 
@@ -1179,7 +1186,7 @@ public class ConfigPage extends GenericScreen {
         String meta = items.size() + " 项  │  " + sectionsOf(items) + " 组";
         int metaX = right - Ef.textWidth(meta);
         int titleW = Math.max(40, metaX - ix - 10);
-        Ef.text(ctx, Ef.ellipsis(titleHeader, titleW), ix, titleY, p.ink());
+        Ef.marqueeText(ctx, titleHeader, ix, titleY, titleW, p.ink());
         Ef.text(ctx, meta, metaX, titleY, p.ink2());
         Ef.rule(ctx, ix, top + HEAD_H - 8, itemsWidth(), p.rule());
     }
@@ -1199,7 +1206,7 @@ public class ConfigPage extends GenericScreen {
                         ? rootName(line.owner())
                         : rootName(line.owner()) + " · " + sectionTitle(section))
                 : sectionTitle(section);
-        Ef.text(ctx, Ef.ellipsis(title, titleW), titleX, line.y() + 7, p.ink());
+        Ef.marqueeText(ctx, title, titleX, line.y() + 7, titleW, p.ink());
         Ef.rule(ctx, ix, line.y() + SECTION_H - 5, itemsWidth(), p.rule());
     }
 
@@ -1221,21 +1228,11 @@ public class ConfigPage extends GenericScreen {
         }
 
         int labelW = Math.max(24, controlLeft(item) - 8 - ix);
-        Ef.text(ctx, Ef.ellipsis(labelOf(item), labelW), ix, y + 5, p.ink());
+        Ef.marqueeText(ctx, labelOf(item), ix, y + 5, labelW, p.ink());
         Ef.rule(ctx, ix - 4, y + line.height() - 1, itemsWidth() + 8, Ef.alpha(p.rule(), 0.55F));
 
         if (ref instanceof FlagRef flag) {
-            int sw = 20;
-            int sh = 9;
-            int sx = right - sw;
-            int sy = y + (ROW_H - sh) / 2;
-            if (flag.get()) {
-                Ef.fill(ctx, sx, sy, sw, sh, p.ink());
-                Ef.fill(ctx, sx + sw - 7, sy + 2, 5, 5, p.paper());
-            } else {
-                Ef.dashedOutline(ctx, sx, sy, sw, sh, p.ink2());
-                Ef.fill(ctx, sx + 2, sy + 2, 5, 5, p.ink2());
-            }
+            EndfieldWidgets.paintSwitch(ctx, p, y, ROW_H, right, flag.get());
         } else if (isNumeric(ref)) {
             int minusX = right - BTN * 2 - 4;
             int plusX = right - BTN;
@@ -1834,7 +1831,7 @@ public class ConfigPage extends GenericScreen {
         if (line == null) {
             dropdownKey = null;
             dropdownPart = -1;
-            dropScroll = 0;
+            dropScroll.reset();
             return;
         }
         int part = dropdownPartOf(line.item().ref(), dropdownKey);
@@ -1842,36 +1839,53 @@ public class ConfigPage extends GenericScreen {
         if (labels.isEmpty()) {
             dropdownKey = null;
             dropdownPart = -1;
-            dropScroll = 0;
+            dropScroll.reset();
             return;
         }
         int visible = Math.min(labels.size(), DROP_MAX_ROWS);
-        dropScroll = Math.max(0, Math.min(labels.size() - visible, dropScroll));
+        int viewH = visible * DROP_ROW_H;
+        int totalH = labels.size() * DROP_ROW_H;
+        int maxDrop = Math.max(0, totalH - viewH);
+        dropScroll.update(maxDrop, NewClickGui.animations());
+        int scrollPx = dropScroll.intValue();
         Rect box = dropdownRect(line, labels.size());
-        Ef.fill(ctx, box.x(), box.y(), box.w(), box.h(), p.panel());
-        Ef.cutOutline(ctx, box.x(), box.y(), box.w(), box.h(), p.ink(), p.cut());
+        EndfieldWidgets.paintPopupSurface(ctx, p, box.x(), box.y(), box.w(), box.h(), p.cut(), EfCanvas.Corner.BR);
 
         String current = currentOptionLabel(line.item(), part);
-        for (int i = 0; i < visible; i++) {
-            int index = dropScroll + i;
-            int oy = box.y() + 2 + i * DROP_ROW_H;
-            boolean hot = mouseX >= box.x() && mouseX <= box.x() + box.w() && mouseY >= oy && mouseY < oy + DROP_ROW_H;
-            boolean active = labels.get(index).equals(current);
-            if (hot) {
-                Ef.fill(ctx, box.x() + 1, oy, box.w() - 2, DROP_ROW_H, Ef.mix(p.panel(), p.ink(), 0.08F));
+        int listTopY = box.y() + 2;
+        int listBottomY = listTopY + viewH;
+        ctx.enableScissor(box.x() + 1, listTopY, box.x() + box.w() - 1, listBottomY);
+        try {
+            int first = Math.max(0, scrollPx / DROP_ROW_H);
+            for (int index = first; index < labels.size(); index++) {
+                int oy = listTopY + index * DROP_ROW_H - scrollPx;
+                if (oy >= listBottomY) {
+                    break;
+                }
+                if (oy + DROP_ROW_H <= listTopY) {
+                    continue;
+                }
+                boolean hot = mouseX >= box.x() && mouseX <= box.x() + box.w()
+                        && mouseY >= Math.max(oy, listTopY) && mouseY < Math.min(oy + DROP_ROW_H, listBottomY);
+                boolean active = labels.get(index).equals(current);
+                if (hot) {
+                    Ef.fill(ctx, box.x() + 1, oy, box.w() - 2, DROP_ROW_H, Ef.mix(p.panel(), p.ink(), 0.08F));
+                }
+                if (active) {
+                    Ef.fill(ctx, box.x() + 1, oy, 3, DROP_ROW_H, p.trace());
+                }
+                Ef.marqueeText(ctx, labels.get(index), box.x() + 8, oy + 3, box.w() - 14,
+                        active ? p.ink() : p.ink2());
             }
-            if (active) {
-                Ef.fill(ctx, box.x() + 1, oy, 3, DROP_ROW_H, p.trace());
-            }
-            Ef.text(ctx, Ef.ellipsis(labels.get(index), box.w() - 14), box.x() + 8, oy + 3,
-                    active ? p.ink() : p.ink2());
+        } finally {
+            ctx.disableScissor();
         }
-        if (labels.size() > visible) {
+        if (maxDrop > 0) {
             int trackX = box.x() + box.w() - 3;
             int trackH = box.h() - 4;
             Ef.fill(ctx, trackX, box.y() + 2, 2, trackH, Ef.mix(p.panel(), p.ink(), 0.12F));
             int thumbH = Math.max(8, trackH * visible / labels.size());
-            int thumbY = box.y() + 2 + (trackH - thumbH) * dropScroll / Math.max(1, labels.size() - visible);
+            int thumbY = box.y() + 2 + (int) Math.round((trackH - thumbH) * (scrollPx / (double) Math.max(1, maxDrop)));
             Ef.fill(ctx, trackX, thumbY, 2, thumbH, p.ink2());
         }
 
@@ -1987,7 +2001,7 @@ public class ConfigPage extends GenericScreen {
      *
      * <p>Esc 取消而不是绑成 Esc——绑一个"取消键"上去，这一项就再也改不回来了。
      */
-    private boolean captureKey(EfWidget self, int keyCode, int scanCode, int modifiers) {
+    private boolean captureKey(UiWidget self, int keyCode, int scanCode, int modifiers) {
         if (keyTarget == null) {
             return false;
         }
@@ -2016,7 +2030,7 @@ public class ConfigPage extends GenericScreen {
         return null;
     }
 
-    private boolean click(EfWidget self, double mouseX, double mouseY, int button) {
+    private boolean click(UiWidget self, double mouseX, double mouseY, int button) {
         int mx = (int) mouseX;
         int my = (int) mouseY;
 
@@ -2032,7 +2046,7 @@ public class ConfigPage extends GenericScreen {
             boolean picked = clickDropdown(mx, my, button);
             dropdownKey = null;
             dropdownPart = -1;
-            dropScroll = 0;
+            dropScroll.reset();
             if (picked) {
                 return true;
             }
@@ -2124,9 +2138,12 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         int top = box.y() + 2;
-        int row = (my - top) / DROP_ROW_H;
-        int index = dropScroll + row;
-        if (my < top || row < 0 || row >= visible || index < 0 || index >= labels.size()) {
+        int viewH = visible * DROP_ROW_H;
+        if (my < top || my >= top + viewH) {
+            return false;
+        }
+        int index = (my - top + dropScroll.intValue()) / DROP_ROW_H;
+        if (index < 0 || index >= labels.size()) {
             return false;
         }
         selectOption(line.item(), index, part);
@@ -2153,7 +2170,7 @@ public class ConfigPage extends GenericScreen {
         if (my < railRowsTop() || roots.isEmpty()) {
             return false;
         }
-        int offset = my - railRowsTop() + railScroll;
+        int offset = my - railRowsTop() + railScroll.intValue();
         int index = offset / RAIL_STEP;
         if (index < 0 || index >= railRowCount() || offset % RAIL_STEP >= RAIL_CHIP_H) {
             return false;
@@ -2168,7 +2185,7 @@ public class ConfigPage extends GenericScreen {
                 allSelected = true;
                 selected = null;
                 keyTarget = null;
-                itemScroll = 0;
+                itemScroll.reset();
             }
             return true;
         }
@@ -2177,7 +2194,7 @@ public class ConfigPage extends GenericScreen {
             allSelected = false;
             selected = target;
             keyTarget = null;
-            itemScroll = 0;
+            itemScroll.reset();
         }
         return true;
     }
@@ -2647,7 +2664,7 @@ public class ConfigPage extends GenericScreen {
             if (inRect(slot, mx, my)) {
                 if (mx >= slot.x() + slot.w() - ARROW_W) {
                     dropdownKey = choicesKey(item);
-                    dropScroll = 0;
+                    dropScroll.reset();
                 } else {
                     openEditor(item, rowY);
                 }
@@ -2709,7 +2726,7 @@ public class ConfigPage extends GenericScreen {
                     int width = Ef.textWidth(text) + 10;
                     if (mx >= innerRight - width && mx <= innerRight && my >= rowY + 3 && my < rowY + 15) {
                         dropdownKey = optionalKey(ref);
-                        dropScroll = 0;
+                        dropScroll.reset();
                         return true;
                     }
                     return false;
@@ -2764,7 +2781,7 @@ public class ConfigPage extends GenericScreen {
                     int partIdx = OPTIONAL_RECORD_BASE + subIndex;
                     dropdownKey = recordKey(ref, partIdx);
                     dropdownPart = partIdx;
-                    dropScroll = 0;
+                    dropScroll.reset();
                     return true;
                 }
                 return false;
@@ -2814,7 +2831,7 @@ public class ConfigPage extends GenericScreen {
         return false;
     }
 
-    private boolean wheel(EfWidget self, double mouseX, double mouseY, double amount) {
+    private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
         if (dropdownKey != null) {
             Line line = lineOfKey(dropdownKey);
             if (line != null) {
@@ -2822,8 +2839,8 @@ public class ConfigPage extends GenericScreen {
                 List<String> labels = optionLabels(line.item(), part);
                 int visible = Math.min(labels.size(), DROP_MAX_ROWS);
                 if (labels.size() > visible) {
-                    int step = (int) Math.signum(amount);
-                    dropScroll = Math.max(0, Math.min(labels.size() - visible, dropScroll - step));
+                    int maxDrop = (labels.size() - visible) * DROP_ROW_H;
+                    dropScroll.scrollBy(-Math.signum(amount) * DROP_ROW_H * 2.0D, maxDrop);
                     return true;
                 }
             }
@@ -2836,14 +2853,14 @@ public class ConfigPage extends GenericScreen {
         editor.close();
         dropdownKey = null;
         dropdownPart = -1;
-        dropScroll = 0;
+        dropScroll.reset();
         palettePanel.close();
         buildLines();
-        int step = (int) (Math.signum(amount) * 18.0D);
+        double delta = -Math.signum(amount) * 28.0D;
         if (mouseX >= winX && mouseX < winX + railW) {
-            railScroll = Math.max(0, Math.min(maxRailScroll(), railScroll - step));
+            railScroll.scrollBy(delta, maxRailScroll());
         } else {
-            itemScroll = Math.max(0, Math.min(maxItemScroll(), itemScroll - step));
+            itemScroll.scrollBy(delta, maxItemScroll());
         }
         return true;
     }
