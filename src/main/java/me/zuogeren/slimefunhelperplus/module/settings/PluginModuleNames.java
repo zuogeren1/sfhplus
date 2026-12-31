@@ -30,12 +30,6 @@ public final class PluginModuleNames {
 
     private static final List<ModuleNameSpec> SPECS = List.of(
             new ModuleNameSpec(
-                    "CarbonRender",
-                    "module-toggle.carbon-render.enable",
-                    "carbon-render.enable",
-                    "CarbonRender",
-                    "碳 · 物品实例化"),
-            new ModuleNameSpec(
                     "CustomModel",
                     "module-toggle.custom-model.enable",
                     "custom-model.enable",

@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
 /**
- * 宿主 {@code HotKeyUtils#wrapFlagAsToggle} 传入的是配置项路径（如 {@code carbon-render.enable}），
+ * 宿主 {@code HotKeyUtils#wrapFlagAsToggle} 传入的是配置项路径（如 {@code custom-model.enable}），
  * 这里仅在开关播报时将其替换为插件模块名，避免影响配置页里该布尔项本身的中文名称。
  */
 @Mixin(ModuleSettings.class)

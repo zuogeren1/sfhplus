@@ -28,7 +28,7 @@
 3. **升级插件版本时请删除旧版 `SlimeFunHelper+*.jar`**，避免 Fabric Loader 因重复 `mod_id` 报错。
 4. 进入游戏后，插件模块会自动并入宿主模块列表（同时聚合展示在 `SlimeFunHelper+` 分组下）：
    - 可在宿主 ClickGui 或自绘 `NewClickGui` 中查看并配置所有模块；
-   - `CarbonRender`、`CustomModel`、`FriendWine`、`LocatorTrack` 支持在配置里绑定热键，也支持通过 `/sfh toggle <模块名>` 开关与 Tab 补全；
+   - `CustomModel`、`FriendWine`、`LocatorTrack` 等带总开关的模块支持在配置里绑定热键，也支持通过 `/sfh toggle <模块名>` 开关与 Tab 补全；
    - 若想让插件模块名显示为中文，可在 `Tasks` 分组的 `Settings` 中将「模块语言」从 `ENGLISH` 切到 `CHINESE`（仅切换插件模块显示名称，`NewClickGui` 保持英文，模块介绍、tooltip 与配置项保持中文）。
 
 ---
@@ -48,7 +48,6 @@
 | `Settings` | `Tasks` | 全局配置 | 集中管理插件统一设置，提供「模块语言」（`ENGLISH` / `CHINESE`）、「JEI 纯客户端配方填充」（仅安装 JEI 时显示）、「MaLiLib 列表快捷填充」（在 Tweakeroo / Litematica 等文本列表编辑窗右上角提供物品/方块/生物网格选择器，仅安装 MaLiLib 时显示）以及 Hana/Yur1Ca 分支 `Litematica-Printer` 的数据包放置与宿主双挖联动开关 |
 | `HostPatches` | `Tasks` | 按项独立开关 | 宿主补丁：集中控制插件侧对宿主与运行环境的全部修补开关，包含单次挖掘防误挖修复、双挖顺延下一刻起挖、容器缓存持久化修复、退出同步保存容器缓存、重写宿主创造飞行（自动迁移旧设置）、飞行挖掘修复最大离地高度限制防坠机、输入框右键快速清空与 26.3+ 越界键码崩溃兜底 |
 | `CustomModel` | `Render` | 默认关闭 | 加载本地 `.ysm` 自定义玩家模型替换自身外观（**仅本地自己可见，不向服务端或他人同步**）；内置模型选择页、动作预览与动画轮盘（当前仍在持续打磨中） |
-| `CarbonRender` | `Render` | 默认关闭 | 物品模型 GPU 实例化渲染（移植自 Carbon，以世界掉落物为主）：重复物品几何只上传一次并合并绘制；仅在 OpenGL 3.3 及以上启用，不支持或出错时自动退回原版，关闭后完全交还原版 |
 | `ConfluxMapHelper` | `Survival` | 按需启用 | 与 `conflux-map` 联动的地图增强模块：支持全屏地图右键菜单（自定义指令、自动补全、复制坐标、`/!!travel to`、种子预测结构标点「已完成」红叉标记）、已加载区块边界绘制、旅行目标点同步、小地图连续缩放（`0.1` ~ `8`）、全屏地图内聊天输入框，以及将宿主标点显示或同步写入 Conflux 的 `SFH` 路径点分组 |
 | `LocatorTrack` | `Render` | 默认开启 | 利用原版定位栏方位角与自身移动视差反推本地未加载实体的玩家大致坐标，作为附加行挂入宿主 `NameList` |
 | `FriendWine` | `Render` | 默认关闭 | 纯客户端趣味渲染：让生物像果冻一样按节拍伸缩并原地旋转（不影响坐标、碰撞箱与实际判定），支持生物黑白名单、振幅/转速调整与内置/本地 `.ogg` 音频播放 |
@@ -108,7 +107,6 @@ SlimefunHelper-26.x/
 
 - 本项目原创代码与资源采用 [GNU General Public License v3.0 或更高版本（GPL-3.0-or-later）](LICENSE) 协议开源（按“现状”提供，不作任何担保）。
 - 本项目可能包含借用或移植自第三方项目的代码与资源，它们保留各自原始许可与版权归属，不因位于本仓库而改为 GPL-3.0（完整资产声明见 [`src/main/resources/NOTICE`](src/main/resources/NOTICE)）：
-  - **Carbon**（[CHUJIAN-afk/Carbon](https://github.com/CHUJIAN-afk/Carbon)，Copyright (c) 2026 FirstSight，MIT License）：`CarbonRender` 物品实例化核心与着色器移植自其 `26.1.2-neoforge` 分支。
   - **YesSteveModel / YSM**（Apache License 2.0；内置默认模型动画资产按原项目声明为 CC0）：用作自定义模型缺失动画时的内置默认动作兜底。
   - **YSM 格式读取、加密与 Zstd 解压工具代码**（Copyright (c) 2026 Marciken，MIT License；内含 Apache-2.0 Zstd 派生实现）：各自源码文件头部均保留原始版权与许可声明。
   - **ImageStream**（`com.github.TartaricAlkaline:ImageStream`）：用于模型贴图解码，打包时直接打入插件 jar。
