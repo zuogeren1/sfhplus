@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.managers.Tasks;
 import me.matl114.utils.Debug;
 import me.matl114.versioned.api.VDrawContext;
@@ -182,7 +181,7 @@ public class ShopCatalogScreen extends GenericScreen {
         if (mod == null || !mod.ensureEnabledWithHint()) {
             return;
         }
-        if (ClientUtils.getScreen() instanceof ShopCatalogScreen) {
+        if (HostScreens.current() instanceof ShopCatalogScreen) {
             return;
         }
         HostScreens.open(new ShopCatalogScreen(mod));
@@ -1026,9 +1025,6 @@ public class ShopCatalogScreen extends GenericScreen {
     }
 
     private static void closePanel() {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc != null) {
-            ClientUtils.setScreen(mc, null);
-        }
+        HostScreens.close();
     }
 }

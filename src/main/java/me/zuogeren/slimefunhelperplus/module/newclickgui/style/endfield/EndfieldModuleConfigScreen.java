@@ -51,7 +51,6 @@ import me.matl114.managers.config.LongRef;
 import me.matl114.managers.config.KeyBindRef;
 import me.matl114.managers.config.Ref;
 import me.matl114.managers.config.StringRef;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.managers.input.KeyCode;
 import me.matl114.managers.input.MultiKeyBind;
 import me.matl114.managers.input.SimpleHotKey;
@@ -3172,13 +3171,13 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
-        Screen prev = ClientUtils.getScreen(mc);
-        ClientUtils.setScreen(mc, null);
+        Screen prev = HostScreens.current(mc);
+        HostScreens.close(mc);
         try {
             input.handle(hotKey, SimpleInputManager.getInstance());
         } finally {
-            if (ClientUtils.getScreen(mc) == null) {
-                ClientUtils.setScreen(mc, prev);
+            if (HostScreens.current(mc) == null) {
+                HostScreens.set(mc, prev);
             }
         }
     }

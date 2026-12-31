@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.utils.world.ContainerPosition;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
@@ -948,7 +948,7 @@ public class MaterialFetchScreen extends GenericScreen {
             if (mod != null && mod.ensureEnabledWithHint()) {
                 boolean includeAll = unrecordedInRadius == 0;
                 if (mod.getFetchEngine().startScan(radiusValue, includeAll)) {
-                    ClientUtils.setScreen(Minecraft.getInstance(), null);
+                    HostScreens.close();
                 }
             }
             return true;
@@ -961,9 +961,7 @@ public class MaterialFetchScreen extends GenericScreen {
             return true;
         }
         if (inRect(rx, ry, SHOP_BTN_X, TOP_BAR_Y, SHOP_BTN_W, TOP_BAR_H)) {
-            ClientUtils.setScreen(
-                    Minecraft.getInstance(),
-                    new LitematicaMaterialBuyScreen(this, this.materialList));
+            HostScreens.set(new LitematicaMaterialBuyScreen(this, this.materialList));
             return true;
         }
         if (ry < 0) {
@@ -1010,7 +1008,7 @@ public class MaterialFetchScreen extends GenericScreen {
             }
             if (mod.getFetchEngine().isPausedFull()) {
                 if (mod.getFetchEngine().resumeFromPause()) {
-                    ClientUtils.setScreen(Minecraft.getInstance(), null);
+                    HostScreens.close();
                 }
                 return true;
             }
@@ -1054,7 +1052,7 @@ public class MaterialFetchScreen extends GenericScreen {
                     prepReqs,
                     prepReserved,
                     this.shulkerPrep.invSchematicShulkerReserved())) {
-                ClientUtils.setScreen(Minecraft.getInstance(), null);
+                HostScreens.close();
             }
             return true;
         }

@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.Set;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelModule;
@@ -143,7 +142,7 @@ public class ModelRouletteScreen extends GenericScreen {
         if (minecraft == null || minecraft.player == null) {
             return;
         }
-        if (ClientUtils.getScreen() instanceof ModelRouletteScreen) {
+        if (HostScreens.current() instanceof ModelRouletteScreen) {
             return;
         }
         HostScreens.open(new ModelRouletteScreen());

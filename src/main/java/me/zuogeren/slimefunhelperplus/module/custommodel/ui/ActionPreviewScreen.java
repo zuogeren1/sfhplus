@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Locale;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
 import me.zuogeren.slimefunhelperplus.module.custommodel.ModelCatalog;
@@ -101,7 +100,7 @@ public class ActionPreviewScreen extends GenericScreen {
         if (minecraft == null) {
             return;
         }
-        if (ClientUtils.getScreen() instanceof ActionPreviewScreen) {
+        if (HostScreens.current() instanceof ActionPreviewScreen) {
             return;
         }
         HostScreens.open(new ActionPreviewScreen());

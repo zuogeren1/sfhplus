@@ -3,7 +3,7 @@ package me.zuogeren.slimefunhelperplus.module.hotbar;
 import me.matl114.events.Listener;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.hacks.utils.HotKeyUtils;
 import me.matl114.managers.Configs;
 import me.matl114.managers.config.Config;
@@ -164,7 +164,7 @@ public class HotbarModule extends BaseModule {
     }
 
     private boolean toggleLayoutMode() {
-        if (!isActive() || ClientUtils.getScreen(mc) != null) {
+        if (!isActive() || HostScreens.current(mc) != null) {
             return false;
         }
         HotbarLayoutMode next =
@@ -174,6 +174,6 @@ public class HotbarModule extends BaseModule {
     }
 
     private boolean resetVisualMapping() {
-        return isActive() && ClientUtils.getScreen(mc) == null && controller.resetVisualMappingToPhysical();
+        return isActive() && HostScreens.current(mc) == null && controller.resetVisualMappingToPhysical();
     }
 }

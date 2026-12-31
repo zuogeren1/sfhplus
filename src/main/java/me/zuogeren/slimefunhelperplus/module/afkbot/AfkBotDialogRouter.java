@@ -5,7 +5,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.utils.Debug;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
@@ -71,7 +71,7 @@ final class AfkBotDialogRouter {
         if (!session.isWantRunning()) {
             return;
         }
-        boolean activeCurrentlyShown = activeScreen != null && ClientUtils.getScreen() == activeScreen;
+        boolean activeCurrentlyShown = activeScreen != null && HostScreens.current() == activeScreen;
         if (!activeCurrentlyShown && activeScreen != null) {
             activeOwner = null;
             activeScreen = null;
@@ -96,7 +96,7 @@ final class AfkBotDialogRouter {
             Holder<Dialog> dialogHolder,
             @Nullable Screen explicitPrevious) {
         try {
-            Screen current = ClientUtils.getScreen();
+            Screen current = HostScreens.current();
             Screen previous = explicitPrevious != null ? explicitPrevious : current;
             if (previous != null && previous == activeScreen) {
                 previous = baseRestoreScreen != null ? baseRestoreScreen : unwrapDialogPrevious(previous);
@@ -155,7 +155,7 @@ final class AfkBotDialogRouter {
             activeScreen = screen;
             lastActionMillis = 0L;
             lastActionPrevious = null;
-            ClientUtils.setScreen(mc, screen);
+            HostScreens.set(mc, screen);
             Debug.info("[SFH+]" + session.prefix()
                     + " 已转发服务器弹窗到主界面: " + dialogHolder.value().common().title().getString());
             if (mc.player != null) {
@@ -179,7 +179,7 @@ final class AfkBotDialogRouter {
         activeScreen = null;
         lastActionMillis = 0L;
         lastActionPrevious = null;
-        if (dialog != null && ClientUtils.getScreen() == dialog) {
+        if (dialog != null && HostScreens.current() == dialog) {
             openNextQueuedOrRestore(mc, restore == dialog ? null : restore);
         } else if (QUEUE.isEmpty()) {
             baseRestoreScreen = null;
@@ -196,7 +196,7 @@ final class AfkBotDialogRouter {
         activeScreen = null;
         lastActionMillis = 0L;
         lastActionPrevious = null;
-        if (ClientUtils.getScreen() == dialog) {
+        if (HostScreens.current() == dialog) {
             openNextQueuedOrRestore(mc, restore == dialog ? null : restore);
         } else if (QUEUE.isEmpty()) {
             baseRestoreScreen = null;
@@ -212,7 +212,7 @@ final class AfkBotDialogRouter {
             }
         }
         baseRestoreScreen = null;
-        ClientUtils.setScreen(mc, restore);
+        HostScreens.set(mc, restore);
     }
 
     private static void markActionSubmitted() {

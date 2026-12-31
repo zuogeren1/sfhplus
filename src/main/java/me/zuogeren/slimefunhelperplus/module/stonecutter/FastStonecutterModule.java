@@ -12,7 +12,7 @@ import me.matl114.gui.elements.SlotElement;
 import me.matl114.hacks.InvTasks;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.hacks.utils.HotKeyUtils;
 import me.matl114.managers.TaskManagers;
 import me.matl114.managers.config.Config;
@@ -203,7 +203,7 @@ public class FastStonecutterModule extends BaseModule {
         if (mc.getConnection() == null || event.getArgs(0) != mc.getConnection().getConnection()) {
             return;
         }
-        if (!(ClientUtils.getScreen(mc) instanceof StonecutterScreen screen)) {
+        if (!(HostScreens.current(mc) instanceof StonecutterScreen screen)) {
             return;
         }
         StonecutterMenu menu = screen.getMenu();
@@ -260,7 +260,7 @@ public class FastStonecutterModule extends BaseModule {
         if (checkNull()
                 || !enable.get()
                 || mc.gameMode == null
-                || !(ClientUtils.getScreen(mc) instanceof StonecutterScreen screen)
+                || !(HostScreens.current(mc) instanceof StonecutterScreen screen)
                 || screen.getMenu() != session.menu
                 || InvTasks.getCurrentHandler() != session.menu
                 || !session.menu.getCarried().isEmpty()) {
@@ -302,7 +302,7 @@ public class FastStonecutterModule extends BaseModule {
         if (checkNull() || !enable.get()) {
             return false;
         }
-        if (ClientUtils.getScreen(mc) instanceof StonecutterScreen stonecutterScreen) {
+        if (HostScreens.current(mc) instanceof StonecutterScreen stonecutterScreen) {
             triggerStonecutterAction(stonecutterScreen, true);
             return true;
         }

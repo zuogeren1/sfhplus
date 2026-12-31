@@ -1,9 +1,8 @@
 package me.zuogeren.slimefunhelperplus.module.quickmenu.mixin;
 
 import java.util.function.Consumer;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.zuogeren.slimefunhelperplus.module.quickmenu.ui.QuickMenuSfhScreenPicker;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -42,8 +41,7 @@ public abstract class QuickMenuActionPickerMixin extends Screen {
     private void sfhplus$addActionCategoryButton(CallbackInfo ci) {
         Button btn = Button.builder(
                         Component.translatable("menu.action_picker.sfhplus"),
-                        b -> ClientUtils.setScreen(
-                                Minecraft.getInstance(),
+                        b -> HostScreens.set(
                                 new QuickMenuSfhScreenPicker(this, this.previousScreen, this.onSelectedAction)))
                 .pos(this.menuX + 10, this.menuY + 110)
                 .size(160, 20)

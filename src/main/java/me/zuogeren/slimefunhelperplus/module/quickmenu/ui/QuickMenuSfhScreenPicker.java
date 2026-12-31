@@ -3,13 +3,12 @@ package me.zuogeren.slimefunhelperplus.module.quickmenu.ui;
 import java.util.List;
 import java.util.function.Consumer;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.versioned.api.VDrawContext;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.zuogeren.slimefunhelperplus.hostgui.PluginScreenRegistry.ScreenEntry;
 import me.zuogeren.slimefunhelperplus.module.quickmenu.QuickMenuIntegration;
 import me.zuogeren.slimefunhelperplus.ui.UiWidget;
 import me.zuogeren.slimefunhelperplus.ui.SlateUi;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
@@ -135,11 +134,11 @@ public class QuickMenuSfhScreenPicker extends GenericScreen {
         if (this.onSelected != null) {
             this.onSelected.accept(action);
         }
-        ClientUtils.setScreen(Minecraft.getInstance(), this.confirmReturnScreen);
+        HostScreens.set(this.confirmReturnScreen);
     }
 
     @Override
     public void onClose() {
-        ClientUtils.setScreen(Minecraft.getInstance(), this.cancelScreen);
+        HostScreens.set(this.cancelScreen);
     }
 }

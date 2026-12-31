@@ -5,7 +5,7 @@ import java.util.function.BooleanSupplier;
 import me.matl114.events.Listener;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.hacks.utils.HotKeyUtils;
 import me.matl114.hacks.utils.config.EntrySet;
 import me.matl114.managers.Configs;
@@ -166,7 +166,7 @@ public class ShopHelperModule extends BaseModule {
 
     private boolean onQuickSellHotkey() {
         // 聊天栏或任意界面打开时不触发快捷出售，避免打字误触发
-        if (ClientUtils.getScreen() != null) {
+        if (HostScreens.current() != null) {
             return false;
         }
         if (!ensureEnabledWithHint()) {
@@ -176,7 +176,7 @@ public class ShopHelperModule extends BaseModule {
     }
 
     private boolean onOpenPanelHotkey() {
-        if (ClientUtils.getScreen() != null) {
+        if (HostScreens.current() != null) {
             return false;
         }
         if (!ensureEnabledWithHint()) {

@@ -13,7 +13,7 @@ import me.matl114.events.RenderListener;
 import me.matl114.events.impl.Render3D;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.hacks.utils.HotKeyUtils;
 import me.matl114.hacks.utils.RenderUtils;
 import me.matl114.managers.Configs;
@@ -460,12 +460,12 @@ public final class LitematicaHelperModule extends BaseModule {
             return false;
         }
         Minecraft mc = Minecraft.getInstance();
-        ClientUtils.setScreen(mc, new LitematicaMaterialBuyScreen(ClientUtils.getScreen(mc), list));
+        HostScreens.set(mc, new LitematicaMaterialBuyScreen(HostScreens.current(mc), list));
         return true;
     }
 
     private boolean onAddSelectionHotkey() {
-        if (ClientUtils.getScreen() != null || !ensureEnabledWithHint()) {
+        if (HostScreens.current() != null || !ensureEnabledWithHint()) {
             return false;
         }
         addCurrentSelectionToWhitelist();
@@ -473,7 +473,7 @@ public final class LitematicaHelperModule extends BaseModule {
     }
 
     private boolean onScanHotkey() {
-        if (ClientUtils.getScreen() != null || !ensureEnabledWithHint()) {
+        if (HostScreens.current() != null || !ensureEnabledWithHint()) {
             return false;
         }
         if (fetchEngine.isRunning()) {
@@ -484,7 +484,7 @@ public final class LitematicaHelperModule extends BaseModule {
     }
 
     private boolean onStartStopHotkey() {
-        if (ClientUtils.getScreen() != null || !ensureEnabledWithHint()) {
+        if (HostScreens.current() != null || !ensureEnabledWithHint()) {
             return false;
         }
         if (fetchEngine.isRunning()) {
@@ -533,35 +533,35 @@ public final class LitematicaHelperModule extends BaseModule {
     }
 
     private boolean onSetDumpChestHotkey() {
-        if (ClientUtils.getScreen() != null || !ensureEnabledWithHint()) {
+        if (HostScreens.current() != null || !ensureEnabledWithHint()) {
             return false;
         }
         return setDumpChestFromCrosshair();
     }
 
     private boolean onClearDumpChestHotkey() {
-        if (ClientUtils.getScreen() != null || !ensureEnabledWithHint()) {
+        if (HostScreens.current() != null || !ensureEnabledWithHint()) {
             return false;
         }
         return clearDumpChest();
     }
 
     private boolean onOpenShopBuyHotkey() {
-        if (ClientUtils.getScreen() != null || !ensureEnabledWithHint()) {
+        if (HostScreens.current() != null || !ensureEnabledWithHint()) {
             return false;
         }
         return openShopBuyScreenForSelectedSchematic();
     }
 
     private boolean onRestockScanHotkey() {
-        if (ClientUtils.getScreen() != null || restockRuntime == null) {
+        if (HostScreens.current() != null || restockRuntime == null) {
             return false;
         }
         return restockRuntime.toggleScan();
     }
 
     private boolean onRestockClearCacheHotkey() {
-        if (ClientUtils.getScreen() != null || restockRuntime == null) {
+        if (HostScreens.current() != null || restockRuntime == null) {
             return false;
         }
         return restockRuntime.clearDimensionCache();

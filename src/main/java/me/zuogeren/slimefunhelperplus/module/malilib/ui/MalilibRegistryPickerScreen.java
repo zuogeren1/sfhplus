@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import me.matl114.gui.GenericScreen;
-import me.matl114.gui.presets.single.RegistryDisplays;
 import me.matl114.utils.ItemStackUtils;
 import me.matl114.utils.RegistryUtils;
 import me.matl114.versioned.api.VDrawContext;
@@ -291,7 +290,7 @@ public class MalilibRegistryPickerScreen extends GenericScreen {
                     if (key == null || item == Items.AIR || BuiltInRegistries.BLOCK.containsKey(key)) {
                         continue;
                     }
-                    String name = RegistryDisplays.getDisplay(reg, item).getString();
+                    String name = HostControls.registryDisplay(reg, item).getString();
                     ItemStack icon = bound ? new ItemStack(item) : ItemStack.EMPTY;
                     list.add(new PickerEntry(key.toString(), name, icon));
                 }
@@ -303,7 +302,7 @@ public class MalilibRegistryPickerScreen extends GenericScreen {
                     if (key == null) {
                         continue;
                     }
-                    String name = RegistryDisplays.getDisplay(reg, block).getString();
+                    String name = HostControls.registryDisplay(reg, block).getString();
                     ItemStack icon = bound ? blockIcon(block) : ItemStack.EMPTY;
                     list.add(new PickerEntry(key.toString(), name, icon));
                 }
@@ -315,7 +314,7 @@ public class MalilibRegistryPickerScreen extends GenericScreen {
                     if (key == null) {
                         continue;
                     }
-                    String name = RegistryDisplays.getDisplay(reg, type).getString();
+                    String name = HostControls.registryDisplay(reg, type).getString();
                     ItemStack icon = bound ? entityIcon(type, key) : ItemStack.EMPTY;
                     list.add(new PickerEntry(key.toString(), name, icon));
                 }

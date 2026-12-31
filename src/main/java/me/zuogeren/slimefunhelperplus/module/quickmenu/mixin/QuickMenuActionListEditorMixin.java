@@ -2,11 +2,10 @@ package me.zuogeren.slimefunhelperplus.module.quickmenu.mixin;
 
 import java.util.ArrayList;
 import java.util.List;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.zuogeren.slimefunhelperplus.module.quickmenu.QuickMenuIntegration;
 import me.zuogeren.slimefunhelperplus.module.quickmenu.QuickMenuSfhActionAccess;
 import me.zuogeren.slimefunhelperplus.module.quickmenu.ui.QuickMenuSfhScreenPicker;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -93,8 +92,7 @@ public abstract class QuickMenuActionListEditorMixin extends Screen {
                     + QuickMenuIntegration.displayName(screenId);
             Button button = Button.builder(
                             Component.literal(label),
-                            b -> ClientUtils.setScreen(
-                                    Minecraft.getInstance(),
+                            b -> HostScreens.set(
                                     new QuickMenuSfhScreenPicker(
                                             this,
                                             this,

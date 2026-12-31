@@ -12,7 +12,7 @@ import java.util.Set;
 import me.matl114.events.Event;
 import me.matl114.hacks.InvTasks;
 import me.matl114.hacks.modules.inv.ChestHistory;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.hacks.utils.move.goal.GoalNear;
 import me.matl114.hacks.utils.move.goal.IPathGoal;
 import me.matl114.utils.Debug;
@@ -381,7 +381,7 @@ public final class MaterialFetchEngine {
         List<CraftStep> nextSteps = craftSteps == null ? List.of() : craftSteps;
         if (nextGoals.isEmpty() && nextSteps.isEmpty()) {
             if (hasMissing && module.fetchOpenShopOnShortfall.get() && materialList != null) {
-                ClientUtils.setScreen(mc, new LitematicaMaterialBuyScreen(ClientUtils.getScreen(mc), materialList));
+                HostScreens.set(mc, new LitematicaMaterialBuyScreen(HostScreens.current(mc), materialList));
                 return true;
             }
             Debug.chat("§e[LitematicaHelper] 没有勾选需要收集或合成的材料");
@@ -1458,7 +1458,7 @@ public final class MaterialFetchEngine {
         clearAllState();
         progressBar.finish(summary);
         if (openShop && listForShop != null) {
-            ClientUtils.setScreen(mc, new LitematicaMaterialBuyScreen(ClientUtils.getScreen(mc), listForShop));
+            HostScreens.set(mc, new LitematicaMaterialBuyScreen(HostScreens.current(mc), listForShop));
         }
     }
 

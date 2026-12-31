@@ -4,7 +4,7 @@ import java.util.List;
 import me.matl114.events.Listener;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.hacks.utils.HotKeyUtils;
 import me.matl114.managers.Configs;
 import me.matl114.managers.config.Config;
@@ -143,7 +143,7 @@ public final class AfkBotModule extends BaseModule {
     }
 
     private boolean onOpenManagerHotkey() {
-        if (ClientUtils.getScreen() != null) {
+        if (HostScreens.current() != null) {
             return false;
         }
         openManagerScreen();

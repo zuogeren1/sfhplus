@@ -1,7 +1,7 @@
 package me.zuogeren.slimefunhelperplus.util;
 
 import me.matl114.hacks.modules.inv.InventoryManager;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
@@ -33,9 +33,9 @@ public final class SilentContainerUtils {
                 InventoryManager.INSTANCE.currentOpenScreenHandler = null;
                 InventoryManager.INSTANCE.currentOpenScreen = null;
             }
-            if (ClientUtils.getScreen(mc) instanceof AbstractContainerScreen<?> screen
+            if (HostScreens.current(mc) instanceof AbstractContainerScreen<?> screen
                     && screen.getMenu().containerId == syncId) {
-                ClientUtils.setScreen(mc, null);
+                HostScreens.close(mc);
             }
         }
     }

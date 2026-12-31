@@ -14,11 +14,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import me.matl114.hacks.utils.ClientUtils;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.zuogeren.slimefunhelperplus.module.malilib.ui.MalilibRegistryPickerScreen;
 import me.zuogeren.slimefunhelperplus.module.settings.PluginSettingsModule;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
@@ -85,7 +83,6 @@ public abstract class GuiStringListEditMixin extends GuiListBase<String, Object,
         if (listWidget != null) {
             listWidget.applyPendingModifications();
         }
-        Minecraft mc = Minecraft.getInstance();
         Screen returnScreen = HostScreens.current();
         Set<String> existing = new LinkedHashSet<>();
         List<String> current = this.config.getStrings();
@@ -112,7 +109,7 @@ public abstract class GuiStringListEditMixin extends GuiListBase<String, Object,
                     this.sfhplus$restoreDialog(returnScreen, added);
                 },
                 () -> this.sfhplus$restoreDialog(returnScreen, false));
-        ClientUtils.setScreen(mc, picker);
+        HostScreens.set(picker);
     }
 
     @Unique
@@ -159,15 +156,14 @@ public abstract class GuiStringListEditMixin extends GuiListBase<String, Object,
 
     @Unique
     private void sfhplus$restoreDialog(Screen returnScreen, boolean added) {
-        Minecraft mc = Minecraft.getInstance();
         GuiStringListEdit self = (GuiStringListEdit) (Object) this;
         if (this.dialogHandler != null) {
             if (returnScreen != null) {
-                ClientUtils.setScreen(mc, returnScreen);
+                HostScreens.set(returnScreen);
             }
             this.dialogHandler.openDialog(self);
         } else {
-            ClientUtils.setScreen(mc, self);
+            HostScreens.set(self);
         }
         WidgetListStringListEdit listWidget = this.getListWidget();
         if (listWidget != null && added) {

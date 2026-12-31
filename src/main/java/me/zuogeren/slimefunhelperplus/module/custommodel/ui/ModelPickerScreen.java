@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.Set;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.custommodel.CustomModelManager;
@@ -198,7 +197,7 @@ public class ModelPickerScreen extends GenericScreen {
         if (minecraft == null) {
             return;
         }
-        if (ClientUtils.getScreen() instanceof ModelPickerScreen) {
+        if (HostScreens.current() instanceof ModelPickerScreen) {
             return;
         }
         HostScreens.open(new ModelPickerScreen());

@@ -11,7 +11,7 @@ import me.matl114.gui.basic.ElementHandler;
 import me.matl114.gui.basic.ExecutableWidget;
 import me.matl114.gui.basic.SubScreenWidget;
 import me.matl114.gui.elements.IconElement;
-import me.matl114.hacks.utils.ClientUtils;
+import me.matl114.gui.presets.single.RegistryDisplays;
 import me.matl114.managers.config.Ref;
 import me.matl114.managers.input.KeyCode;
 import me.matl114.renderer.TextRenderers;
@@ -23,6 +23,7 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
@@ -88,7 +89,7 @@ public final class HostControls {
         if (!box.getValue().isEmpty()) {
             box.setValue("");
         }
-        Screen screen = ClientUtils.getScreen();
+        Screen screen = HostScreens.current();
         if (screen != null) {
             screen.setFocused(box);
         } else {
@@ -131,9 +132,9 @@ public final class HostControls {
         return ref.createKeyValue(keyName);
     }
 
-    /** 行尾重置按钮的图标。 */
-    public static Identifier resetIcon() {
-        return Constants.RESET_BUTTON_SPRITE;
+    /** 注册表条目的本地化展示名（复用宿主 {@link RegistryDisplays} 规则）。 */
+    public static <T> Component registryDisplay(Registry<T> registry, T value) {
+        return RegistryDisplays.getDisplay(registry, value);
     }
 
     /** 列表入口按钮图标。 */

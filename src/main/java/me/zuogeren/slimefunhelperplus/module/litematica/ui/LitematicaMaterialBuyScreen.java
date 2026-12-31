@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.managers.Tasks;
 import me.matl114.utils.Debug;
 import me.matl114.utils.world.ContainerPosition;
@@ -1684,8 +1684,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
             closeToGame();
             mod.getEngine().startFullCatalogScan(
                     () -> Tasks.scheduleDelayed(
-                            () -> ClientUtils.setScreen(
-                                    Minecraft.getInstance(),
+                            () -> HostScreens.set(
                                     new LitematicaMaterialBuyScreen(back, list, prevExcluded, prevScanCount)),
                             2));
             return true;
@@ -1894,11 +1893,10 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         if (!mod.getEngine().startBatchPriceProbe(
                 targets,
                 () -> Tasks.scheduleDelayed(
-                        () -> ClientUtils.setScreen(
-                                Minecraft.getInstance(),
+                        () -> HostScreens.set(
                                 new LitematicaMaterialBuyScreen(back, list, prevExcluded, prevScanCount)),
                         2))) {
-            ClientUtils.setScreen(Minecraft.getInstance(), this);
+            HostScreens.set(this);
         }
     }
 
@@ -1913,11 +1911,10 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
         if (!mod.getEngine().startScanNearbyContainers(
                 6,
                 (counts, scannedContainers) -> Tasks.scheduleDelayed(
-                        () -> ClientUtils.setScreen(
-                                Minecraft.getInstance(),
+                        () -> HostScreens.set(
                                 new LitematicaMaterialBuyScreen(back, list, counts, scannedContainers)),
                         2))) {
-            ClientUtils.setScreen(Minecraft.getInstance(), this);
+            HostScreens.set(this);
         }
     }
 
@@ -2022,10 +2019,7 @@ public class LitematicaMaterialBuyScreen extends GenericScreen {
     }
 
     private static void closeToGame() {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc != null) {
-            ClientUtils.setScreen(mc, null);
-        }
+        HostScreens.close();
     }
 
     private static boolean inside(int x, int y, int rx, int ry, int rw, int rh) {

@@ -11,7 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.utils.Debug;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
@@ -395,16 +395,15 @@ public final class LitematicaMaterialListUi {
 
     public static void closeBackToMaterialList(
             @Nullable Screen parentScreen, @Nullable MaterialListBase materialList) {
-        Minecraft mc = Minecraft.getInstance();
         if (parentScreen != null) {
-            ClientUtils.setScreen(mc, parentScreen);
+            HostScreens.set(parentScreen);
             return;
         }
         if (materialList != null) {
-            ClientUtils.setScreen(mc, new GuiMaterialList(materialList));
+            HostScreens.set(new GuiMaterialList(materialList));
             return;
         }
-        ClientUtils.setScreen(mc, null);
+        HostScreens.close();
     }
 
     public static int parseNonNegativeInt(@Nullable String text, int fallback) {

@@ -3,7 +3,6 @@ package me.zuogeren.slimefunhelperplus.module.afkbot;
 import java.util.ArrayList;
 import java.util.List;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.renderer.text.TextDrawer;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
@@ -167,7 +166,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
         if (mod == null) {
             return;
         }
-        if (ClientUtils.getScreen() instanceof AfkBotManagerScreen) {
+        if (HostScreens.current() instanceof AfkBotManagerScreen) {
             return;
         }
         HostScreens.open(new AfkBotManagerScreen(mod));
@@ -871,7 +870,7 @@ public final class AfkBotManagerScreen extends GenericScreen {
         }
 
         if (inside(mx, my, BTN_CLOSE_X, TOP_BTN_Y, 20, TOP_BTN_H)) {
-            ClientUtils.setScreen(Minecraft.getInstance(), null);
+            HostScreens.close();
             return true;
         }
         if (inside(mx, my, BTN_ADD_X, TOP_BTN_Y, 48, TOP_BTN_H)) {

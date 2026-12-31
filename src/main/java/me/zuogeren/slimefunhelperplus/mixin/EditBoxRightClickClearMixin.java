@@ -1,7 +1,7 @@
 package me.zuogeren.slimefunhelperplus.mixin;
 
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.utils.ClientUtils;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.managers.input.KeyCode;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.module.patches.HostPatchesModule;
@@ -32,7 +32,7 @@ public abstract class EditBoxRightClickClearMixin {
         if (!((Object) this instanceof EditBox box)) {
             return;
         }
-        if (!(ClientUtils.getScreen() instanceof GenericScreen)) {
+        if (!(HostScreens.current() instanceof GenericScreen)) {
             return;
         }
         if (KeyCode.toGlfwMouseButton(event.button()) != 1) {

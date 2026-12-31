@@ -3,7 +3,6 @@ package me.zuogeren.slimefunhelperplus.module.newclickgui;
 import me.matl114.gui.interfaces.ElementFactory;
 import me.matl114.hacks.api.BaseModule;
 import me.matl114.hacks.api.ModulePath;
-import me.matl114.hacks.utils.ClientUtils;
 import me.matl114.hacks.utils.HotKeyUtils;
 import me.matl114.hacks.utils.config.StringEnum;
 import me.matl114.managers.Configs;
@@ -163,7 +162,7 @@ public class NewClickGui extends BaseModule {
 
     /** 若当前不在 NewClickGui 所属页面中，则打开主界面（供快捷菜单复用）。 */
     public static void openScreenIfNotOpen() {
-        Screen current = ClientUtils.getScreen();
+        Screen current = HostScreens.current();
         if (current != null && current.getClass().getPackageName().startsWith(NewClickGui.class.getPackageName())) {
             return;
         }
