@@ -22,10 +22,8 @@ import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftRecipeDef;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftingRecipeIndex;
 import net.minecraft.client.Minecraft;
-import net.minecraft.tags.ItemTags;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -222,31 +220,7 @@ public final class FetchInventoryIndex {
             double distSqr = anchorPos == null ? 0.0D : pos.getCenterPosition().distanceToSqr(anchorPos);
             Map<String, Integer> looseInChest = new LinkedHashMap<>();
             Map<String, Integer> shulkerInChest = new LinkedHashMap<>();
-            for (int i = 0; i < inv.getContainerSize(); i++) {
-                ItemStack stack = inv.getItem(i);
-                if (stack == null || stack.isEmpty()) {
-                    continue;
-                }
-                // 非空潜影盒不计入散装库存（只索引其盒内物品），避免空盒查找或投影潜影盒材料误拿装满物品的盒子
-                boolean isShulker = ShulkerBoxUtils.isShulkerBox(stack);
-                if (!isShulker || ShulkerBoxUtils.isEmptyShulkerBox(stack)) {
-                    String key = ItemMatchUtils.toCacheKey(stack);
-                    if (!key.isEmpty()) {
-                        looseInChest.merge(key, stack.getCount(), Integer::sum);
-                    }
-                }
-                if (includeShulkers && isShulker && ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
-                    for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(stack)) {
-                        if (inside == null || inside.isEmpty()) {
-                            continue;
-                        }
-                        String insideKey = ItemMatchUtils.toCacheKey(inside);
-                        if (!insideKey.isEmpty()) {
-                            shulkerInChest.merge(insideKey, inside.getCount(), Integer::sum);
-                        }
-                    }
-                }
-            }
+            scanContainerCounts(inv, includeShulkers, looseInChest, shulkerInChest);
             for (Map.Entry<String, Integer> e : looseInChest.entrySet()) {
                 int[] c = countsMap.computeIfAbsent(e.getKey(), k -> new int[2]);
                 c[0] += e.getValue();
@@ -309,33 +283,40 @@ public final class FetchInventoryIndex {
             return Map.of();
         }
         Map<String, Integer> counts = new LinkedHashMap<>();
-        Container inv = entry.getInventory();
+        scanContainerCounts(entry.getInventory(), true, counts, counts);
+        return counts.isEmpty() ? Map.of() : counts;
+    }
+
+    private static void scanContainerCounts(
+            Container inv,
+            boolean includeShulkers,
+            Map<String, Integer> looseOut,
+            Map<String, Integer> shulkerOut) {
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack stack = inv.getItem(i);
             if (stack == null || stack.isEmpty()) {
                 continue;
             }
-            // 非空潜影盒只统计其盒内物品，避免把用来装箱的盒子本身误计为投影所需潜影盒材料
+            // 非空潜影盒不计入散装库存（只索引其盒内物品），避免把装箱盒子本身误计为材料或空盒
             boolean isShulker = ShulkerBoxUtils.isShulkerBox(stack);
             if (!isShulker || ShulkerBoxUtils.isEmptyShulkerBox(stack)) {
                 String key = ItemMatchUtils.toCacheKey(stack);
                 if (!key.isEmpty()) {
-                    counts.merge(key, stack.getCount(), Integer::sum);
+                    looseOut.merge(key, stack.getCount(), Integer::sum);
                 }
             }
-            if (isShulker && ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
+            if (includeShulkers && isShulker && ShulkerBoxUtils.isNonEmptyShulkerBox(stack)) {
                 for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(stack)) {
                     if (inside == null || inside.isEmpty()) {
                         continue;
                     }
                     String insideKey = ItemMatchUtils.toCacheKey(inside);
                     if (!insideKey.isEmpty()) {
-                        counts.merge(insideKey, inside.getCount(), Integer::sum);
+                        shulkerOut.merge(insideKey, inside.getCount(), Integer::sum);
                     }
                 }
             }
         }
-        return counts.isEmpty() ? Map.of() : counts;
     }
 
     public static PlanSnapshot buildPlan(
@@ -631,8 +612,8 @@ public final class FetchInventoryIndex {
             Map<String, Integer> warehouseCounts,
             int emptyShulkerCount,
             @Nullable WarehouseCraftPlanner cachedPlanner) {
-        return computeShulkerPrep(
-                mc, materialList, rows, warehouseCounts, List.of(), emptyShulkerCount, cachedPlanner, true);
+        return ShulkerPrepEstimator.computeShulkerPrep(
+                mc, materialList, rows, warehouseCounts, emptyShulkerCount, cachedPlanner);
     }
 
     public static ShulkerPrepResult computeShulkerPrep(
@@ -644,426 +625,15 @@ public final class FetchInventoryIndex {
             int emptyShulkerCount,
             @Nullable WarehouseCraftPlanner cachedPlanner,
             boolean allowAutoFind) {
-        // 同时估算「合成后成品」与「合成前已取出的全部原始材料」所需格数，取较大值作为装箱需求上限
-        int selFinalSlots = 0;
-        int allFinalSlots = 0;
-        Map<String, Integer> selRawCounts = new HashMap<>();
-        Map<String, Integer> allRawCounts = new HashMap<>();
-        Map<String, Integer> rawMaxStackByKey = new HashMap<>();
-        for (PlanRow row : rows) {
-            if (row.kind == PlanRowKind.MISSING || row.fetchAmount <= 0) {
-                continue;
-            }
-            if (!ShulkerBoxUtils.isShulkerBox(row.sample)) {
-                int maxStack = Math.max(1, row.sample.getMaxStackSize());
-                int count = (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE && row.craftPlan != null)
-                        ? Math.max(row.fetchAmount, row.craftPlan.expectedProduced())
-                        : row.fetchAmount;
-                int slots = (count + maxStack - 1) / maxStack;
-                allFinalSlots += slots;
-                if (row.selected) {
-                    selFinalSlots += slots;
-                }
-            }
-            if (row.kind == PlanRowKind.DIRECT_FETCH) {
-                if (!ShulkerBoxUtils.isShulkerBox(row.sample) && !row.cacheKey.isEmpty()) {
-                    rawMaxStackByKey.putIfAbsent(row.cacheKey, Math.max(1, row.sample.getMaxStackSize()));
-                    allRawCounts.merge(row.cacheKey, row.fetchAmount, Integer::sum);
-                    if (row.selected) {
-                        selRawCounts.merge(row.cacheKey, row.fetchAmount, Integer::sum);
-                    }
-                }
-            } else if (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE && row.craftPlan != null) {
-                for (WarehouseCraftPlanner.RawNeed raw : row.craftPlan.rawNeeds()) {
-                    if (raw.count() <= 0
-                            || raw.cacheKey().isEmpty()
-                            || ShulkerBoxUtils.isShulkerBox(raw.sample())) {
-                        continue;
-                    }
-                    rawMaxStackByKey.putIfAbsent(raw.cacheKey(), Math.max(1, raw.sample().getMaxStackSize()));
-                    allRawCounts.merge(raw.cacheKey(), raw.count(), Integer::sum);
-                    if (row.selected) {
-                        selRawCounts.merge(raw.cacheKey(), raw.count(), Integer::sum);
-                    }
-                }
-            }
-        }
-        int selSlots = Math.max(selFinalSlots, countMergedSlots(selRawCounts, rawMaxStackByKey));
-        int allSlots = Math.max(allFinalSlots, countMergedSlots(allRawCounts, rawMaxStackByKey));
-        int selBoxes = selSlots <= 0 ? 0 : (selSlots + 26) / 27;
-        int allBoxes = allSlots <= 0 ? 0 : (allSlots + 26) / 27;
-
-        // 统计背包里已属于投影材料本身的潜影盒数量，禁止拿它们充当装箱空盒
-        Map<String, Integer> invSchematicShulkerReserved =
-                collectSchematicShulkerReservedInInv(mc, materialList);
-        Set<String> allSchematicShulkerKeys = collectAllSchematicShulkerKeys(materialList, rows);
-        int usableEmptyInInv = emptyShulkerCount;
-        int reservedBoxesInInv = 0;
-        if (mc != null && mc.player != null) {
-            Map<String, Integer> invEmptyByKey = new HashMap<>();
-            for (int i = 0; i < 36; i++) {
-                ItemStack st = mc.player.getInventory().getItem(i);
-                if (!st.isEmpty()
-                        && ItemMatchUtils.getSlimefunId(st) == null
-                        && ShulkerBoxUtils.isEmptyShulkerBox(st)) {
-                    String k = ItemMatchUtils.toCacheKey(st);
-                    if (!k.isEmpty()) {
-                        invEmptyByKey.merge(k, Math.max(1, st.getCount()), Integer::sum);
-                    }
-                }
-            }
-            usableEmptyInInv = 0;
-            for (Map.Entry<String, Integer> e : invEmptyByKey.entrySet()) {
-                int reservedHere = Math.min(e.getValue(), invSchematicShulkerReserved.getOrDefault(e.getKey(), 0));
-                reservedBoxesInInv += reservedHere;
-                usableEmptyInInv += (e.getValue() - reservedHere);
-            }
-        }
-
-        int deficit = Math.max(0, selBoxes - usableEmptyInInv);
-        if (deficit <= 0 || mc == null || mc.player == null) {
-            return new ShulkerPrepResult(
-                    selSlots,
-                    selBoxes,
-                    allSlots,
-                    allBoxes,
-                    usableEmptyInInv,
-                    reservedBoxesInInv,
-                    deficit,
-                    0,
-                    List.of(),
-                    null,
-                    List.of(),
-                    Map.of(),
-                    Map.copyOf(invSchematicShulkerReserved),
-                    false);
-        }
-
-        // 优先级 1：开启自动寻找时，先从仓库已有空潜影盒中扣除投影所需潜影盒后分配
-        List<MaterialFetchEngine.FetchGoalRequest> emptyBoxReqs = new ArrayList<>();
-        int emptyBoxesFound = 0;
-        if (allowAutoFind && warehouseEmptyShulkers != null && !warehouseEmptyShulkers.isEmpty()) {
-            Map<String, Integer> availBoxes = new LinkedHashMap<>();
-            Map<String, ItemStack> boxSamples = new LinkedHashMap<>();
-            for (WarehouseEmptyShulker w : warehouseEmptyShulkers) {
-                if (w.count() > 0) {
-                    availBoxes.merge(w.cacheKey(), w.count(), Integer::sum);
-                    boxSamples.putIfAbsent(w.cacheKey(), w.sample());
-                }
-            }
-            for (PlanRow row : rows) {
-                if (!row.selected) {
-                    continue;
-                }
-                if (row.kind == PlanRowKind.DIRECT_FETCH
-                        && row.fetchAmount > 0
-                        && ShulkerBoxUtils.isShulkerBox(row.sample)) {
-                    decrementPool(availBoxes, row.cacheKey, row.fetchAmount);
-                } else if (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE
-                        && row.craftPlan != null
-                        && row.craftPlan.fullyCovered()) {
-                    for (WarehouseCraftPlanner.RawNeed raw : row.craftPlan.rawNeeds()) {
-                        if (ShulkerBoxUtils.isShulkerBox(raw.sample())) {
-                            decrementPool(availBoxes, raw.cacheKey(), raw.count());
-                        }
-                    }
-                }
-            }
-            // 优先选投影未用到的潜影盒颜色，再按库存从多到少分配
-            List<Map.Entry<String, Integer>> sortedBoxes = new ArrayList<>(availBoxes.entrySet());
-            sortedBoxes.sort(Comparator.comparing((Map.Entry<String, Integer> e) ->
-                            allSchematicShulkerKeys.contains(e.getKey()))
-                    .thenComparing(Comparator.comparingInt((Map.Entry<String, Integer> e) -> e.getValue())
-                            .reversed()));
-            for (Map.Entry<String, Integer> e : sortedBoxes) {
-                if (emptyBoxesFound >= deficit) {
-                    break;
-                }
-                int avail = e.getValue();
-                if (avail <= 0) {
-                    continue;
-                }
-                int take = Math.min(avail, deficit - emptyBoxesFound);
-                ItemStack sample = boxSamples.get(e.getKey());
-                if (sample != null && take > 0) {
-                    emptyBoxReqs.add(new MaterialFetchEngine.FetchGoalRequest(
-                            e.getKey(), sample, ItemMatchUtils.displayLabel(sample), take));
-                    emptyBoxesFound += take;
-                }
-            }
-        }
-
-        int craftDeficit = Math.max(0, deficit - emptyBoxesFound);
-        if (craftDeficit <= 0) {
-            return new ShulkerPrepResult(
-                    selSlots,
-                    selBoxes,
-                    allSlots,
-                    allBoxes,
-                    usableEmptyInInv,
-                    reservedBoxesInInv,
-                    deficit,
-                    emptyBoxesFound,
-                    List.copyOf(emptyBoxReqs),
-                    null,
-                    List.of(),
-                    Map.of(),
-                    Map.copyOf(invSchematicShulkerReserved),
-                    false);
-        }
-
-        // 优先级 2：仓库已有空盒仍不够时，规划现场合盒材料（箱子/木板/原木 + 潜影壳）
-        Map<String, Integer> unreservedInv = collectUnreservedShulkerIngredientsInInv(mc, materialList);
-        Map<String, Integer> carriedShulkerInv =
-                allowAutoFind ? collectShulkerIngredientsInCarriedShulkers(mc) : Map.of();
-        Map<String, Integer> combinedPool = new HashMap<>();
-        if (allowAutoFind) {
-            combinedPool.putAll(warehouseCounts);
-            for (PlanRow row : rows) {
-                if (!row.selected) {
-                    continue;
-                }
-                if (row.kind == PlanRowKind.DIRECT_FETCH && row.fetchAmount > 0) {
-                    decrementPool(combinedPool, row.cacheKey, row.fetchAmount);
-                } else if (row.kind == PlanRowKind.CRAFT_FROM_WAREHOUSE
-                        && row.craftPlan != null
-                        && row.craftPlan.fullyCovered()) {
-                    for (WarehouseCraftPlanner.RawNeed raw : row.craftPlan.rawNeeds()) {
-                        decrementPool(combinedPool, raw.cacheKey(), raw.count());
-                    }
-                }
-            }
-            for (Map.Entry<String, Integer> e : carriedShulkerInv.entrySet()) {
-                combinedPool.merge(e.getKey(), e.getValue(), Integer::sum);
-            }
-        }
-        for (Map.Entry<String, Integer> e : unreservedInv.entrySet()) {
-            combinedPool.merge(e.getKey(), e.getValue(), Integer::sum);
-        }
-
-        WarehouseCraftPlanner planner = cachedPlanner != null ? cachedPlanner : new WarehouseCraftPlanner(mc);
-        WarehouseCraftPlanner.WarehouseCraftPlan plan = planner.planUpfrontShulkerBoxes(craftDeficit, combinedPool);
-        if (plan == null || !plan.fullyCovered()) {
-            return new ShulkerPrepResult(
-                    selSlots,
-                    selBoxes,
-                    allSlots,
-                    allBoxes,
-                    usableEmptyInInv,
-                    reservedBoxesInInv,
-                    deficit,
-                    emptyBoxesFound,
-                    List.copyOf(emptyBoxReqs),
-                    null,
-                    List.of(),
-                    Map.of(),
-                    Map.copyOf(invSchematicShulkerReserved),
-                    false);
-        }
-
-        Map<String, Integer> invLeft = new HashMap<>(unreservedInv);
-        Map<String, Integer> boxLeft = new HashMap<>(carriedShulkerInv);
-        List<MaterialFetchEngine.FetchGoalRequest> fetchReqs = new ArrayList<>();
-        Map<String, Integer> reservedCounts = new LinkedHashMap<>();
-        boolean usesCarriedShulker = false;
-        for (WarehouseCraftPlanner.RawNeed need : plan.rawNeeds()) {
-            if (need.count() <= 0) {
-                continue;
-            }
-            int remaining = need.count();
-            int fromInv = Math.min(invLeft.getOrDefault(need.cacheKey(), 0), remaining);
-            if (fromInv > 0) {
-                invLeft.put(need.cacheKey(), invLeft.getOrDefault(need.cacheKey(), 0) - fromInv);
-                remaining -= fromInv;
-            }
-            if (remaining > 0 && allowAutoFind) {
-                int fromBox = Math.min(boxLeft.getOrDefault(need.cacheKey(), 0), remaining);
-                if (fromBox > 0) {
-                    boxLeft.put(need.cacheKey(), boxLeft.getOrDefault(need.cacheKey(), 0) - fromBox);
-                    remaining -= fromBox;
-                    usesCarriedShulker = true;
-                }
-            }
-            if (remaining > 0 && allowAutoFind) {
-                fetchReqs.add(new MaterialFetchEngine.FetchGoalRequest(
-                        need.cacheKey(),
-                        need.sample(),
-                        ItemMatchUtils.displayLabel(need.sample()),
-                        remaining));
-            }
-            reservedCounts.merge(need.cacheKey(), need.count(), Integer::sum);
-        }
-        return new ShulkerPrepResult(
-                selSlots,
-                selBoxes,
-                allSlots,
-                allBoxes,
-                usableEmptyInInv,
-                reservedBoxesInInv,
-                deficit,
-                emptyBoxesFound,
-                List.copyOf(emptyBoxReqs),
-                plan,
-                List.copyOf(fetchReqs),
-                Map.copyOf(reservedCounts),
-                Map.copyOf(invSchematicShulkerReserved),
-                usesCarriedShulker);
-    }
-
-    private static Map<String, Integer> collectSchematicShulkerReservedInInv(
-            @Nullable Minecraft mc, @Nullable MaterialListBase materialList) {
-        Map<String, Integer> reserved = new HashMap<>();
-        if (mc == null || mc.player == null || materialList == null) {
-            return reserved;
-        }
-        int multiplier = Math.max(1, materialList.getMultiplier());
-        for (MaterialListEntry entry : materialList.getMaterialsMissingOnly(true)) {
-            if (entry == null
-                    || entry.getStack() == null
-                    || entry.getStack().isEmpty()
-                    || !ShulkerBoxUtils.isShulkerBox(entry.getStack())) {
-                continue;
-            }
-            String k = ItemMatchUtils.toCacheKey(entry.getStack());
-            if (k.isEmpty()) {
-                continue;
-            }
-            int targetMissing = multiplier == 1
-                    ? entry.getCountMissing()
-                    : entry.getCountTotal() * multiplier;
-            int avail = Math.min(Math.max(0, targetMissing), Math.max(0, entry.getCountAvailable()));
-            if (avail > 0) {
-                reserved.merge(k, avail, Integer::sum);
-            }
-        }
-        return reserved;
-    }
-
-    private static Set<String> collectAllSchematicShulkerKeys(
-            @Nullable MaterialListBase materialList, List<PlanRow> rows) {
-        Set<String> keys = new HashSet<>();
-        if (materialList != null) {
-            for (MaterialListEntry entry : materialList.getMaterialsMissingOnly(true)) {
-                if (entry != null
-                        && entry.getStack() != null
-                        && !entry.getStack().isEmpty()
-                        && ShulkerBoxUtils.isShulkerBox(entry.getStack())) {
-                    String k = ItemMatchUtils.toCacheKey(entry.getStack());
-                    if (!k.isEmpty()) {
-                        keys.add(k);
-                    }
-                }
-            }
-        }
-        for (PlanRow row : rows) {
-            if (ShulkerBoxUtils.isShulkerBox(row.sample) && !row.cacheKey.isEmpty()) {
-                keys.add(row.cacheKey);
-            }
-            if (row.craftPlan != null) {
-                for (WarehouseCraftPlanner.RawNeed raw : row.craftPlan.rawNeeds()) {
-                    if (ShulkerBoxUtils.isShulkerBox(raw.sample())) {
-                        keys.add(raw.cacheKey());
-                    }
-                }
-            }
-        }
-        return keys;
-    }
-
-    private static Map<String, Integer> collectShulkerIngredientsInCarriedShulkers(Minecraft mc) {
-        Map<String, Integer> counts = new HashMap<>();
-        if (mc.player == null) {
-            return counts;
-        }
-        for (int i = 0; i < 36; i++) {
-            ItemStack st = mc.player.getInventory().getItem(i);
-            if (!ShulkerBoxUtils.isNonEmptyShulkerBox(st)) {
-                continue;
-            }
-            for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(st)) {
-                if (!ItemMatchUtils.isPlainVanillaItem(inside)) {
-                    continue;
-                }
-                if (inside.is(Items.SHULKER_SHELL)
-                        || inside.is(Items.CHEST)
-                        || inside.is(ItemTags.PLANKS)
-                        || inside.is(ItemTags.LOGS)) {
-                    String k = ItemMatchUtils.toCacheKey(inside);
-                    if (!k.isEmpty()) {
-                        counts.merge(k, inside.getCount(), Integer::sum);
-                    }
-                }
-            }
-        }
-        return counts;
-    }
-
-    private static Map<String, Integer> collectUnreservedShulkerIngredientsInInv(
-            Minecraft mc, @Nullable MaterialListBase materialList) {
-        Map<String, Integer> invCounts = new HashMap<>();
-        for (int i = 0; i < 36; i++) {
-            ItemStack st = mc.player.getInventory().getItem(i);
-            if (!ItemMatchUtils.isPlainVanillaItem(st)) {
-                continue;
-            }
-            if (st.is(Items.SHULKER_SHELL)
-                    || st.is(Items.CHEST)
-                    || st.is(ItemTags.PLANKS)
-                    || st.is(ItemTags.LOGS)) {
-                String k = ItemMatchUtils.toCacheKey(st);
-                if (!k.isEmpty()) {
-                    invCounts.merge(k, st.getCount(), Integer::sum);
-                }
-            }
-        }
-        if (materialList != null && !invCounts.isEmpty()) {
-            int multiplier = Math.max(1, materialList.getMultiplier());
-            for (MaterialListEntry entry : materialList.getMaterialsMissingOnly(true)) {
-                if (entry == null || entry.getStack() == null || entry.getStack().isEmpty()) {
-                    continue;
-                }
-                String k = ItemMatchUtils.toCacheKey(entry.getStack());
-                if (!invCounts.containsKey(k)) {
-                    continue;
-                }
-                int targetMissing = multiplier == 1
-                        ? entry.getCountMissing()
-                        : entry.getCountTotal() * multiplier;
-                int reserved = Math.min(Math.max(0, targetMissing), Math.max(0, entry.getCountAvailable()));
-                decrementPool(invCounts, k, reserved);
-            }
-        }
-        return invCounts;
-    }
-
-    private static int countMergedSlots(
-            Map<String, Integer> countsByKey, Map<String, Integer> maxStackByKey) {
-        int slots = 0;
-        for (Map.Entry<String, Integer> e : countsByKey.entrySet()) {
-            int count = e.getValue();
-            if (count <= 0) {
-                continue;
-            }
-            int maxStack = Math.max(1, maxStackByKey.getOrDefault(e.getKey(), 64));
-            slots += (count + maxStack - 1) / maxStack;
-        }
-        return slots;
-    }
-
-    private static void decrementPool(Map<String, Integer> pool, @Nullable String key, int amount) {
-        if (key == null || key.isEmpty() || amount <= 0) {
-            return;
-        }
-        Integer cur = pool.get(key);
-        if (cur == null || cur <= 0) {
-            return;
-        }
-        int next = cur - amount;
-        if (next <= 0) {
-            pool.remove(key);
-        } else {
-            pool.put(key, next);
-        }
+        return ShulkerPrepEstimator.computeShulkerPrep(
+                mc,
+                materialList,
+                rows,
+                warehouseCounts,
+                warehouseEmptyShulkers,
+                emptyShulkerCount,
+                cachedPlanner,
+                allowAutoFind);
     }
 
     private static Set<String> collectCraftableOutputKeys(Minecraft mc) {

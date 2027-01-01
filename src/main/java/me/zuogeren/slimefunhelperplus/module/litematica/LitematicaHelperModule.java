@@ -221,6 +221,12 @@ public final class LitematicaHelperModule extends BaseModule {
     @Nullable public final KeyBindRef restockClearCacheHotkey;
 
     private static final int WHITELIST_PRUNE_INTERVAL_TICKS = 20;
+    private static final Color COLOR_TARGET_FILL = new Color(60, 210, 255, 55);
+    private static final Color COLOR_TARGET_OUTLINE = new Color(70, 220, 255, 235);
+    private static final Color COLOR_RECORDED_OUTLINE = new Color(80, 225, 130, 175);
+    private static final Color COLOR_UNRECORDED_OUTLINE = new Color(255, 165, 40, 210);
+    private static final Color COLOR_DUMP_FILL = new Color(200, 90, 255, 45);
+    private static final Color COLOR_DUMP_OUTLINE = new Color(215, 105, 255, 235);
 
     private final FetchWhitelistStore whitelist = new FetchWhitelistStore();
     private final MaterialFetchEngine fetchEngine = new MaterialFetchEngine(this);
@@ -604,7 +610,7 @@ public final class LitematicaHelperModule extends BaseModule {
                     }
                 });
         registerListener(
-                Listener.getPacketPoint().getChannel(ClientboundContainerClosePacket.class),
+                Listener.getPacketPostHandlePoint().getChannel(ClientboundContainerClosePacket.class),
                 event -> {
                     fetchEngine.onClosePacket(event);
                     if (restockRuntime != null) {
@@ -693,12 +699,12 @@ public final class LitematicaHelperModule extends BaseModule {
             Vec3 to = new Vec3(box.maxX, box.maxY, box.maxZ);
             boolean isTarget = currentTarget != null && pos.getFirst().getPos().equals(currentTarget);
             if (isTarget) {
-                RenderUtils.drawSolidBox(stack, from, to, new Color(60, 210, 255, 55));
-                RenderUtils.drawOutlinedBox(stack, from, to, new Color(70, 220, 255, 235));
+                RenderUtils.drawSolidBox(stack, from, to, COLOR_TARGET_FILL);
+                RenderUtils.drawOutlinedBox(stack, from, to, COLOR_TARGET_OUTLINE);
             } else if (FetchWhitelistStore.isRecordedInChestHistory(pos)) {
-                RenderUtils.drawOutlinedBox(stack, from, to, new Color(80, 225, 130, 175));
+                RenderUtils.drawOutlinedBox(stack, from, to, COLOR_RECORDED_OUTLINE);
             } else {
-                RenderUtils.drawOutlinedBox(stack, from, to, new Color(255, 165, 40, 210));
+                RenderUtils.drawOutlinedBox(stack, from, to, COLOR_UNRECORDED_OUTLINE);
             }
         }
         ContainerPosition dumpChest = whitelist.getDumpChest(mc.level.dimension());
@@ -706,8 +712,8 @@ public final class LitematicaHelperModule extends BaseModule {
             AABB dumpBox = dumpChest.getBoundingBox();
             Vec3 from = new Vec3(dumpBox.minX, dumpBox.minY, dumpBox.minZ);
             Vec3 to = new Vec3(dumpBox.maxX, dumpBox.maxY, dumpBox.maxZ);
-            RenderUtils.drawSolidBox(stack, from, to, new Color(200, 90, 255, 45));
-            RenderUtils.drawOutlinedBox(stack, from, to, new Color(215, 105, 255, 235));
+            RenderUtils.drawSolidBox(stack, from, to, COLOR_DUMP_FILL);
+            RenderUtils.drawOutlinedBox(stack, from, to, COLOR_DUMP_OUTLINE);
         }
     }
 

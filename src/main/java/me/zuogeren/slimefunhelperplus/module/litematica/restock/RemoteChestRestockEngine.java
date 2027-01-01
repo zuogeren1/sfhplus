@@ -14,6 +14,7 @@ import me.matl114.events.Event;
 import me.matl114.hacks.MovTasks;
 import me.matl114.utils.world.ContainerPosition;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
+import me.zuogeren.slimefunhelperplus.module.litematica.fetch.engine.FetchInventoryHelper;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.FetchCandidate;
 import me.zuogeren.slimefunhelperplus.util.LitematicaSelectionUtils.IntBox;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder.ReturnCandidate;
@@ -24,7 +25,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
@@ -32,7 +32,6 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
-import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
@@ -118,11 +117,7 @@ public final class RemoteChestRestockEngine {
     private final List<FetchCandidate> fetchQueue = new ArrayList<>();
     private final List<ReturnCandidate> returnQueue = new ArrayList<>();
 
-    private boolean sawOpenScreen;
     private boolean sawContent;
-    private int openedContainerId = -1;
-    @Nullable
-    private Component openedScreenTitle;
 
     private long lastNoticeTick = Long.MIN_VALUE;
     private long progressBarExpireTick = Long.MIN_VALUE;
@@ -165,13 +160,6 @@ public final class RemoteChestRestockEngine {
     }
 
     public void onOpenScreenPacket(Event<ClientboundOpenScreenPacket> event) {
-        if (!shouldSuppressScreen()) {
-            return;
-        }
-        ClientboundOpenScreenPacket packet = event.context();
-        openedContainerId = packet.getContainerId();
-        openedScreenTitle = packet.getTitle();
-        sawOpenScreen = true;
     }
 
     public void onSetContentPacket(Event<ClientboundContainerSetContentPacket> event) {
@@ -185,7 +173,6 @@ public final class RemoteChestRestockEngine {
         }
         AbstractContainerMenu menu = mc.player.containerMenu;
         if (menu != null && menu != mc.player.inventoryMenu && menu.containerId == containerId) {
-            openedContainerId = containerId;
             sawContent = true;
         }
     }
@@ -195,9 +182,7 @@ public final class RemoteChestRestockEngine {
             return;
         }
         // 服务端主动关闭了窗口：清掉等待标记以便下一拍清理并回锚点
-        sawOpenScreen = false;
         sawContent = false;
-        openedContainerId = -1;
         waitTicksLeft = 0;
     }
 
@@ -316,7 +301,7 @@ public final class RemoteChestRestockEngine {
             return unavailable(request);
         }
 
-        int freeSlots = countEmptyMainSlots(mc.player.getInventory());
+        int freeSlots = FetchInventoryHelper.countEmptyMainSlots(mc);
         int reserve = module.restockReserveEmptySlots.get();
         boolean needSwapSpace = (freeSlots - reserve) < 1;
         if (needSwapSpace) {
@@ -437,7 +422,7 @@ public final class RemoteChestRestockEngine {
             abortAndReturnHome();
             return;
         }
-        int freeSlots = countEmptyMainSlots(mc.player.getInventory());
+        int freeSlots = FetchInventoryHelper.countEmptyMainSlots(mc);
         int reserve = module.restockReserveEmptySlots.get();
         if ((freeSlots - reserve) < 1) {
             if (!returnQueue.isEmpty() && pendingReturnEntry != null) {
@@ -495,7 +480,7 @@ public final class RemoteChestRestockEngine {
         }
 
         int invSlot = WithdrawnItemLedger.findReturnableSlot(mc.player.getInventory(), pendingReturnEntry);
-        int menuSlot = findMenuSlotForPlayerInventory(menu, invSlot);
+        int menuSlot = FetchInventoryHelper.findPlayerMenuSlotForInvIndex(menu, topSize, invSlot);
         if (menuSlot < 0) {
             showThrottledNotice(now, "§e[RemoteRestock] 背包中找不到可归还的整组材料（可能已被打印机用掉）");
             pendingReturnEntry = null;
@@ -552,7 +537,7 @@ public final class RemoteChestRestockEngine {
         int topSize = RemoteContainerOps.countTopSlots(menu);
         RemoteContainerOps.updateContainerCache(runtime.getCache(), currentTargetChest, menu, topSize);
 
-        int freeSlots = countEmptyMainSlots(mc.player.getInventory());
+        int freeSlots = FetchInventoryHelper.countEmptyMainSlots(mc);
         int allowedStacks = computeAllowedFetchStacks(freeSlots, activeRequest);
         if (allowedStacks <= 0) {
             RemoteContainerOps.closeSilentContainerIfOpen(mc);
@@ -1060,10 +1045,7 @@ public final class RemoteChestRestockEngine {
     }
 
     private void resetWaitFlags() {
-        sawOpenScreen = false;
         sawContent = false;
-        openedContainerId = -1;
-        openedScreenTitle = null;
     }
 
     private boolean acquireLease(ActionPort actionBroker) {
@@ -1127,16 +1109,6 @@ public final class RemoteChestRestockEngine {
         }
     }
 
-    private static int countEmptyMainSlots(Inventory inv) {
-        int empty = 0;
-        for (int i = 0; i < 36; i++) {
-            if (inv.getItem(i).isEmpty()) {
-                empty++;
-            }
-        }
-        return empty;
-    }
-
     private static boolean hasCarriedShulkerContaining(Inventory inv, MaterialRequest request) {
         for (int i = 0; i < 36; i++) {
             ItemStack s = inv.getItem(i);
@@ -1145,19 +1117,6 @@ public final class RemoteChestRestockEngine {
             }
         }
         return false;
-    }
-
-    private static int findMenuSlotForPlayerInventory(AbstractContainerMenu menu, int invSlot) {
-        if (menu == null || invSlot < 0) {
-            return -1;
-        }
-        for (int i = 0; i < menu.slots.size(); i++) {
-            Slot slot = menu.getSlot(i);
-            if (slot.container instanceof Inventory && slot.getContainerSlot() == invSlot) {
-                return i;
-            }
-        }
-        return -1;
     }
 
     private static String itemName(@Nullable Item item) {

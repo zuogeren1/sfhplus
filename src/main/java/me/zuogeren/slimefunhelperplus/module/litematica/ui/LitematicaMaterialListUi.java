@@ -11,15 +11,21 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.matl114.utils.Debug;
 import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.ui.SlateUi;
+import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
 import me.zuogeren.slimefunhelperplus.util.MarkdownExportUtils;
 import me.zuogeren.slimefunhelperplus.util.hud.HudCanvas;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
@@ -46,6 +52,28 @@ public final class LitematicaMaterialListUi {
             ItemStack sample, String cacheKey, int targetMissing, int invAvail, int rawShortage) {}
 
     public record MarkdownMissingRow(String displayName, String cacheKey, int count, int maxStack) {}
+
+    public record TreeDisplayEntry<R, N>(
+            @Nullable R row,
+            @Nullable N treeNode,
+            @Nullable MissingMaterialSummary missingSummary,
+            int depth,
+            boolean isLast,
+            boolean[] ancestorLast) {
+        public boolean isTreeNode() {
+            return treeNode != null;
+        }
+
+        public boolean isMissingSummary() {
+            return missingSummary != null;
+        }
+
+        public int height(int rowH, int treeRowH) {
+            return treeNode != null ? treeRowH : rowH;
+        }
+    }
+
+    public record VisibleSlot<T>(int index, T entry, int relY, int height) {}
 
     /** 按缺失上游原料的缓存键合并各成品需求并生成按缺口降序排列的汇总列表。 */
     public static final class MissingSummaryBuilder {
@@ -415,5 +443,244 @@ public final class LitematicaMaterialListUi {
         } catch (NumberFormatException ignored) {
             return fallback;
         }
+    }
+
+    public static <T> int totalDisplayHeight(List<T> entries, ToIntFunction<T> heightFn) {
+        int h = 0;
+        for (T entry : entries) {
+            h += heightFn.applyAsInt(entry);
+        }
+        return h;
+    }
+
+    public static <T> int maxScrollOffset(List<T> entries, ToIntFunction<T> heightFn, int listH) {
+        return Math.max(0, totalDisplayHeight(entries, heightFn) - listH);
+    }
+
+    public static <T> List<VisibleSlot<T>> computeVisibleSlots(
+            List<T> entries, ToIntFunction<T> heightFn, int listY, int listH, int scrollOffset) {
+        List<VisibleSlot<T>> slots = new ArrayList<>();
+        int curY = listY - scrollOffset;
+        for (int i = 0; i < entries.size(); i++) {
+            T entry = entries.get(i);
+            int h = heightFn.applyAsInt(entry);
+            if (curY + h > listY && curY < listY + listH) {
+                slots.add(new VisibleSlot<>(i, entry, curY, h));
+            }
+            curY += h;
+        }
+        return slots;
+    }
+
+    public static boolean handleListWheel(SmoothScroll scroll, int maxScroll, double amount) {
+        if (maxScroll <= 0 || amount == 0.0D) {
+            return false;
+        }
+        double delta = amount > 0.0D ? -36.0D : 36.0D;
+        scroll.scrollBy(delta, maxScroll);
+        return true;
+    }
+
+    @Nullable
+    public static <T> VisibleSlot<T> hitTestSlot(
+            List<VisibleSlot<T>> visible, int relX, int relY, int x, int w, int heightTrim) {
+        for (VisibleSlot<T> slot : visible) {
+            if (SlateUi.inside(relX, relY, x, slot.relY(), w, slot.height() - heightTrim)) {
+                return slot;
+            }
+        }
+        return null;
+    }
+
+    public static boolean[] pushAncestorLast(boolean[] ancestorLast, boolean isLast) {
+        boolean[] next = new boolean[ancestorLast.length + 1];
+        System.arraycopy(ancestorLast, 0, next, 0, ancestorLast.length);
+        next[ancestorLast.length] = isLast;
+        return next;
+    }
+
+    public static <R, N> void appendTreeNodes(
+            List<TreeDisplayEntry<R, N>> out,
+            R owner,
+            List<N> nodes,
+            Function<N, List<N>> childrenFn,
+            int depth,
+            boolean[] ancestorLast) {
+        for (int i = 0; i < nodes.size(); i++) {
+            N node = nodes.get(i);
+            boolean isLast = i == nodes.size() - 1;
+            out.add(new TreeDisplayEntry<>(owner, node, null, depth, isLast, ancestorLast));
+            List<N> children = childrenFn.apply(node);
+            if (!children.isEmpty()) {
+                appendTreeNodes(out, owner, children, childrenFn, depth + 1, pushAncestorLast(ancestorLast, isLast));
+            }
+        }
+    }
+
+    /** 筛选完全位于列表可视区内的编辑行，返回「行键 -> 输入框绝对 Y」映射。 */
+    public static <K, T> Map<K, Integer> collectVisibleQtyBoxTargets(
+            List<VisibleSlot<T>> visible,
+            int listY,
+            int listH,
+            int panelY,
+            int boxYOffset,
+            Function<T, @Nullable K> keyExtractor) {
+        Map<K, Integer> targets = new LinkedHashMap<>();
+        for (VisibleSlot<T> slot : visible) {
+            K key = keyExtractor.apply(slot.entry());
+            if (key == null) {
+                continue;
+            }
+            if (slot.relY() < listY || slot.relY() + slot.height() > listY + listH) {
+                continue;
+            }
+            targets.put(key, panelY + slot.relY() + boxYOffset);
+        }
+        return targets;
+    }
+
+    /** 仅更新已挂载输入框的坐标与可见性，不增删控件树，供平滑滚动逐帧跟随。 */
+    public static <K> void updateMountedQtyBoxPositions(
+            Map<K, EditBox> mountedBoxes, Map<K, Integer> targetBoxY) {
+        for (Map.Entry<K, EditBox> e : mountedBoxes.entrySet()) {
+            EditBox box = e.getValue();
+            Integer nextY = targetBoxY.get(e.getKey());
+            if (nextY != null) {
+                if (box.getY() != nextY) {
+                    box.setY(nextY);
+                }
+                box.setVisible(true);
+                box.active = true;
+            } else {
+                box.setVisible(false);
+                box.active = false;
+                box.setFocused(false);
+            }
+        }
+    }
+
+    public static <K> void syncMountedQtyBoxes(
+            Map<K, EditBox> mountedBoxes,
+            Map<K, Integer> targetBoxY,
+            Consumer<EditBox> remover,
+            BiFunction<K, Integer, EditBox> creator) {
+        List<K> toRemove = new ArrayList<>();
+        for (K existing : mountedBoxes.keySet()) {
+            if (!targetBoxY.containsKey(existing)) {
+                toRemove.add(existing);
+            }
+        }
+        for (K rem : toRemove) {
+            EditBox old = mountedBoxes.remove(rem);
+            if (old != null) {
+                remover.accept(old);
+            }
+        }
+        for (Map.Entry<K, Integer> e : targetBoxY.entrySet()) {
+            K key = e.getKey();
+            int boxY = e.getValue();
+            EditBox existing = mountedBoxes.get(key);
+            if (existing != null) {
+                if (existing.getY() != boxY) {
+                    existing.setY(boxY);
+                }
+                existing.setVisible(true);
+                existing.active = true;
+            } else {
+                mountedBoxes.put(key, creator.apply(key, boxY));
+            }
+        }
+    }
+
+    public static long sumMissingCounts(List<MissingMaterialSummary> summaries) {
+        long sum = 0;
+        for (MissingMaterialSummary s : summaries) {
+            sum += s.totalCount();
+        }
+        return sum;
+    }
+
+    public static List<Component> buildMissingToggleTooltip(
+            String titlePrefix,
+            boolean active,
+            String descLine,
+            String emptyLine,
+            List<MissingMaterialSummary> summaries) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(Component.literal(titlePrefix + "（当前: " + (active ? "§a开启" : "§7关闭") + "§f）"));
+        lines.add(Component.literal(descLine));
+        if (summaries.isEmpty()) {
+            lines.add(Component.literal(emptyLine));
+        } else {
+            lines.add(Component.literal(
+                    "§e当前汇总: §f" + summaries.size() + " §e种 / 共 §f" + sumMissingCounts(summaries) + " §e个"));
+            lines.add(Component.literal("§7开启状态下点击底部「导出MD」将直接导出本汇总表。"));
+        }
+        return lines;
+    }
+
+    public static List<Component> buildExportTooltip(
+            String title, boolean hasExportable, String descLine1, String descLine2, String emptyLine) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(Component.literal(title));
+        if (hasExportable) {
+            lines.add(Component.literal(descLine1));
+            lines.add(Component.literal(descLine2));
+        } else {
+            lines.add(Component.literal(emptyLine));
+        }
+        return lines;
+    }
+
+    public static void paintEmptyListMessage(
+            VDrawContext ctx, String msg, int listX, int listY, int listW, int listH, int px, int py) {
+        List<String> wrapped = SlateUi.wrap(msg, listW - 40);
+        int ty = py + listY + Math.max(20, (listH - wrapped.size() * 12) / 2);
+        for (String line : wrapped) {
+            SlateUi.textCenter(ctx, line, px + listX + listW / 2, ty, SlateUi.INK2);
+            ty += 12;
+        }
+    }
+
+    /** 绘制合成树子行的背景色块、左侧状态色条与树状连接线，返回图标绘制 X 坐标。 */
+    public static int paintTreeNodeChrome(
+            VDrawContext ctx,
+            int rx,
+            int ry,
+            int listW,
+            int treeRowH,
+            int treeIndent,
+            int depth,
+            boolean isLast,
+            boolean[] ancestorLast,
+            boolean hover,
+            boolean isMissingOwner,
+            boolean ownerSelected,
+            boolean nodeBad,
+            boolean hasChildren) {
+        int bg;
+        if (isMissingOwner) {
+            bg = nodeBad
+                    ? (hover ? 0x32FB7185 : 0x1CFB7185)
+                    : (hover ? 0x244ADE80 : 0x144ADE80);
+        } else {
+            bg = ownerSelected
+                    ? (hover ? 0x2A818CF8 : 0x16818CF8)
+                    : (hover ? SlateUi.ROW_HOVER : 0x06FFFFFF);
+        }
+        int barColor;
+        if (nodeBad) {
+            barColor = hasChildren ? SlateUi.WARN : SlateUi.ERR;
+        } else if (isMissingOwner) {
+            barColor = SlateUi.OK;
+        } else {
+            barColor = ownerSelected ? SlateUi.ACCENT : SlateUi.INK_DIM;
+        }
+        try (HudCanvas hud = HudCanvas.of(ctx)) {
+            hud.fillRoundedRect(rx + 18.0F, ry, listW - 28.0F, treeRowH - 1.0F, 2.5F, bg);
+            hud.fillRect(rx + 18.0F, ry + 1.0F, 2.0F, treeRowH - 3.0F, barColor);
+        }
+        int lineColor = isMissingOwner ? 0x55FB7185 : (ownerSelected ? 0x66818CF8 : 0x33FFFFFF);
+        return paintTreeGuides(ctx, rx + 24, ry, treeRowH, treeIndent, depth, isLast, ancestorLast, lineColor);
     }
 }

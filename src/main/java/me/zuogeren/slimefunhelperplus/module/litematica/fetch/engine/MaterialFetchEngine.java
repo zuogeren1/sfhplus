@@ -10,13 +10,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import me.matl114.events.Event;
-import me.matl114.hacks.InvTasks;
-import me.matl114.hacks.modules.inv.ChestHistory;
-import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
-import me.matl114.hacks.utils.move.goal.GoalNear;
 import me.matl114.hacks.utils.move.goal.IPathGoal;
 import me.matl114.utils.Debug;
 import me.matl114.utils.world.ContainerPosition;
+import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.zuogeren.slimefunhelperplus.module.litematica.LitematicaHelperModule;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchInventoryIndex.ContainerSource;
@@ -39,19 +36,15 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemContainerContents;
-import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -62,8 +55,7 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class MaterialFetchEngine {
     static final double BARITONE_CONTAINER_REACH_SQR = 20.25D;
-    private static final double BARITONE_CONTAINER_GOAL_RADIUS = 2.0D;
-    private static final int WITHDRAW_STARTED_UNPACK = Integer.MIN_VALUE;
+    static final long BARITONE_STALL_GRACE_TICKS = 20L;
 
     public record FetchGoalRequest(String cacheKey, ItemStack sample, String displayName, int amount) {}
 
@@ -167,6 +159,8 @@ public final class MaterialFetchEngine {
     final DumpAndStashController dumpAndStashController = new DumpAndStashController(this);
     final WarehouseCraftController craftController = new WarehouseCraftController(this);
     final ShulkerPackController packController = new ShulkerPackController(this);
+    final FetchWithdrawHandler withdrawHandler = new FetchWithdrawHandler(this);
+    private final FetchReturnHomeHelper returnHomeHelper = new FetchReturnHomeHelper(this);
 
     Mode mode = Mode.IDLE;
     Phase phase = Phase.IDLE;
@@ -177,9 +171,9 @@ public final class MaterialFetchEngine {
     double lockedRadius;
 
     private final List<ContainerPosition> scanQueue = new ArrayList<>();
-    private int scanTotal;
-    private int scanDone;
-    private int scanSkipped;
+    int scanTotal;
+    int scanDone;
+    int scanSkipped;
 
     final Map<String, ActiveGoal> goals = new LinkedHashMap<>();
     final Map<String, ActiveGoal> prepGoals = new LinkedHashMap<>();
@@ -195,9 +189,9 @@ public final class MaterialFetchEngine {
 
     // 二期：递归合成与仍缺跳转商店
     boolean craftingReturnAfterPack;
-    private boolean hadMissingOnStart;
+    boolean hadMissingOnStart;
     @Nullable
-    private MaterialListBase sourceMaterialList;
+    MaterialListBase sourceMaterialList;
 
     // 收尾全装箱状态
     boolean finalPackingMode;
@@ -598,7 +592,7 @@ public final class MaterialFetchEngine {
             case BARITONE_APPROACH -> tickBaritoneApproach();
             case ROUTE_APPROACH -> tickRouteApproach();
             case OPEN_WAIT_CONTENT -> tickOpenWaitContent();
-            case WITHDRAW_ITEMS -> tickWithdrawItems();
+            case WITHDRAW_ITEMS -> withdrawHandler.tickWithdrawItems();
             case CLOSE_SYNC -> tickCloseSync();
             case PACK_START -> packController.tickPackStart();
             case PACK_QS_WAIT_OPEN -> packController.tickPackQsWaitOpen();
@@ -653,8 +647,8 @@ public final class MaterialFetchEngine {
             case RESTORE_OPEN_WAIT -> dumpAndStashController.tickRestoreOpenWait();
             case RESTORE_TAKE_ITEMS -> dumpAndStashController.tickRestoreTakeItems();
             case RESTORE_CLOSE_WAIT -> dumpAndStashController.tickRestoreCloseWait();
-            case RETURN_HOME_BARITONE -> tickReturnHomeBaritone();
-            case RETURN_HOME_ROUTE -> tickReturnHomeRoute();
+            case RETURN_HOME_BARITONE -> returnHomeHelper.tickReturnHomeBaritone();
+            case RETURN_HOME_ROUTE -> returnHomeHelper.tickReturnHomeRoute();
             case IDLE, PAUSED_FULL -> {}
         }
     }
@@ -878,54 +872,24 @@ public final class MaterialFetchEngine {
         BlockPos blockPos = pickCloserBlock(target);
         currentTarget = target;
         currentTargetBlock = blockPos;
-        double eyeDistSqr = mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(blockPos));
-        if (eyeDistSqr <= BARITONE_CONTAINER_REACH_SQR) {
-            beginOpenContainer(target, blockPos);
+        if (ContainerApproachOps.tryStartApproach(
+                this,
+                target,
+                blockPos,
+                Phase.ROUTE_APPROACH,
+                Phase.BARITONE_APPROACH,
+                200L,
+                true,
+                "§b[LitematicaHelper] §3" + label + " (传送校验) → §e" + blockPos.toShortString(),
+                "§b[LitematicaHelper] §3" + label + " (分段传送) → §e" + blockPos.toShortString(),
+                "§b[LitematicaHelper] §3" + label + " (Baritone) → §e" + blockPos.toShortString(),
+                () -> beginOpenContainer(target, blockPos))) {
             return true;
         }
-        Vec3 curPos = mc.player.position();
-        if (module.fetchTravelMode.get() == FetchTravelMode.TELEPORT_THEN_BARITONE) {
-            double maxDist = module.fetchMaxTeleportDistance.get();
-            if (target.getCenterPosition().distanceToSqr(curPos) <= (maxDist + 6.0D) * (maxDist + 6.0D)) {
-                Vec3 standPos = SelectionChestFinder.findHoverStandPos(mc, blockPos, curPos);
-                if (standPos != null) {
-                    if (RemoteContainerOps.executeDirectTeleport(mc, curPos, standPos, maxDist)) {
-                        RemoteContainerOps.keepAnchoredAtStandPos(mc);
-                        if (standPos.distanceToSqr(curPos) > 1.0E-4D) {
-                            setActiveRoute(TeleportRoute.verifying(mc, standPos, maxDist));
-                            phase = Phase.ROUTE_APPROACH;
-                            phaseStartTick = mc.level.getGameTime();
-                            updateProgress("§b[LitematicaHelper] §3" + label + " (传送校验) → §e" + blockPos.toShortString());
-                            return true;
-                        }
-                        beginOpenContainer(target, blockPos);
-                        return true;
-                    }
-                    TeleportRoute planned = TeleportRoute.plan(mc, curPos, standPos, maxDist);
-                    if (planned != null) {
-                        setActiveRoute(planned);
-                        phase = Phase.ROUTE_APPROACH;
-                        phaseStartTick = mc.level.getGameTime();
-                        updateProgress("§b[LitematicaHelper] §3" + label + " (分段传送) → §e" + blockPos.toShortString());
-                        return true;
-                    }
-                }
-            }
-        }
-        if (!BaritoneContainerHelper.isBaritoneAvailable()) {
-            Debug.chat("§e[LitematicaHelper] 目标超出传送距离且未安装 Baritone，跳过容器 " + blockPos.toShortString());
-            currentTarget = null;
-            currentTargetBlock = null;
-            return false;
-        }
-        long now = mc.level.getGameTime();
-        double dist = Math.sqrt(target.getCenterPosition().distanceToSqr(curPos));
-        phaseStartTick = now;
-        deadlineTick = now + Math.max(200L, (long) (dist * 14.0D));
-        setBaritoneGoal(buildContainerBaritoneGoal(target, blockPos));
-        phase = Phase.BARITONE_APPROACH;
-        updateProgress("§b[LitematicaHelper] §3" + label + " (Baritone) → §e" + blockPos.toShortString());
-        return true;
+        Debug.chat("§e[LitematicaHelper] 目标超出传送距离且未安装 Baritone，跳过容器 " + blockPos.toShortString());
+        currentTarget = null;
+        currentTargetBlock = null;
+        return false;
     }
 
     IPathGoal buildContainerBaritoneGoal(
@@ -936,65 +900,33 @@ public final class MaterialFetchEngine {
     }
 
     private void tickBaritoneApproach() {
-        if (currentTarget == null || currentTargetBlock == null) {
-            cancelBaritone();
-            phase = Phase.PICK_NEXT;
-            return;
-        }
-        if (!SelectionChestFinder.isValidOpenableContainer(mc, currentTarget)) {
-            cancelBaritone();
-            handleTargetFailed();
-            return;
-        }
-        BlockPos closer = pickCloserBlock(currentTarget);
-        double distSqr = mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(closer));
-        if (distSqr <= BARITONE_CONTAINER_REACH_SQR) {
-            currentTargetBlock = closer;
-            cancelBaritone();
-            beginOpenContainer(currentTarget, closer);
-            return;
-        }
-        long now = mc.level.getGameTime();
-        boolean stalled = now - phaseStartTick >= 6L && !BaritonePathGuard.isPathingActive();
-        if (now >= deadlineTick || stalled) {
-            cancelBaritone();
-            handleTargetFailed();
-        }
+        ContainerApproachOps.tickBaritoneApproach(
+                this,
+                currentTarget,
+                currentTargetBlock,
+                true,
+                closer -> {
+                    currentTargetBlock = closer;
+                    beginOpenContainer(currentTarget, closer);
+                },
+                () -> phase = Phase.PICK_NEXT,
+                this::handleTargetFailed);
     }
 
     private void tickRouteApproach() {
-        if (activeRoute == null || currentTarget == null || currentTargetBlock == null) {
-            cancelRoute();
-            handleTargetFailed();
-            return;
-        }
-        TeleportRoute.State state = activeRoute.tick();
-        if (state == TeleportRoute.State.RUNNING) {
-            return;
-        }
-        cancelRoute();
-        if (state == TeleportRoute.State.FAILED) {
-            if (BaritoneContainerHelper.isBaritoneAvailable()) {
-                long now = mc.level.getGameTime();
-                double dist = Math.sqrt(currentTarget.getCenterPosition().distanceToSqr(mc.player.position()));
-                phaseStartTick = now;
-                deadlineTick = now + Math.max(200L, (long) (dist * 14.0D));
-                setBaritoneGoal(buildContainerBaritoneGoal(currentTarget, currentTargetBlock));
-                phase = Phase.BARITONE_APPROACH;
-                return;
-            }
-            handleTargetFailed();
-            return;
-        }
-        double distSqr = mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(currentTargetBlock));
-        if (distSqr > 25.0D) {
-            handleTargetFailed();
-            return;
-        }
-        beginOpenContainer(currentTarget, currentTargetBlock);
+        ContainerApproachOps.tickRouteApproach(
+                this,
+                currentTarget,
+                currentTargetBlock,
+                Phase.BARITONE_APPROACH,
+                200L,
+                null,
+                25.0D,
+                arrivedPos -> beginOpenContainer(currentTarget, arrivedPos),
+                this::handleTargetFailed);
     }
 
-    private void handleTargetFailed() {
+    void handleTargetFailed() {
         if (mode == Mode.SCANNING) {
             scanSkipped++;
         } else if (currentTarget != null) {
@@ -1009,13 +941,7 @@ public final class MaterialFetchEngine {
     private void beginOpenContainer(ContainerPosition target, BlockPos blockPos) {
         currentTarget = target;
         currentTargetBlock = blockPos;
-        sawOpenPacket = false;
-        sawContentPacket = false;
-        openedScreenTitle = null;
-        waitTicksLeft = module.fetchResponseTimeoutTicks.get();
-        phase = Phase.OPEN_WAIT_CONTENT;
-        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(blockPos), Direction.UP, blockPos, false);
-        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+        ContainerApproachOps.beginOpenContainer(this, blockPos, Phase.OPEN_WAIT_CONTENT);
     }
 
     private void tickOpenWaitContent() {
@@ -1023,8 +949,8 @@ public final class MaterialFetchEngine {
             phase = Phase.PICK_NEXT;
             return;
         }
-        AbstractContainerMenu menu = mc.player.containerMenu;
-        if (sawContentPacket && menu != null && menu != mc.player.inventoryMenu) {
+        if (ContainerApproachOps.isOpenReady(this)) {
+            AbstractContainerMenu menu = mc.player.containerMenu;
             int topSize = RemoteContainerOps.countTopSlots(menu);
             if (topSize > 0) {
                 FetchWhitelistStore.writeToChestHistory(mc, currentTarget, menu, topSize, openedScreenTitle);
@@ -1048,200 +974,15 @@ public final class MaterialFetchEngine {
         }
     }
 
-    private void tickWithdrawItems() {
-        AbstractContainerMenu menu = mc.player.containerMenu;
-        if (currentTarget == null || menu == null || menu == mc.player.inventoryMenu) {
-            handleTargetFailed();
-            return;
-        }
-        int topSize = RemoteContainerOps.countTopSlots(menu);
-        int clicked = withdrawOneMatchingSlot(menu, topSize);
-        if (clicked == WITHDRAW_STARTED_UNPACK) {
-            return;
-        }
-        if (clicked > 0) {
-            actionCooldown = module.fetchClickDelayTicks.get();
-            if (packAfterPrepGoals && !hasRemainingPrepGoals()) {
-                // 按需备盒目标已取足，立刻关箱回装箱阶段，避免多等一拍把仍有余量的仓库箱误标耗尽
-                packClosePendingTicks = 1;
-                phase = Phase.CLOSE_SYNC;
-                return;
-            }
-            if (!packAfterPrepGoals
-                    && module.fetchAutoPackEmptyShulker.get()
-                    && countEmptyMainSlots() <= module.fetchReserveEmptySlots.get()
-                    && hasPackableCollectedItemsInInv()) {
-                packClosePendingTicks = 1;
-                phase = Phase.CLOSE_SYNC;
-            }
-            return;
-        }
-        // 仅当箱内已无任何需要物品时才标记穷尽；若仅因背包已满装不下或按需备盒已满足，保留该箱供后续取货
-        if (clicked == 0 && (!packAfterPrepGoals || hasRemainingPrepGoals())) {
-            depletedOrFailed.add(currentTarget);
-        } else if (clicked < 0 && !packAfterPrepGoals) {
-            packNeededAfterWithdraw = true;
-        }
-        packClosePendingTicks = 1;
-        phase = Phase.CLOSE_SYNC;
-    }
-
-    private int withdrawOneMatchingSlot(AbstractContainerMenu menu, int topSize) {
-        boolean blockedByFull = false;
-        boolean unpackMode = module.fetchShulkerBoxes.get() && module.fetchUnpackShulkerBoxes.get();
-        // 先取散装；散装无命中时再处理箱内非空潜影盒（拆盒模式支持普通与备盒材料，整盒取走仅用于普通材料）
-        int passCount = (module.fetchShulkerBoxes.get() && (unpackMode || !packAfterPrepGoals)) ? 2 : 1;
-        for (int pass = 0; pass < passCount; pass++) {
-            for (int slotIdx = 0; slotIdx < topSize && slotIdx < menu.slots.size(); slotIdx++) {
-                ItemStack stack = menu.getSlot(slotIdx).getItem();
-                if (stack == null || stack.isEmpty()) {
-                    continue;
-                }
-                if (pass == 0) {
-                    // 散装取物阶段不匹配装有物品的潜影盒或粘液自定义盒，避免误拿非空盒充当空潜影盒/投影潜影盒材料
-                    if (ShulkerBoxUtils.isShulkerBox(stack)
-                            && (!ShulkerBoxUtils.isEmptyShulkerBox(stack)
-                                    || ItemMatchUtils.getSlimefunId(stack) != null)) {
-                        continue;
-                    }
-                    String key = ItemMatchUtils.toCacheKey(stack);
-                    ActiveGoal prepGoal = prepGoals.get(key);
-                    ActiveGoal goal = packAfterPrepGoals ? null : goals.get(key);
-                    int prepNeed = prepGoal != null ? Math.max(0, prepGoal.remaining) : 0;
-                    int mainNeed = goal != null ? Math.max(0, goal.remaining) : 0;
-                    int totalNeed = prepNeed + mainNeed;
-                    if (totalNeed <= 0) {
-                        continue;
-                    }
-                    if (!FetchInventoryHelper.playerMenuCanAccept(menu, topSize, stack)) {
-                        blockedByFull = true;
-                        continue;
-                    }
-                    int moved = transferUpToAmount(menu, topSize, slotIdx, stack, totalNeed, key);
-                    if (moved <= 0) {
-                        blockedByFull = true;
-                        continue;
-                    }
-                    recordWithdrawnAmount(key, moved, prepGoal, prepNeed, goal, mainNeed);
-                    return moved;
-                } else if (ShulkerBoxUtils.isNonEmptyShulkerBox(stack)
-                        && ItemMatchUtils.getSlimefunId(stack) == null) {
-                    Map<String, Integer> insideNeeds = new LinkedHashMap<>();
-                    List<ItemStack> matchingSamples = new ArrayList<>();
-                    for (ItemStack inside : ShulkerBoxUtils.readShulkerContents(stack)) {
-                        if (inside == null || inside.isEmpty()) {
-                            continue;
-                        }
-                        String ik = ItemMatchUtils.toCacheKey(inside);
-                        ActiveGoal prepGoal = unpackMode ? prepGoals.get(ik) : null;
-                        ActiveGoal goal = packAfterPrepGoals ? null : goals.get(ik);
-                        int need = (prepGoal != null ? Math.max(0, prepGoal.remaining) : 0)
-                                + (goal != null ? Math.max(0, goal.remaining) : 0);
-                        if (need > 0) {
-                            insideNeeds.merge(ik, inside.getCount(), Integer::sum);
-                            matchingSamples.add(inside);
-                        }
-                    }
-                    if (insideNeeds.isEmpty()) {
-                        continue;
-                    }
-                    if (unpackMode) {
-                        if (unpackController.isFailedSlot(currentTarget, slotIdx)) {
-                            continue;
-                        }
-                        if (!FetchInventoryHelper.canBorrowAndExtractFromShulker(menu, topSize, matchingSamples)) {
-                            blockedByFull = true;
-                            continue;
-                        }
-                        if (!module.fetchQuickShulkerEnabled.get()
-                                && ShulkerBoxUtils.findPlacementTarget(mc, badPlacePositions) == null) {
-                            unpackController.markFailedSlot(currentTarget, slotIdx);
-                            Debug.chat("§e[LitematicaHelper] 附近找不到可放置潜影盒的空位，跳过拆盒");
-                            continue;
-                        }
-                        unpackController.beginBorrowShulkerForUnpack(menu, slotIdx, stack);
-                        return WITHDRAW_STARTED_UNPACK;
-                    }
-                    if (!FetchInventoryHelper.playerMenuCanAccept(menu, topSize, stack)) {
-                        blockedByFull = true;
-                        continue;
-                    }
-                    mc.gameMode.handleContainerInput(
-                            menu.containerId, slotIdx, 0, ContainerInput.QUICK_MOVE, mc.player);
-                    int counted = 0;
-                    for (Map.Entry<String, Integer> e : insideNeeds.entrySet()) {
-                        ActiveGoal goal = goals.get(e.getKey());
-                        if (goal != null && goal.remaining > 0) {
-                            int take = Math.min(goal.remaining, e.getValue());
-                            goal.collected += take;
-                            goal.remaining = Math.max(0, goal.remaining - take);
-                            counted += take;
-                            totalCollectedItems += take;
-                            collectedItemKeys.add(e.getKey());
-                        }
-                    }
-                    updateProgress("§b[LitematicaHelper] §3整盒取走潜影盒 §7(折合 " + counted + " 个)");
-                    return Math.max(1, counted);
-                }
-            }
-        }
-        return blockedByFull ? -1 : 0;
-    }
-
-    void recordWithdrawnAmount(
-            String key,
-            int moved,
-            @Nullable ActiveGoal prepGoal,
-            int prepNeed,
-            @Nullable ActiveGoal goal,
-            int mainNeed) {
-        int prepTake = prepNeed > 0 ? Math.min(prepNeed, moved) : 0;
-        if (prepTake > 0 && prepGoal != null) {
-            prepGoal.collected += prepTake;
-            prepGoal.remaining = Math.max(0, prepGoal.remaining - prepTake);
-        }
-        int goalTake = mainNeed > 0 ? Math.min(mainNeed, Math.max(0, moved - prepTake)) : 0;
-        if (goalTake > 0 && goal != null) {
-            goal.collected += goalTake;
-            goal.remaining = Math.max(0, goal.remaining - goalTake);
-            totalCollectedItems += goalTake;
-            collectedItemKeys.add(key);
-            if (ShulkerBoxUtils.isShulkerBox(goal.sample)) {
-                schematicShulkerReserved.merge(key, goalTake, Integer::sum);
-            }
-        }
-        if (goalTake > 0 && goal != null) {
-            updateProgress("§b[LitematicaHelper] §3收集 §f" + goal.displayName + " §7(已收 " + totalCollectedItems + ")");
-        } else if (prepTake > 0 && prepGoal != null) {
-            String prepTag = ShulkerBoxUtils.isShulkerBox(prepGoal.sample) ? "取空潜影盒" : "取合盒材料";
-            updateProgress(String.format(
-                    "§b[LitematicaHelper] §d%s §f%s §7(%d/%d)",
-                    prepTag,
-                    prepGoal.displayName,
-                    prepGoal.collected,
-                    prepGoal.requested));
-        }
-    }
-
     private void tickCloseSync() {
-        if (packClosePendingTicks > 0) {
-            packClosePendingTicks--;
-            return;
-        }
-        AbstractContainerMenu menu = mc.player.containerMenu;
-        if (currentTarget != null && menu != null && menu != mc.player.inventoryMenu) {
-            int topSize = RemoteContainerOps.countTopSlots(menu);
-            if (topSize > 0) {
-                FetchWhitelistStore.writeToChestHistory(mc, currentTarget, menu, topSize, openedScreenTitle);
-            }
-        }
-        RemoteContainerOps.closeSilentContainerIfOpen(mc);
-        currentTarget = null;
-        currentTargetBlock = null;
-        phase = Phase.PICK_NEXT;
+        ContainerApproachOps.tickCloseWithHistory(this, currentTarget, () -> {
+            currentTarget = null;
+            currentTargetBlock = null;
+            phase = Phase.PICK_NEXT;
+        });
     }
 
-    private boolean hasRemainingPrepGoals() {
+    boolean hasRemainingPrepGoals() {
         for (ActiveGoal g : prepGoals.values()) {
             if (g.remaining > 0) {
                 return true;
@@ -1345,121 +1086,7 @@ public final class MaterialFetchEngine {
     // ==================== 返回锁定起点 ====================
 
     void beginReturnHome() {
-        if (lockedAnchorPos == null || mc.player.position().distanceToSqr(lockedAnchorPos) <= 9.0D) {
-            onArrivedAtHome();
-            return;
-        }
-        Vec3 cur = mc.player.position();
-        if (module.fetchTravelMode.get() == FetchTravelMode.TELEPORT_THEN_BARITONE) {
-            double maxDist = module.fetchMaxTeleportDistance.get();
-            if (cur.distanceToSqr(lockedAnchorPos) <= (maxDist + 6.0D) * (maxDist + 6.0D)) {
-                if (RemoteContainerOps.executeDirectTeleport(mc, cur, lockedAnchorPos, maxDist)) {
-                    RemoteContainerOps.alignAndAnchor(mc, lockedAnchorPos);
-                    onArrivedAtHome();
-                    return;
-                }
-                TeleportRoute planned = TeleportRoute.plan(mc, cur, lockedAnchorPos, maxDist);
-                if (planned != null) {
-                    setActiveRoute(planned);
-                    phase = Phase.RETURN_HOME_ROUTE;
-                    updateProgress(craftController.returnHomeForCraftTable
-                            ? "§b[LitematicaHelper] §3返回锁定起点寻找工作台..."
-                            : "§b[LitematicaHelper] §3返回锁定起点...");
-                    return;
-                }
-            }
-        }
-        if (BaritoneContainerHelper.isBaritoneAvailable()) {
-            long now = mc.level.getGameTime();
-            double dist = Math.sqrt(cur.distanceToSqr(lockedAnchorPos));
-            phaseStartTick = now;
-            deadlineTick = now + Math.max(200L, (long) (dist * 14.0D));
-            setBaritoneGoal(new GoalNear(BlockPos.containing(lockedAnchorPos), 2.0D));
-            phase = Phase.RETURN_HOME_BARITONE;
-            updateProgress(craftController.returnHomeForCraftTable
-                    ? "§b[LitematicaHelper] §3Baritone 返回起点寻找工作台..."
-                    : "§b[LitematicaHelper] §3Baritone 返回锁定起点...");
-            return;
-        }
-        onArrivedAtHome();
-    }
-
-    private void onArrivedAtHome() {
-        if (craftController.returnHomeForCraftTable) {
-            craftController.returnHomeForCraftTable = false;
-            phase = Phase.CRAFT_START;
-            return;
-        }
-        finishRun();
-    }
-
-    private void tickReturnHomeBaritone() {
-        if (lockedAnchorPos == null || mc.player.position().distanceToSqr(lockedAnchorPos) <= 9.0D) {
-            cancelBaritone();
-            onArrivedAtHome();
-            return;
-        }
-        long now = mc.level.getGameTime();
-        boolean stalled = now - phaseStartTick >= 6L && !BaritonePathGuard.isPathingActive();
-        if (now >= deadlineTick || stalled) {
-            cancelBaritone();
-            onArrivedAtHome();
-        }
-    }
-
-    private void tickReturnHomeRoute() {
-        if (activeRoute == null) {
-            onArrivedAtHome();
-            return;
-        }
-        TeleportRoute.State state = activeRoute.tick();
-        if (state == TeleportRoute.State.RUNNING) {
-            return;
-        }
-        cancelRoute();
-        onArrivedAtHome();
-    }
-
-    private void finishRun() {
-        if (mode == Mode.SCANNING) {
-            String msg = String.format(
-                    "§a[LitematicaHelper] 扫描完成：成功记录 %d 个，跳过 %d 个（共 %d 个）",
-                    scanDone, scanSkipped, scanTotal);
-            clearAllState();
-            progressBar.finish(msg);
-            return;
-        }
-        int shortfallTypes = 0;
-        int shortfallTotal = 0;
-        int satisfiedTypes = 0;
-        for (ActiveGoal goal : goals.values()) {
-            if (goal.remaining > 0) {
-                shortfallTypes++;
-                shortfallTotal += goal.remaining;
-            } else {
-                satisfiedTypes++;
-            }
-        }
-        int restoredCount = dumpAndStashController.getRestoredItemCount();
-        String summary = String.format(
-                "§a[LitematicaHelper] 自动收集完成：收齐 %d 种 / 取出 %d 个%s，装箱 %d 盒%s%s%s（锁定起点半径 %s）",
-                satisfiedTypes,
-                totalCollectedItems,
-                totalCraftedItems > 0 ? String.format("，自动合成 %d 个", totalCraftedItems) : "",
-                packedShulkerCount,
-                depositedShulkerCount > 0 ? String.format("（存入卸货容器 %d 盒）", depositedShulkerCount) : "",
-                restoredCount > 0 ? String.format("，已取回原背包 %d 格", restoredCount) : "",
-                shortfallTypes > 0 ? String.format(" | §e仍缺 %d 种 / %d 个", shortfallTypes, shortfallTotal) : "",
-                formatRadius(lockedRadius));
-        boolean openShop = (shortfallTypes > 0 || hadMissingOnStart)
-                && module.fetchOpenShopOnShortfall.get()
-                && sourceMaterialList != null;
-        MaterialListBase listForShop = sourceMaterialList;
-        clearAllState();
-        progressBar.finish(summary);
-        if (openShop && listForShop != null) {
-            HostScreens.set(mc, new LitematicaMaterialBuyScreen(HostScreens.current(mc), listForShop));
-        }
+        returnHomeHelper.beginReturnHome();
     }
 
     // ==================== 辅助方法 ====================
@@ -1511,56 +1138,11 @@ public final class MaterialFetchEngine {
                 continue;
             }
             int reserved = shulkerPrepReserved.getOrDefault(key, 0);
-            if (total - st.getCount() >= reserved) {
+            if (total > reserved) {
                 return true;
             }
         }
         return false;
-    }
-
-    int transferUpToAmount(
-            AbstractContainerMenu menu,
-            int topSize,
-            int fromSlot,
-            ItemStack stack,
-            int desiredAmount,
-            String key) {
-        if (desiredAmount <= 0 || stack == null || stack.isEmpty()) {
-            return 0;
-        }
-        int beforeInv = FetchInventoryHelper.countPlayerItemInMenu(menu, topSize, key);
-        int beforeSlotCount = stack.getCount();
-        if (beforeSlotCount <= desiredAmount) {
-            mc.gameMode.handleContainerInput(
-                    menu.containerId, fromSlot, 0, ContainerInput.QUICK_MOVE, mc.player);
-        } else {
-            if (!menu.getCarried().isEmpty()) {
-                return 0;
-            }
-            int toSlot = FetchInventoryHelper.findMainInvTargetSlot(menu, topSize, stack);
-            if (toSlot < 0) {
-                return 0;
-            }
-            ItemStack toStack = menu.getSlot(toSlot).getItem();
-            int maxStack = Math.max(1, stack.getMaxStackSize());
-            int spaceInTarget = toStack.isEmpty() ? maxStack : Math.max(0, maxStack - toStack.getCount());
-            int moveNow = Math.min(desiredAmount, spaceInTarget);
-            if (moveNow <= 0) {
-                return 0;
-            }
-            InvTasks.moveStackFromToAmount(menu, fromSlot, toSlot, moveNow);
-            if (!menu.getCarried().isEmpty()) {
-                mc.gameMode.handleContainerInput(
-                        menu.containerId, fromSlot, 0, ContainerInput.PICKUP, mc.player);
-            }
-        }
-        int afterInv = FetchInventoryHelper.countPlayerItemInMenu(menu, topSize, key);
-        int moved = Math.max(0, afterInv - beforeInv);
-        if (moved <= 0) {
-            int afterSlotCount = menu.getSlot(fromSlot).getItem().getCount();
-            moved = Math.max(0, beforeSlotCount - afterSlotCount);
-        }
-        return moved;
     }
 
     void setBaritoneGoal(IPathGoal goal) {
@@ -1587,6 +1169,10 @@ public final class MaterialFetchEngine {
         progressBar.update(text);
     }
 
+    void finishProgress(String text) {
+        progressBar.finish(text);
+    }
+
     private void resetTransientState() {
         cancelBaritone();
         cancelRoute();
@@ -1610,7 +1196,7 @@ public final class MaterialFetchEngine {
         unpackController.clearActiveState();
     }
 
-    private void clearAllState() {
+    void clearAllState() {
         resetTransientState();
         mode = Mode.IDLE;
         phase = Phase.IDLE;

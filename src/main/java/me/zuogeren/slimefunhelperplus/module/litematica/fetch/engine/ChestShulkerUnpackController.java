@@ -3,37 +3,23 @@ package me.zuogeren.slimefunhelperplus.module.litematica.fetch.engine;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
-import me.matl114.hacks.utils.ClientUtils;
-import me.matl114.hacks.utils.move.goal.GoalBlockPos;
 import me.matl114.utils.Debug;
 import me.matl114.utils.world.ContainerPosition;
-import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchTravelMode;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.FetchWhitelistStore;
-import me.zuogeren.slimefunhelperplus.module.litematica.fetch.QuickShulkerMode;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.engine.MaterialFetchEngine.ActiveGoal;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.engine.MaterialFetchEngine.Phase;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.RemoteContainerOps;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.SelectionChestFinder;
-import me.zuogeren.slimefunhelperplus.module.litematica.restock.TeleportRoute;
-import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
-import me.zuogeren.slimefunhelperplus.util.BaritonePathGuard;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
 import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import me.zuogeren.slimefunhelperplus.util.SilentContainerUtils;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -245,18 +231,13 @@ final class ChestShulkerUnpackController {
             engine.phase = Phase.PICK_NEXT;
             return;
         }
-        if (engine.module.fetchQuickShulkerEnabled.get()) {
-            QuickShulkerMode qsMode = engine.module.fetchQuickShulkerMode.get();
-            if (engine.quickShulker.canUseMode(qsMode)
-                    && engine.quickShulker.tryOpenCarriedShulker(engine.mc, unpackBoxInvSlot, qsMode)) {
-                unpackUsingQuickShulker = true;
-                engine.sawOpenPacket = false;
-                engine.sawContentPacket = false;
-                engine.waitTicksLeft = engine.module.fetchResponseTimeoutTicks.get();
-                engine.phase = Phase.UNPACK_QS_WAIT_OPEN;
-                engine.updateProgress("§b[LitematicaHelper] §d快捷开盒拆取精确材料...");
-                return;
-            }
+        if (ShulkerBoxSessionHelper.tryOpenViaQuickShulker(
+                engine,
+                unpackBoxInvSlot,
+                Phase.UNPACK_QS_WAIT_OPEN,
+                "§b[LitematicaHelper] §d快捷开盒拆取精确材料...")) {
+            unpackUsingQuickShulker = true;
+            return;
         }
         tryPlaceBorrowedShulkerForUnpack();
     }
@@ -270,23 +251,23 @@ final class ChestShulkerUnpackController {
             beginReturnUnpackedShulkerToChest();
             return;
         }
-        BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
-        if (!ShulkerBoxUtils.placeFromSlot(
-                engine.mc, unpackBoxInvSlot, hit, ShulkerBoxUtils::isNonEmptyShulkerBox)) {
-            engine.badPlacePositions.add(placePos);
+        BlockPos placePos = ShulkerBoxSessionHelper.tryPlaceBoxFromSlot(
+                engine,
+                unpackBoxInvSlot,
+                hit,
+                false,
+                Phase.UNPACK_PLACE_WAIT,
+                "§b[LitematicaHelper] §d放置潜影盒拆取精确材料...");
+        if (placePos == null) {
             failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
             beginReturnUnpackedShulkerToChest();
             return;
         }
         unpackShulkerPos = placePos;
-        engine.waitTicksLeft = 15;
-        engine.phase = Phase.UNPACK_PLACE_WAIT;
-        engine.updateProgress("§b[LitematicaHelper] §d放置潜影盒拆取精确材料...");
     }
 
     void tickUnpackQsWaitOpen() {
-        AbstractContainerMenu menu = engine.mc.player.containerMenu;
-        if (engine.sawContentPacket && menu != null && menu != engine.mc.player.inventoryMenu) {
+        if (ContainerApproachOps.isOpenReady(engine)) {
             engine.phase = Phase.UNPACK_MOVE_ITEMS;
             return;
         }
@@ -298,41 +279,27 @@ final class ChestShulkerUnpackController {
     }
 
     void tickUnpackPlaceWait() {
-        if (unpackShulkerPos == null) {
-            beginReturnUnpackedShulkerToChest();
-            return;
-        }
-        if (ShulkerBoxUtils.isShulkerBlockAt(engine.mc, unpackShulkerPos)) {
-            engine.sawOpenPacket = false;
-            engine.sawContentPacket = false;
-            engine.waitTicksLeft = engine.module.fetchResponseTimeoutTicks.get();
-            engine.phase = Phase.UNPACK_OPEN_WAIT;
-            engine.mc.gameMode.useItemOn(
-                    engine.mc.player, InteractionHand.MAIN_HAND, ShulkerBoxUtils.openHitResult(unpackShulkerPos));
-            return;
-        }
-        if (--engine.waitTicksLeft <= 0) {
-            engine.badPlacePositions.add(unpackShulkerPos);
-            unpackShulkerPos = null;
-            failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
-            beginReturnUnpackedShulkerToChest();
-        }
+        ShulkerBoxSessionHelper.tickPlaceWait(
+                engine,
+                unpackShulkerPos,
+                Phase.UNPACK_OPEN_WAIT,
+                this::beginReturnUnpackedShulkerToChest,
+                () -> {
+                    unpackShulkerPos = null;
+                    failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
+                    beginReturnUnpackedShulkerToChest();
+                });
     }
 
     void tickUnpackOpenWait() {
-        AbstractContainerMenu menu = engine.mc.player.containerMenu;
-        if (engine.sawContentPacket && menu != null && menu != engine.mc.player.inventoryMenu) {
-            engine.phase = Phase.UNPACK_MOVE_ITEMS;
-            return;
-        }
-        if (--engine.waitTicksLeft <= 0) {
-            RemoteContainerOps.closeSilentContainerIfOpen(engine.mc);
-            if (unpackShulkerPos != null) {
-                engine.badPlacePositions.add(unpackShulkerPos);
-            }
-            failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
-            startBreakUnpackShulker();
-        }
+        ShulkerBoxSessionHelper.tickOpenWait(
+                engine,
+                unpackShulkerPos,
+                () -> engine.phase = Phase.UNPACK_MOVE_ITEMS,
+                () -> {
+                    failedUnpackChestSlots.add(unpackSlotKey(unpackOriginChest, unpackOriginChestSlot));
+                    startBreakUnpackShulker();
+                });
     }
 
     void tickUnpackMoveItems() {
@@ -361,13 +328,13 @@ final class ChestShulkerUnpackController {
                 unpackBlockedByFull = true;
                 continue;
             }
-            int moved = engine.transferUpToAmount(menu, topSize, slotIdx, st, totalNeed, key);
+            int moved = engine.withdrawHandler.transferUpToAmount(menu, topSize, slotIdx, st, totalNeed, key);
             if (moved <= 0) {
                 unpackBlockedByFull = true;
                 continue;
             }
             unpackMovedTotal += moved;
-            engine.recordWithdrawnAmount(key, moved, prepGoal, prepNeed, goal, mainNeed);
+            engine.withdrawHandler.recordWithdrawnAmount(key, moved, prepGoal, prepNeed, goal, mainNeed);
             engine.actionCooldown = engine.module.fetchClickDelayTicks.get();
             return;
         }
@@ -381,19 +348,12 @@ final class ChestShulkerUnpackController {
             engine.packClosePendingTicks--;
             return;
         }
-        if (unpackUsingQuickShulker && unpackBoxInvSlot >= 0 && unpackBoxInvSlot < 36) {
-            ItemStack box = engine.mc.player.getInventory().getItem(unpackBoxInvSlot);
-            engine.qsCloseBeforeContents = box.isEmpty() ? null : box.get(DataComponents.CONTAINER);
-        } else {
-            engine.qsCloseBeforeContents = null;
-        }
+        ShulkerBoxSessionHelper.snapshotBeforeQsClose(engine, unpackUsingQuickShulker, unpackBoxInvSlot);
         RemoteContainerOps.closeSilentContainerIfOpen(engine.mc);
         if (unpackUsingQuickShulker) {
             unpackUsingQuickShulker = false;
             if (unpackMovedTotal > 0) {
-                engine.qsPostCloseTicksLeft = 10;
-                engine.qsPostCloseElapsed = 0;
-                engine.phase = Phase.UNPACK_QS_POST_CLOSE_SYNC;
+                ShulkerBoxSessionHelper.beginQsPostCloseSync(engine, 10, Phase.UNPACK_QS_POST_CLOSE_SYNC);
                 return;
             }
             engine.qsCloseBeforeContents = null;
@@ -409,17 +369,7 @@ final class ChestShulkerUnpackController {
     }
 
     void tickUnpackQsPostCloseSync() {
-        engine.qsPostCloseElapsed++;
-        boolean synced = false;
-        if (unpackBoxInvSlot >= 0 && unpackBoxInvSlot < 36) {
-            ItemStack st = engine.mc.player.getInventory().getItem(unpackBoxInvSlot);
-            ItemContainerContents nowContents = st.isEmpty() ? null : st.get(DataComponents.CONTAINER);
-            if (!Objects.equals(nowContents, engine.qsCloseBeforeContents)) {
-                synced = true;
-            }
-        }
-        if ((synced && engine.qsPostCloseElapsed >= 2) || --engine.qsPostCloseTicksLeft <= 0) {
-            engine.qsCloseBeforeContents = null;
+        if (ShulkerBoxSessionHelper.tickQsPostCloseSync(engine, unpackBoxInvSlot)) {
             beginReturnUnpackedShulkerToChest();
         }
     }
@@ -427,65 +377,33 @@ final class ChestShulkerUnpackController {
     private void startBreakUnpackShulker() {
         // 破坏前快照 36 格背包（此时已拆出的散装材料都在背包内，唯一缺少的就是地上的潜影盒），便于回收后精准定位
         unpackInvSnapshotBeforeBreak = FetchInventoryHelper.snapshotMainInventory(engine.mc.player.getInventory());
-        engine.shulkerBreakStarted = false;
-        engine.shulkerCountBeforeBreak = ShulkerBoxUtils.countAllShulkerBoxes(engine.mc);
-        engine.phaseStartTick = engine.mc.level.getGameTime();
-        engine.deadlineTick = engine.phaseStartTick + 160L;
-        engine.phase = Phase.UNPACK_BREAK_SHULKER;
-        engine.updateProgress("§b[LitematicaHelper] §d正在挖起潜影盒准备放回原箱...");
+        ShulkerBoxSessionHelper.beginBreakShulker(
+                engine, Phase.UNPACK_BREAK_SHULKER, "§b[LitematicaHelper] §d正在挖起潜影盒准备放回原箱...");
     }
 
     void tickUnpackBreakShulker() {
-        if (unpackShulkerPos == null || !ShulkerBoxUtils.isShulkerBlockAt(engine.mc, unpackShulkerPos)) {
-            if (unpackShulkerPos != null) {
-                engine.sawDroppedShulkerEntity = false;
-                engine.phaseStartTick = engine.mc.level.getGameTime();
-                engine.deadlineTick =
-                        engine.phaseStartTick + (BaritoneContainerHelper.isBaritoneAvailable() ? 120L : 25L);
-                engine.phase = Phase.UNPACK_PICKUP_SHULKER;
-                return;
-            }
-            unpackShulkerPos = null;
-            beginReturnUnpackedShulkerToChest();
-            return;
-        }
-        if (engine.mc.level.getGameTime() >= engine.deadlineTick) {
-            BlockPos pos = unpackShulkerPos;
-            clearActiveState();
-            engine.pauseDueToFullInventory("挖起拆盒潜影盒超时（坐标 " + pos.toShortString() + "），请手动回收后继续");
-            return;
-        }
-        BaritoneContainerHelper.selectAndEquipBestTool(engine.mc, unpackShulkerPos);
-        Direction face = BaritoneContainerHelper.bestBreakFace(engine.mc.player, unpackShulkerPos);
-        if (!engine.shulkerBreakStarted) {
-            engine.shulkerBreakStarted = engine.mc.gameMode.startDestroyBlock(unpackShulkerPos, face);
-        } else if (!engine.mc.gameMode.continueDestroyBlock(unpackShulkerPos, face)) {
-            engine.shulkerBreakStarted = engine.mc.gameMode.startDestroyBlock(unpackShulkerPos, face);
-        }
-        ClientUtils.swing(engine.mc.player, InteractionHand.MAIN_HAND);
+        ShulkerBoxSessionHelper.tickBreakShulker(
+                engine,
+                unpackShulkerPos,
+                Phase.UNPACK_PICKUP_SHULKER,
+                null,
+                () -> {
+                    unpackShulkerPos = null;
+                    beginReturnUnpackedShulkerToChest();
+                },
+                () -> {
+                    BlockPos pos = unpackShulkerPos;
+                    clearActiveState();
+                    engine.pauseDueToFullInventory("挖起拆盒潜影盒超时（坐标 " + pos.toShortString() + "），请手动回收后继续");
+                });
     }
 
     void tickUnpackPickupShulker() {
-        BlockPos anchor = unpackShulkerPos != null ? unpackShulkerPos : engine.mc.player.blockPosition();
-        ItemEntity drop = BaritoneContainerHelper.findDroppedShulker(engine.mc.level, anchor, 6.0D);
-        if (drop != null) {
-            engine.sawDroppedShulkerEntity = true;
-            if (BaritoneContainerHelper.isBaritoneAvailable()) {
-                engine.setBaritoneGoal(new GoalBlockPos(drop.blockPosition()));
-            }
-            if (engine.mc.level.getGameTime() < engine.deadlineTick) {
-                return;
-            }
-        }
-        long now = engine.mc.level.getGameTime();
-        boolean pickedUp = ShulkerBoxUtils.countAllShulkerBoxes(engine.mc) > engine.shulkerCountBeforeBreak;
-        boolean spawnWindowPassed = now - engine.phaseStartTick >= 15L;
-        if (pickedUp || (drop == null && (engine.sawDroppedShulkerEntity || spawnWindowPassed)) || now >= engine.deadlineTick) {
-            engine.cancelBaritone();
+        ShulkerBoxSessionHelper.tickPickupShulker(engine, unpackShulkerPos, () -> {
             unpackShulkerPos = null;
             unpackBoxInvSlot = findReturnedUnpackBoxSlot();
             beginReturnUnpackedShulkerToChest();
-        }
+        });
     }
 
     private void beginReturnUnpackedShulkerToChest() {
@@ -504,48 +422,18 @@ final class ChestShulkerUnpackController {
         }
         BlockPos closer = engine.pickCloserBlock(unpackOriginChest);
         unpackOriginBlock = closer;
-        if (engine.mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(closer))
-                <= MaterialFetchEngine.BARITONE_CONTAINER_REACH_SQR) {
-            beginOpenUnpackReturnChest(closer);
-            return;
-        }
-        Vec3 curPos = engine.mc.player.position();
-        if (engine.module.fetchTravelMode.get() == FetchTravelMode.TELEPORT_THEN_BARITONE) {
-            double maxDist = engine.module.fetchMaxTeleportDistance.get();
-            if (unpackOriginChest.getCenterPosition().distanceToSqr(curPos) <= (maxDist + 6.0D) * (maxDist + 6.0D)) {
-                Vec3 standPos = SelectionChestFinder.findHoverStandPos(engine.mc, closer, curPos);
-                if (standPos != null) {
-                    if (RemoteContainerOps.executeDirectTeleport(engine.mc, curPos, standPos, maxDist)) {
-                        RemoteContainerOps.keepAnchoredAtStandPos(engine.mc);
-                        if (standPos.distanceToSqr(curPos) > 1.0E-4D) {
-                            engine.setActiveRoute(TeleportRoute.verifying(engine.mc, standPos, maxDist));
-                            engine.phase = Phase.UNPACK_RETURN_ROUTE;
-                            engine.phaseStartTick = engine.mc.level.getGameTime();
-                            engine.updateProgress("§b[LitematicaHelper] §d传送返回原箱放回潜影盒...");
-                            return;
-                        }
-                        beginOpenUnpackReturnChest(closer);
-                        return;
-                    }
-                    TeleportRoute planned = TeleportRoute.plan(engine.mc, curPos, standPos, maxDist);
-                    if (planned != null) {
-                        engine.setActiveRoute(planned);
-                        engine.phase = Phase.UNPACK_RETURN_ROUTE;
-                        engine.phaseStartTick = engine.mc.level.getGameTime();
-                        engine.updateProgress("§b[LitematicaHelper] §d传送返回原箱放回潜影盒...");
-                        return;
-                    }
-                }
-            }
-        }
-        if (BaritoneContainerHelper.isBaritoneAvailable()) {
-            long now = engine.mc.level.getGameTime();
-            double dist = Math.sqrt(unpackOriginChest.getCenterPosition().distanceToSqr(curPos));
-            engine.phaseStartTick = now;
-            engine.deadlineTick = now + Math.max(120L, (long) (dist * 14.0D));
-            engine.setBaritoneGoal(engine.buildContainerBaritoneGoal(unpackOriginChest, closer));
-            engine.phase = Phase.UNPACK_RETURN_BARITONE;
-            engine.updateProgress("§b[LitematicaHelper] §d返回原箱放回潜影盒...");
+        if (ContainerApproachOps.tryStartApproach(
+                engine,
+                unpackOriginChest,
+                closer,
+                Phase.UNPACK_RETURN_ROUTE,
+                Phase.UNPACK_RETURN_BARITONE,
+                120L,
+                true,
+                "§b[LitematicaHelper] §d传送返回原箱放回潜影盒...",
+                "§b[LitematicaHelper] §d传送返回原箱放回潜影盒...",
+                "§b[LitematicaHelper] §d返回原箱放回潜影盒...",
+                () -> beginOpenUnpackReturnChest(closer))) {
             return;
         }
         int slotNum = unpackBoxInvSlot + 1;
@@ -554,28 +442,24 @@ final class ChestShulkerUnpackController {
     }
 
     void tickUnpackReturnBaritone() {
-        if (unpackOriginChest == null || unpackOriginBlock == null) {
-            engine.cancelBaritone();
-            clearActiveState();
-            engine.pauseDueToFullInventory("放回潜影盒时原箱状态丢失，已暂停以免丢失物品");
-            return;
-        }
-        BlockPos closer = engine.pickCloserBlock(unpackOriginChest);
-        if (engine.mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(closer))
-                <= MaterialFetchEngine.BARITONE_CONTAINER_REACH_SQR) {
-            unpackOriginBlock = closer;
-            engine.cancelBaritone();
-            beginOpenUnpackReturnChest(closer);
-            return;
-        }
-        long now = engine.mc.level.getGameTime();
-        boolean stalled = now - engine.phaseStartTick >= 6L && !BaritonePathGuard.isPathingActive();
-        if (now >= engine.deadlineTick || stalled) {
-            engine.cancelBaritone();
-            int slotNum = unpackBoxInvSlot + 1;
-            clearActiveState();
-            engine.pauseDueToFullInventory("无法走回原箱放回潜影盒，盒子保留在背包第 " + slotNum + " 格，请手动放回后继续");
-        }
+        ContainerApproachOps.tickBaritoneApproach(
+                engine,
+                unpackOriginChest,
+                unpackOriginBlock,
+                false,
+                closer -> {
+                    unpackOriginBlock = closer;
+                    beginOpenUnpackReturnChest(closer);
+                },
+                () -> {
+                    clearActiveState();
+                    engine.pauseDueToFullInventory("放回潜影盒时原箱状态丢失，已暂停以免丢失物品");
+                },
+                () -> {
+                    int slotNum = unpackBoxInvSlot + 1;
+                    clearActiveState();
+                    engine.pauseDueToFullInventory("无法走回原箱放回潜影盒，盒子保留在背包第 " + slotNum + " 格，请手动放回后继续");
+                });
     }
 
     void tickUnpackReturnRoute() {
@@ -585,42 +469,32 @@ final class ChestShulkerUnpackController {
             engine.pauseDueToFullInventory("传送返回原箱失败，拆出的潜影盒仍在背包中，请手动放回后继续");
             return;
         }
-        TeleportRoute.State state = engine.activeRoute.tick();
-        if (state == TeleportRoute.State.RUNNING) {
-            return;
-        }
-        engine.cancelRoute();
-        if (state == TeleportRoute.State.FAILED) {
-            int slotNum = unpackBoxInvSlot + 1;
-            clearActiveState();
-            engine.pauseDueToFullInventory("传送返回原箱失败，拆出的潜影盒保留在背包第 " + slotNum + " 格，请手动放回后继续");
-            return;
-        }
-        beginOpenUnpackReturnChest(unpackOriginBlock);
+        ContainerApproachOps.tickRouteApproach(
+                engine,
+                unpackOriginChest,
+                unpackOriginBlock,
+                null,
+                0L,
+                null,
+                0.0D,
+                this::beginOpenUnpackReturnChest,
+                () -> {
+                    int slotNum = unpackBoxInvSlot + 1;
+                    clearActiveState();
+                    engine.pauseDueToFullInventory("传送返回原箱失败，拆出的潜影盒保留在背包第 " + slotNum + " 格，请手动放回后继续");
+                });
     }
 
     private void beginOpenUnpackReturnChest(BlockPos blockPos) {
-        engine.sawOpenPacket = false;
-        engine.sawContentPacket = false;
-        engine.openedScreenTitle = null;
-        engine.waitTicksLeft = engine.module.fetchResponseTimeoutTicks.get();
-        engine.phase = Phase.UNPACK_RETURN_OPEN_WAIT;
-        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(blockPos), Direction.UP, blockPos, false);
-        engine.mc.gameMode.useItemOn(engine.mc.player, InteractionHand.MAIN_HAND, hit);
+        ContainerApproachOps.beginOpenContainer(engine, blockPos, Phase.UNPACK_RETURN_OPEN_WAIT);
     }
 
     void tickUnpackReturnOpenWait() {
-        AbstractContainerMenu menu = engine.mc.player.containerMenu;
-        if (engine.sawContentPacket && menu != null && menu != engine.mc.player.inventoryMenu) {
-            engine.phase = Phase.UNPACK_RETURN_DEPOSIT;
-            return;
-        }
-        if (--engine.waitTicksLeft <= 0) {
-            RemoteContainerOps.closeSilentContainerIfOpen(engine.mc);
+        ContainerApproachOps.tickOpenWait(engine, Phase.UNPACK_RETURN_DEPOSIT, () -> {
             int slotNum = unpackBoxInvSlot + 1;
             clearActiveState();
             engine.pauseDueToFullInventory("重新打开原箱超时，拆出的潜影盒保留在背包第 " + slotNum + " 格，请手动放回后继续");
-        }
+        });
     }
 
     void tickUnpackReturnDeposit() {

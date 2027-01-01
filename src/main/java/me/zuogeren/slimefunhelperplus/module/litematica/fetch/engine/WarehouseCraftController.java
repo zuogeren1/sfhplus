@@ -6,32 +6,22 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import me.matl114.hacks.utils.ClientUtils;
-import me.matl114.hacks.utils.move.goal.GoalBlockPos;
 import me.matl114.utils.Debug;
-import me.zuogeren.slimefunhelperplus.module.litematica.fetch.QuickShulkerMode;
 import me.zuogeren.slimefunhelperplus.module.litematica.fetch.engine.MaterialFetchEngine.Phase;
 import me.zuogeren.slimefunhelperplus.module.litematica.restock.RemoteContainerOps;
-import me.zuogeren.slimefunhelperplus.util.BaritoneContainerHelper;
 import me.zuogeren.slimefunhelperplus.util.ItemMatchUtils;
 import me.zuogeren.slimefunhelperplus.util.ShulkerBoxUtils;
 import me.zuogeren.slimefunhelperplus.util.craft.AutoCrafter;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftRecipeDef;
 import me.zuogeren.slimefunhelperplus.util.craft.CraftStep;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.Nullable;
 
@@ -45,7 +35,6 @@ final class WarehouseCraftController {
     @Nullable
     CraftStep activeCraftStep;
     int activeCraftRemaining;
-    private int activeCraftBatch;
     private int activeCraftBeforeCount;
     @Nullable
     private BlockPos placedCraftTablePos;
@@ -113,7 +102,6 @@ final class WarehouseCraftController {
         pendingCraftSteps.clear();
         activeCraftStep = null;
         activeCraftRemaining = 0;
-        activeCraftBatch = 0;
         activeCraftBeforeCount = 0;
         placedCraftTablePos = null;
         openingCraftTablePos = null;
@@ -369,7 +357,6 @@ final class WarehouseCraftController {
             engine.pauseDueToFullInventory("合成产物时背包已满且无法装箱");
             return;
         }
-        activeCraftBatch = batch;
         activeCraftBeforeCount = AutoCrafter.countMatchingInPlayerSlots(menu, outSample);
         AutoCrafter.fillCraftingGrid(engine.mc, menu, activeCraftStep, batch);
         engine.waitTicksLeft = 1;
@@ -400,34 +387,12 @@ final class WarehouseCraftController {
         ItemStack result = menu.getSlot(0).getItem();
         if (!result.isEmpty()) {
             String outKey = ItemMatchUtils.toCacheKey(result);
+            ItemStack outItemSample = result.copyWithCount(1);
             int perCraft = Math.max(1, activeCraftStep.recipe().output().getCount());
             engine.mc.gameMode.handleContainerInput(
                     menu.containerId, 0, 0, ContainerInput.QUICK_MOVE, engine.mc.player);
-            if (menu.getSlot(0).getItem().isEmpty()) {
-                // 服务端会按已限批的 activeCraftBatch 一次结算全部合成；等待 2 tick 同步后再继续，不提前清空合成格
-                int stepsDone = Math.max(1, activeCraftBatch);
-                int craftedNow = stepsDone * perCraft;
-                if (engine.packController.craftingShulkerOnSpot) {
-                    engine.packController.consumeShulkerPrepStep(activeCraftStep, stepsDone);
-                } else {
-                    engine.totalCraftedItems += craftedNow;
-                    engine.collectedItemKeys.add(outKey);
-                    engine.packController.updateSchematicShulkerReservationOnCraft(
-                            activeCraftStep, result, outKey, stepsDone, craftedNow);
-                    craftPackRetriesForStep = 0;
-                    extractZeroMoveRetriesForStep = 0;
-                }
-                activeCraftRemaining = Math.max(0, activeCraftRemaining - stepsDone);
-                engine.actionCooldown = Math.max(2, engine.module.fetchClickDelayTicks.get());
-                if (activeCraftRemaining <= 0) {
-                    activeCraftStep = null;
-                    engine.phase = Phase.CRAFT_START;
-                } else {
-                    engine.phase = Phase.CRAFT_FILL_STEP;
-                }
-                return;
-            }
-            // 产物格未一次性清空（例如背包空间突发不足），按实际入包数量结算并清空残留后重新检查空间
+            boolean slotCleared = menu.getSlot(0).getItem().isEmpty();
+            // 按实际入包增量结算进度，避免产物格变空但未真正入包时虚扣
             int afterCount = AutoCrafter.countMatchingInPlayerSlots(menu, activeCraftStep.recipe().output());
             int gained = Math.max(0, afterCount - activeCraftBeforeCount);
             int stepsDone = gained / perCraft;
@@ -439,13 +404,15 @@ final class WarehouseCraftController {
                     engine.totalCraftedItems += craftedNow;
                     engine.collectedItemKeys.add(outKey);
                     engine.packController.updateSchematicShulkerReservationOnCraft(
-                            activeCraftStep, result, outKey, stepsDone, craftedNow);
+                            activeCraftStep, outItemSample, outKey, stepsDone, craftedNow);
                     craftPackRetriesForStep = 0;
                     extractZeroMoveRetriesForStep = 0;
                 }
                 activeCraftRemaining = Math.max(0, activeCraftRemaining - stepsDone);
             }
-            AutoCrafter.clearCraftingGrid(engine.mc, menu, gridSize);
+            if (!slotCleared) {
+                AutoCrafter.clearCraftingGrid(engine.mc, menu, gridSize);
+            }
             engine.actionCooldown = Math.max(2, engine.module.fetchClickDelayTicks.get());
             if (activeCraftRemaining <= 0) {
                 activeCraftStep = null;
@@ -536,18 +503,13 @@ final class WarehouseCraftController {
         extractMovedCount = 0;
         extractBlockedByFull = false;
         extractSawRemainingInBox = false;
-        if (engine.module.fetchQuickShulkerEnabled.get()) {
-            QuickShulkerMode qsMode = engine.module.fetchQuickShulkerMode.get();
-            if (engine.quickShulker.canUseMode(qsMode)
-                    && engine.quickShulker.tryOpenCarriedShulker(engine.mc, invSlot, qsMode)) {
-                extractUsingQuickShulker = true;
-                engine.sawOpenPacket = false;
-                engine.sawContentPacket = false;
-                engine.waitTicksLeft = engine.module.fetchResponseTimeoutTicks.get();
-                engine.phase = Phase.EXTRACT_QS_WAIT_OPEN;
-                engine.updateProgress("§b[LitematicaHelper] §d快捷开盒提取合成原料...");
-                return;
-            }
+        if (ShulkerBoxSessionHelper.tryOpenViaQuickShulker(
+                engine,
+                invSlot,
+                Phase.EXTRACT_QS_WAIT_OPEN,
+                "§b[LitematicaHelper] §d快捷开盒提取合成原料...")) {
+            extractUsingQuickShulker = true;
+            return;
         }
         extractUsingQuickShulker = false;
         BlockHitResult hit = ShulkerBoxUtils.findPlacementTarget(engine.mc, engine.badPlacePositions);
@@ -556,21 +518,18 @@ final class WarehouseCraftController {
             finishExtractCycle();
             return;
         }
-        BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
-        if (!ShulkerBoxUtils.placeFromSlot(engine.mc, invSlot, hit, ShulkerBoxUtils::isNonEmptyShulkerBox)) {
-            engine.badPlacePositions.add(placePos);
+        BlockPos placePos = ShulkerBoxSessionHelper.tryPlaceBoxFromSlot(
+                engine, invSlot, hit, false, Phase.EXTRACT_PLACE_WAIT, null);
+        if (placePos == null) {
             markExtractSlotExhausted(invSlot, targetKey);
             finishExtractCycle();
             return;
         }
         extractShulkerPos = placePos;
-        engine.waitTicksLeft = 15;
-        engine.phase = Phase.EXTRACT_PLACE_WAIT;
     }
 
     void tickExtractQsWaitOpen() {
-        AbstractContainerMenu menu = engine.mc.player.containerMenu;
-        if (engine.sawContentPacket && menu != null && menu != engine.mc.player.inventoryMenu) {
+        if (ContainerApproachOps.isOpenReady(engine)) {
             engine.phase = Phase.EXTRACT_MOVE_ITEMS;
             return;
         }
@@ -583,15 +542,12 @@ final class WarehouseCraftController {
                     && ShulkerBoxUtils.isNonEmptyShulkerBox(engine.mc.player.getInventory().getItem(invSlot))) {
                 BlockHitResult hit = ShulkerBoxUtils.findPlacementTarget(engine.mc, engine.badPlacePositions);
                 if (hit != null) {
-                    BlockPos placePos = hit.getBlockPos().relative(hit.getDirection());
-                    if (ShulkerBoxUtils.placeFromSlot(
-                            engine.mc, invSlot, hit, ShulkerBoxUtils::isNonEmptyShulkerBox)) {
+                    BlockPos placePos = ShulkerBoxSessionHelper.tryPlaceBoxFromSlot(
+                            engine, invSlot, hit, false, Phase.EXTRACT_PLACE_WAIT, null);
+                    if (placePos != null) {
                         extractShulkerPos = placePos;
-                        engine.waitTicksLeft = 15;
-                        engine.phase = Phase.EXTRACT_PLACE_WAIT;
                         return;
                     }
-                    engine.badPlacePositions.add(placePos);
                 }
             }
             markExtractSlotExhausted(extractTargetSlot, extractTargetKey);
@@ -603,49 +559,31 @@ final class WarehouseCraftController {
     }
 
     void tickExtractPlaceWait() {
-        if (extractShulkerPos == null) {
-            finishExtractCycle();
-            return;
-        }
-        if (ShulkerBoxUtils.isShulkerBlockAt(engine.mc, extractShulkerPos)) {
-            engine.sawOpenPacket = false;
-            engine.sawContentPacket = false;
-            engine.waitTicksLeft = engine.module.fetchResponseTimeoutTicks.get();
-            engine.phase = Phase.EXTRACT_OPEN_WAIT;
-            engine.mc.gameMode.useItemOn(
-                    engine.mc.player, InteractionHand.MAIN_HAND, ShulkerBoxUtils.openHitResult(extractShulkerPos));
-            return;
-        }
-        if (--engine.waitTicksLeft <= 0) {
-            engine.badPlacePositions.add(extractShulkerPos);
-            extractShulkerPos = null;
-            if (!extractReturnToPack) {
-                extractZeroMoveRetriesForStep++;
-            }
-            finishExtractCycle();
-        }
+        ShulkerBoxSessionHelper.tickPlaceWait(
+                engine,
+                extractShulkerPos,
+                Phase.EXTRACT_OPEN_WAIT,
+                this::finishExtractCycle,
+                () -> {
+                    extractShulkerPos = null;
+                    if (!extractReturnToPack) {
+                        extractZeroMoveRetriesForStep++;
+                    }
+                    finishExtractCycle();
+                });
     }
 
     void tickExtractOpenWait() {
-        AbstractContainerMenu menu = engine.mc.player.containerMenu;
-        if (engine.sawContentPacket && menu != null && menu != engine.mc.player.inventoryMenu) {
-            engine.phase = Phase.EXTRACT_MOVE_ITEMS;
-            return;
-        }
-        if (--engine.waitTicksLeft <= 0) {
-            RemoteContainerOps.closeSilentContainerIfOpen(engine.mc);
-            if (extractShulkerPos != null) {
-                engine.badPlacePositions.add(extractShulkerPos);
-            }
-            if (!extractReturnToPack) {
-                extractZeroMoveRetriesForStep++;
-            }
-            engine.shulkerBreakStarted = false;
-            engine.shulkerCountBeforeBreak = ShulkerBoxUtils.countAllShulkerBoxes(engine.mc);
-            engine.phaseStartTick = engine.mc.level.getGameTime();
-            engine.deadlineTick = engine.phaseStartTick + 160L;
-            engine.phase = Phase.EXTRACT_BREAK_SHULKER;
-        }
+        ShulkerBoxSessionHelper.tickOpenWait(
+                engine,
+                extractShulkerPos,
+                () -> engine.phase = Phase.EXTRACT_MOVE_ITEMS,
+                () -> {
+                    if (!extractReturnToPack) {
+                        extractZeroMoveRetriesForStep++;
+                    }
+                    ShulkerBoxSessionHelper.beginBreakShulker(engine, Phase.EXTRACT_BREAK_SHULKER, null);
+                });
     }
 
     void tickExtractMoveItems() {
@@ -671,7 +609,8 @@ final class WarehouseCraftController {
                 extractSawRemainingInBox = true;
                 break;
             }
-            int moved = engine.transferUpToAmount(menu, topSize, slotIdx, st, remainingNeed, extractTargetKey);
+            int moved = engine.withdrawHandler.transferUpToAmount(
+                    menu, topSize, slotIdx, st, remainingNeed, extractTargetKey);
             if (moved <= 0) {
                 extractBlockedByFull = true;
                 extractSawRemainingInBox = true;
@@ -698,12 +637,7 @@ final class WarehouseCraftController {
             engine.packClosePendingTicks--;
             return;
         }
-        if (extractUsingQuickShulker && extractTargetSlot >= 0 && extractTargetSlot < 36) {
-            ItemStack box = engine.mc.player.getInventory().getItem(extractTargetSlot);
-            engine.qsCloseBeforeContents = box.isEmpty() ? null : box.get(DataComponents.CONTAINER);
-        } else {
-            engine.qsCloseBeforeContents = null;
-        }
+        ShulkerBoxSessionHelper.snapshotBeforeQsClose(engine, extractUsingQuickShulker, extractTargetSlot);
         RemoteContainerOps.closeSilentContainerIfOpen(engine.mc);
         if (extractMovedCount > 0) {
             engine.packController.exhaustedPartialPackSlots.clear();
@@ -722,9 +656,7 @@ final class WarehouseCraftController {
             }
             extractUsingQuickShulker = false;
             if (extractMovedCount > 0) {
-                engine.qsPostCloseTicksLeft = 10;
-                engine.qsPostCloseElapsed = 0;
-                engine.phase = Phase.EXTRACT_QS_POST_CLOSE_SYNC;
+                ShulkerBoxSessionHelper.beginQsPostCloseSync(engine, 10, Phase.EXTRACT_QS_POST_CLOSE_SYNC);
                 return;
             }
             engine.qsCloseBeforeContents = null;
@@ -740,11 +672,7 @@ final class WarehouseCraftController {
             }
         }
         if (extractShulkerPos != null && ShulkerBoxUtils.isShulkerBlockAt(engine.mc, extractShulkerPos)) {
-            engine.shulkerBreakStarted = false;
-            engine.shulkerCountBeforeBreak = ShulkerBoxUtils.countAllShulkerBoxes(engine.mc);
-            engine.phaseStartTick = engine.mc.level.getGameTime();
-            engine.deadlineTick = engine.phaseStartTick + 160L;
-            engine.phase = Phase.EXTRACT_BREAK_SHULKER;
+            ShulkerBoxSessionHelper.beginBreakShulker(engine, Phase.EXTRACT_BREAK_SHULKER, null);
             return;
         }
         extractShulkerPos = null;
@@ -752,17 +680,7 @@ final class WarehouseCraftController {
     }
 
     void tickExtractQsPostCloseSync() {
-        engine.qsPostCloseElapsed++;
-        boolean synced = false;
-        if (extractTargetSlot >= 0 && extractTargetSlot < 36) {
-            ItemStack st = engine.mc.player.getInventory().getItem(extractTargetSlot);
-            ItemContainerContents nowContents = st.isEmpty() ? null : st.get(DataComponents.CONTAINER);
-            if (!Objects.equals(nowContents, engine.qsCloseBeforeContents)) {
-                synced = true;
-            }
-        }
-        if ((synced && engine.qsPostCloseElapsed >= 2) || --engine.qsPostCloseTicksLeft <= 0) {
-            engine.qsCloseBeforeContents = null;
+        if (ShulkerBoxSessionHelper.tickQsPostCloseSync(engine, extractTargetSlot)) {
             finishExtractCycle();
         }
     }
@@ -835,54 +753,26 @@ final class WarehouseCraftController {
     }
 
     void tickExtractBreakShulker() {
-        if (extractShulkerPos == null || !ShulkerBoxUtils.isShulkerBlockAt(engine.mc, extractShulkerPos)) {
-            if (extractShulkerPos != null) {
-                engine.sawDroppedShulkerEntity = false;
-                engine.phaseStartTick = engine.mc.level.getGameTime();
-                engine.deadlineTick =
-                        engine.phaseStartTick + (BaritoneContainerHelper.isBaritoneAvailable() ? 120L : 25L);
-                engine.phase = Phase.EXTRACT_PICKUP_SHULKER;
-                return;
-            }
-            extractShulkerPos = null;
-            finishExtractCycle();
-            return;
-        }
-        if (engine.mc.level.getGameTime() >= engine.deadlineTick) {
-            extractShulkerPos = null;
-            finishExtractCycle();
-            return;
-        }
-        BaritoneContainerHelper.selectAndEquipBestTool(engine.mc, extractShulkerPos);
-        Direction face = BaritoneContainerHelper.bestBreakFace(engine.mc.player, extractShulkerPos);
-        if (!engine.shulkerBreakStarted) {
-            engine.shulkerBreakStarted = engine.mc.gameMode.startDestroyBlock(extractShulkerPos, face);
-        } else if (!engine.mc.gameMode.continueDestroyBlock(extractShulkerPos, face)) {
-            engine.shulkerBreakStarted = engine.mc.gameMode.startDestroyBlock(extractShulkerPos, face);
-        }
-        ClientUtils.swing(engine.mc.player, InteractionHand.MAIN_HAND);
+        ShulkerBoxSessionHelper.tickBreakShulker(
+                engine,
+                extractShulkerPos,
+                Phase.EXTRACT_PICKUP_SHULKER,
+                null,
+                () -> {
+                    extractShulkerPos = null;
+                    finishExtractCycle();
+                },
+                () -> {
+                    extractShulkerPos = null;
+                    finishExtractCycle();
+                });
     }
 
     void tickExtractPickupShulker() {
-        BlockPos anchor = extractShulkerPos != null ? extractShulkerPos : engine.mc.player.blockPosition();
-        ItemEntity drop = BaritoneContainerHelper.findDroppedShulker(engine.mc.level, anchor, 6.0D);
-        if (drop != null) {
-            engine.sawDroppedShulkerEntity = true;
-            if (BaritoneContainerHelper.isBaritoneAvailable()) {
-                engine.setBaritoneGoal(new GoalBlockPos(drop.blockPosition()));
-            }
-            if (engine.mc.level.getGameTime() < engine.deadlineTick) {
-                return;
-            }
-        }
-        long now = engine.mc.level.getGameTime();
-        boolean pickedUp = ShulkerBoxUtils.countAllShulkerBoxes(engine.mc) > engine.shulkerCountBeforeBreak;
-        boolean spawnWindowPassed = now - engine.phaseStartTick >= 15L;
-        if (pickedUp || (drop == null && (engine.sawDroppedShulkerEntity || spawnWindowPassed)) || now >= engine.deadlineTick) {
-            engine.cancelBaritone();
+        ShulkerBoxSessionHelper.tickPickupShulker(engine, extractShulkerPos, () -> {
             extractShulkerPos = null;
             finishExtractCycle();
-        }
+        });
     }
 
     private void markExtractSlotExhausted(int invSlot, @Nullable String targetKey) {

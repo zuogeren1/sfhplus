@@ -18,10 +18,10 @@ import org.jetbrains.annotations.Nullable;
 /**
  * 投影自动收集共用的无状态背包与容器槽位查询工具。
  */
-final class FetchInventoryHelper {
+public final class FetchInventoryHelper {
     private FetchInventoryHelper() {}
 
-    static int countEmptyMainSlots(Minecraft mc) {
+    public static int countEmptyMainSlots(Minecraft mc) {
         if (mc.player == null) {
             return 0;
         }
@@ -187,7 +187,7 @@ final class FetchInventoryHelper {
         return false;
     }
 
-    static int findPlayerMenuSlotForInvIndex(
+    public static int findPlayerMenuSlotForInvIndex(
             @Nullable AbstractContainerMenu menu, int topSize, int playerInvIndex) {
         if (menu == null || playerInvIndex < 0 || playerInvIndex >= 36) {
             return -1;
@@ -279,7 +279,13 @@ final class FetchInventoryHelper {
     static boolean playerMenuCanAccept(AbstractContainerMenu menu, int topSize, ItemStack item) {
         int maxStack = Math.max(1, item.getMaxStackSize());
         for (int i = topSize; i < menu.slots.size(); i++) {
-            ItemStack cur = menu.getSlot(i).getItem();
+            var slot = menu.getSlot(i);
+            if (!(slot.container instanceof Inventory)
+                    || slot.getContainerSlot() < 0
+                    || slot.getContainerSlot() >= 36) {
+                continue;
+            }
+            ItemStack cur = slot.getItem();
             if (cur.isEmpty()) {
                 return true;
             }
@@ -293,7 +299,13 @@ final class FetchInventoryHelper {
     static int countPlayerItemInMenu(AbstractContainerMenu menu, int topSize, String cacheKey) {
         int count = 0;
         for (int i = topSize; i < menu.slots.size(); i++) {
-            ItemStack cur = menu.getSlot(i).getItem();
+            var slot = menu.getSlot(i);
+            if (!(slot.container instanceof Inventory)
+                    || slot.getContainerSlot() < 0
+                    || slot.getContainerSlot() >= 36) {
+                continue;
+            }
+            ItemStack cur = slot.getItem();
             if (!cur.isEmpty() && cacheKey.equals(ItemMatchUtils.toCacheKey(cur))) {
                 count += cur.getCount();
             }
