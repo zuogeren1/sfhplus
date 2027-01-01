@@ -10,10 +10,7 @@ import java.util.Map;
 import net.fabricmc.loader.api.FabricLoader;
 
 /**
- * 模型目录的轻量索引：只记相对路径，扫描与排序都在动作里做。
- *
- * <p>路径统一用 {@code /}，写进配置后 {@code CustomModelManager} 直接 {@code resolve} 即可；
- * 只扫 {@code config/slimefunhelper-plus/models} 下四层，够覆盖按作者分文件夹的存放习惯。
+ * 模型目录轻量索引：扫描 {@code config/slimefunhelper-plus/models}（最多四层）并统一存为 {@code /} 分隔的相对路径。
  */
 public final class ModelCatalog {
 
@@ -28,11 +25,7 @@ public final class ModelCatalog {
         return names;
     }
 
-    /**
-     * 界面上的模型名：解析过的模型用 metadata 里的名字，没解析过或模型没写名字时退回文件名。
-     *
-     * <p>读的是回填表而不是扫描结果 —— 扫描只看文件名，名字要等解密反序列化之后才知道。
-     */
+    /** 返回界面显示名：已解析模型优先用 metadata 名称，否则回退文件名。 */
     public static String displayName(String file) {
         if (file == null || file.isEmpty()) {
             return "";

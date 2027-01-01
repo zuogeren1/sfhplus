@@ -19,14 +19,9 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * DynamicShop 3.x 插件适配器。
- *
- * <p>容器布局依据 DynamicShop 服务端源码结构识别：
- * <ul>
- *   <li>{@code ItemTrade}：18 格箱子，槽位 0=余额、9=关闭、2..8=出售档位、11..17=购买档位；
- *   <li>{@code Shop}：54 格箱子，0..44=商品、45=关闭/返回、49=翻页（左键上页/右键下页）、53=商店信息；
- *   <li>{@code QuickSell}：9 格箱子，点击下层背包直接快速出售；
- *   <li>{@code StartPage}：首页容器，点击下层背包触发最佳买入（左键）/卖出（右键）商店跳转。
- * </ul>
+ * 槽位约定：{@code ItemTrade}（18 格，0=余额、9=关闭、2..8=出售、11..17=购买）、
+ * {@code Shop}（54 格，0..44=商品、45=返回、49=翻页、53=信息）、
+ * {@code QuickSell}（9 格，点背包直售）与 {@code StartPage}（点背包左买右卖跳转）。
  */
 public class DynamicShopAdapter implements ShopAdapter {
     private static final int TRADE_TOP_SIZE = 18;

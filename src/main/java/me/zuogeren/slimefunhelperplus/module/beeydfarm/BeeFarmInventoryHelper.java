@@ -15,11 +15,8 @@ import net.minecraft.world.item.enchantment.ItemEnchantments;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 自动蜂场的背包与容器操作工具：
- * <ul>
- *   <li>剪刀耐久规则：带附魔的剪刀保留至少 2 点耐久防止用碎，无附魔剪刀直接用到坏且优先消耗。</li>
- *   <li>自动切手、空位统计、向箱子存入蜂蜜瓶/蜜脾以及从箱子补给剪刀/空玻璃瓶。</li>
- * </ul>
+ * 自动蜂场的背包与容器操作工具：处理自动切手、空位统计、产物存箱与工具/空瓶补给；
+ * 优先消耗无附魔剪刀，带附魔剪刀保留至少 2 点耐久避免用碎。
  */
 final class BeeFarmInventoryHelper {
     private static final int ENCHANTED_SHEARS_MIN_REMAINING = 2;

@@ -8,12 +8,9 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 归一化后的单条合成配方：
- * <ul>
- *   <li>{@code fits2x2=true} 时 {@code slotOptions} 与 {@code slotTags} 长度为 4（按 2×2 行主序对应槽位 1..4）；
- *   <li>{@code fits2x2=false} 时 {@code slotOptions} 与 {@code slotTags} 长度为 9（按 3×3 行主序对应槽位 1..9）；
- *   <li>{@code slotTags} 记录每个槽位对应的原版物品标签（例如 {@code #minecraft:planks}），精确单品或空槽位为 {@code null}。
- * </ul>
+ * 归一化后的单条合成配方：{@code slotOptions} 与 {@code slotTags} 按行主序排列，
+ * {@code fits2x2} 为 {@code true} 时长 4（2×2 槽 1..4），否则长 9（3×3 槽 1..9）；
+ * {@code slotTags} 记录槽位对应的原版物品标签（精确单品或空槽为 {@code null}）。
  */
 public record CraftRecipeDef(
         ItemStack output,

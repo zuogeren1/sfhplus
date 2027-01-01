@@ -127,68 +127,7 @@ public class YsmCrypt {
         byte[] xoredData = mt19937Xor(payloadToEncrypt, keyIv, SEED_KEY_DERIVATION);
         byte[] encryptedBinaryData = modifiedChaChaEncrypt(xoredData, key, iv, SEED_RES_VERIFICATION);
         byte[] prefix = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, 0x59, 0x53, 0x47, 0x50};
-        byte[] data = (""
-//                "\r\n" +
-//                "\r\n" +
-//                "----------------------- [ Metadata ] -----------------------\r\n" +
-//                "\r\n" +
-//                "<name> Trissy特莉丝\r\n" +
-//                "<author> \r\n" +
-//                "    <name> Almeta_owx\r\n" +
-//                "    <role> 模型/动画\r\n" +
-//                "    <contact-Bilibili>  https://b23.tv/iAsj6Ee\r\n" +
-//                "    <contact-Afdian> https://afdian.com/a/Almeta\r\n" +
-//                "    <comment> and the universe said I love you\r\n" +
-//                "<license> All Rights Reserved\r\n" +
-//                "<link-home> https://afdian.com/a/Almeta\r\n" +
-//                "<link-update> https://b23.tv/iAsj6Ee\r\n" +
-//                "<free> true\r\n" +
-//                "<hash> 6e57f3c7f3599ae1ba56c93285634c7d\r\n" +
-//                "\r\n" +
-//                "------------------------- [ Tips ] -------------------------\r\n" +
-//                "\r\n" +
-//                "原创角色兽耳娘系列可爱白色魔法猫猫Trissy特莉丝。Our journey, now a memory fading from sight~\r\n" +
-//                "\r\n" +
-//                "------------------------ [ Export ] ------------------------\r\n" +
-//                "\r\n" +
-//                "<rand> 26d2784368a34e21\r\n" +
-//                "<time> 1777458192\r\n" +
-//                "\r\n" +
-//                "-------------------- [ Source SHA-256 ] --------------------\r\n" +
-//                "\r\n" +
-//                "<player-model> \r\n" +
-//                "    <model-main> 79e052bed52d2201ac60845e49f038a7898d6ce3fe34655e480f56ccea32bcba\r\n" +
-//                "    <model-arm> 9d91612445e2896e37dbfe470dedc255d8b5fb59b267cc2c4abb67efd60d73c5\r\n" +
-//                "\r\n" +
-//                "    <animation-main> a5e97cf20fd66e4337430e8cdc7a65c142913bfcb041ec3a7f6e955fdfa59a76\r\n" +
-//                "    <animation-slashblade> e0164b049c8a7580d6dfb6023e7af4109b9d71617d47b48695f9d7b02a9ce4c3\r\n" +
-//                "    <animation-arm> 1ebffd3f4f2c11b7a4f6f6d5acd9d8303029714374a0a7b3b6883bf6cf807029\r\n" +
-//                "    <animation-extra> 9be6d3e017166fb08f176301f55584a712db14feabe2a58441c53523f65c6000\r\n" +
-//                "    <animation-tac> 773235bc055f872167927ea1782b5812a10899aeebbafaff6adca8dcf4015ece\r\n" +
-//                "    <animation-carryon> f6ec360624ce49c0041b51fe817acd7b2c3741492a8afd66ad64a639c229ab93\r\n" +
-//                "    <animation-parcool> 9ace681c58af325161862465febd9b6c21926bea560bfe34c23effe545116d8d\r\n" +
-//                "    <animation-swem> f02d1a0f680e52e2f042f06090e8a059721b34e72197d0741c35993b561610df\r\n" +
-//                "\r\n" +
-//                "\r\n" +
-//                "    <texture> NekoWhite 86496a4a3f90f3938a94224d6c254c30ceb453e7141b694d773697acfa096f1b\r\n" +
-//                "\r\n" +
-//                "<projectile-model> arrow\r\n" +
-//                "    <model> bdd71270ea93f3d051077444bd43aa69cfac5826207c9440ed53b982d42e8c54\r\n" +
-//                "    <animation> aec5c9ec9d009208ed420874c1236ee58e80e3ce22e58646652ad9904a2d823c\r\n" +
-//                "    <texture> 6584ab736981a7a749d8a391f472b52d694fd8bb201ed03bf241c013473e28aa\r\n" +
-//                "\r\n" +
-//                "<sound> Spells 5b624330c7bce822ba24e28e275151813b90d98fd3db8eef8691f905bc5cd546\r\n" +
-//                "\r\n" +
-//                "\r\n" +
-//                "\r\n" +
-//                "-------------------- [ Codec Version ] --------------------\r\n" +
-//                "\r\n" +
-//                "<format> 32\r\n" +
-//                "<crypto> 3\r\n" +
-//                "\r\n" +
-//                "------------------------------------------------------------\r\n" +
-//                "\r\n"
-        ).getBytes(StandardCharsets.UTF_8);
+        byte[] data = ("").getBytes(StandardCharsets.UTF_8);
 
         byte[] headerBytes = new byte[prefix.length + data.length];
         System.arraycopy(prefix, 0, headerBytes, 0, prefix.length);

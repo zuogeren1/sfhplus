@@ -18,17 +18,11 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.screens.Screen;
 
 /**
- * conflux-map 的接入点，形态照抄 {@code XaeroHooks}：
- * 未安装 / 结构不符时一律降级为“不启用”，绝不抛异常。
+ * conflux-map 兼容检测与事件入口：未安装或目标类结构不匹配时降级为不启用，不抛出异常。
  *
- * <h2>自检盯的是什么</h2>
- * 适配目标是 conflux <b>0.1.16 ~ 0.1.18</b>（26.1.2 / 26.2 / 26.3 都有产物）。0.1.16 把右键位置菜单的整块状态
- * 从 {@code FullscreenMapScreen} 搬进了 {@code MapLocationMenuController}，小地图也拆成了几个 painter，
- * 所以「成员在不在、类型对不对」必须逐条核 —— 只按名字查是不够的：mixin 的注入按
- * 「名字 + 描述符」匹配，名字在、类型变了照样匹配不上，而 {@code @Shadow} 更是找不到就 apply 失败。
- *
- * <p>本模块的注入全部是 {@code require = 0} + 反射读状态（见 {@code ConfluxStateAccess}），
- * 结构不符的后果是「这两块功能不生效」，不是「游戏起不来」。这里负责把那句话写进日志。
+ * <p>兼容 conflux 0.1.16+（含 0.1.18 结构点菜单参数与 0.2.0 相机 getter 变更）。
+ * 启动时逐项核对关键类、字段与方法签名；所有 Mixin 注入均采用 {@code require = 0} 或反射访问，
+ * 结构不符时仅禁用对应联动并记录警告日志。
  */
 public class ConfluxMapHooks implements IHooks {
     public static final ConfluxMapHooks INSTANCE = new ConfluxMapHooks();
@@ -41,11 +35,7 @@ public class ConfluxMapHooks implements IHooks {
     public static final String MOD_ID = "confluxmap";
 
     /**
-     * conflux 的<b>路径点 API</b>（{@code META-INF/jars/api-x.y.z.jar}）能不能用。
-     *
-     * <p>只有它为真时，「同步旅行目标」才会走<b>真路径点</b>那条路、并把我们覆盖层上的临时标记收起来；
-     * 为假（conflux 太老 / 探测不过）就整条留在覆盖层上。判断与缓存都在
-     * {@link ConfluxTravelWaypointSyncHolder} 里（那边只碰字符串 + 反射，真的 API 类型在它之后才被加载）。
+     * conflux 路径点 API 是否可用。仅当可用时旅行目标同步走真实路径点，否则退回覆盖层标记。
      */
     public static boolean isTravelWaypointSyncSupported() {
         return ConfluxTravelWaypointSyncHolder.isAvailable();
@@ -57,10 +47,7 @@ public class ConfluxMapHooks implements IHooks {
 
     private static final String MENU_CLASS = "cn.net.rms.confluxmap.mc.ui.screen.FullscreenMapLocationMenu";
 
-    /**
-     * 右键位置菜单命中的结构点（0.1.18 起 {@code locationMenuButtonSpecs} / {@code runLocationAction}
-     * 在 {@code Screen} 之前多带这一个参数）。它住在嵌套 {@code META-INF/jars/common-x.y.z.jar} 里。
-     */
+    /** 右键位置菜单命中的结构点类型（0.1.18+ 起作为 {@code locationMenuButtonSpecs} 第 5 参）。 */
     private static final String STRUCTURE_MARKER_CLASS = "cn.net.rms.confluxmap.core.predict.StructureIndex$Marker";
 
     private static final String MINIMAP_RENDERER_CLASS = "cn.net.rms.confluxmap.mc.ui.hud.MinimapHudRenderer";
@@ -78,7 +65,7 @@ public class ConfluxMapHooks implements IHooks {
     boolean enable;
     String unsupportedReason;
 
-    /** 自检认下的 {@code locationMenuButtonSpecs} 参数个数：4 = 0.1.16，5 = 0.1.18+，0 = 没认出 */
+    /** 探测到的 {@code locationMenuButtonSpecs} 参数个数（4 = 0.1.16，5 = 0.1.18+，0 = 未匹配） */
     int locationMenuSpecsParameterCount;
 
     @Getter
@@ -94,9 +81,7 @@ public class ConfluxMapHooks implements IHooks {
                 unsupportedReason = "conflux-map is not installed";
                 return;
             }
-            // 这些清单只能当局部变量！一旦提成 static 字段，javac 会按文本顺序生成 <clinit>，
-            // 构造 INSTANCE 时数组还是 null -> arraylength NPE，被 catch(Throwable) 吞掉，
-            // 结果就是 isEnabled() 恒 false、一条菜单都不产出。
+            // 保持为局部变量：若提升为 static 字段，在 INSTANCE 静态初始化期间尚未赋值会导致 NPE
             Class<?> screen = Class.forName(SCREEN_CLASS);
             List<String> problems = new ArrayList<>();
             requireField(screen, problems, "locationMenu", CONTROLLER_CLASS);
@@ -116,8 +101,7 @@ public class ConfluxMapHooks implements IHooks {
             requireField(controller, problems, "locationMenuTarget", MENU_CLASS + "$Target");
             requireMethod(controller, problems, "drawLocationMenu", "void", GUI_DRAW_CLASS);
             requireMethod(controller, problems, "dismissLocationMenu", "void");
-            // addLocationMenuButtons() 读的是控制器自己的这一份，屏幕上的同名方法只是转发。
-            // 0.1.16 是 4 参，0.1.18 在 Screen 之前多插一个结构点参数 —— 两种都认。
+            // addLocationMenuButtons 实际调用控制器方法；兼容 0.1.16（4 参）与 0.1.18+（5 参）
             locationMenuSpecsParameterCount = probeLocationMenuButtonSpecs(controller);
             if (locationMenuSpecsParameterCount == 0) {
                 problems.add("method locationMenuButtonSpecs: expected 4 or 5 parameters returning java.util.List"
@@ -133,7 +117,6 @@ public class ConfluxMapHooks implements IHooks {
                 return;
             }
             enable = true;
-            // 兼容状态写进日志：同一份插件 jar 要能跑 0.1.16 与 0.1.18，验收时按这行判断命中哪一种
             Debug.getLogger()
                     .info(
                             "ConfluxMapHelper: conflux-map location menu accepted, locationMenuButtonSpecs has {} parameters ({})",
@@ -143,8 +126,7 @@ public class ConfluxMapHooks implements IHooks {
                                     : "0.1.16: no structure marker");
             String minimapProblem = probeMinimapOverlay();
             if (minimapProblem != null) {
-                // 小地图那两层是独立的一条链路（ConfluxMinimapHudMixin / ConfluxMinimapRadarMixin，都是
-                // require = 0）：它够不到成员时只是不画那两层，**不应该**把整块 conflux 功能停掉，所以只 WARN。
+                // 小地图覆盖层与主功能独立（require = 0），探测失败仅告警并禁用小地图层
                 Debug.getLogger().warn("ConfluxMapHelper: the conflux minimap overlay stays disabled: " + minimapProblem);
             }
         } catch (Throwable e) {
@@ -217,13 +199,10 @@ public class ConfluxMapHooks implements IHooks {
     }
 
     /**
-     * 认下控制器上的 {@code locationMenuButtonSpecs}：两种参数表都算通过。
+     * 探测控制器上的 {@code locationMenuButtonSpecs} 签名：兼容 0.1.16 的 4 参及 0.1.18+ 附加
+     * {@code StructureIndex$Marker} 的 5 参重载。
      *
-     * <p>0.1.16 是 {@code (Target, WaypointRenderEntry, UUID, boolean)}；0.1.18 在 {@code Screen}
-     * 之前插入结构点，变成 {@code (..., boolean, StructureIndex$Marker)}。前 4 参逐条对上之后，
-     * 带第 5 参就必须是那个类型 —— 「名字还在、类型换了」照样算不兼容。
-     *
-     * @return 认下的参数个数（4 或 5）；认不出返回 0
+     * @return 匹配到的参数个数（4 或 5）；未匹配返回 0
      */
     private static int probeLocationMenuButtonSpecs(Class<?> controller) {
         String[] head = {
@@ -259,13 +238,9 @@ public class ConfluxMapHooks implements IHooks {
     }
 
     /**
-     * 小地图那两层要够到的东西还在不在：缩放表与配置（{@code MinimapHudRenderer}），
-     * 以及覆盖层的注入点（{@code MinimapRadarPainter#drawRadar}）。
+     * 检查小地图缩放与雷达覆盖层所需的字段及 {@code MinimapRadarPainter#drawRadar} 签名。
      *
-     * <p>注入与这些读取全都是<b>软失败</b>（{@code require = 0} + try/catch），所以改名的后果是
-     * “这几层不画”而不是“游戏起不来”—— 代价是它必须在日志里留下痕迹，本方法就是那行痕迹。
-     *
-     * @return {@code null} 表示小地图那层可用；否则是给日志看的原因
+     * @return {@code null} 表示可用；否则返回不可用原因
      */
     static String probeMinimapOverlay() {
         try {
@@ -315,11 +290,8 @@ public class ConfluxMapHooks implements IHooks {
     }
 
     /**
-     * 这个界面是不是 conflux 的全屏地图。
-     *
-     * <p>按类名逐级比对，不写 `instanceof FullscreenMapScreen`：conflux 没装时那个类根本不在
-     * 类路径上，直接引用会让本类一初始化就抛 {@code NoClassDefFoundError}，连「没装」这条
-     * 优雅降级都走不到。
+     * 判断界面是否为 conflux 全屏地图。按类名沿继承链比对，避免未安装 conflux 时直接引用目标类
+     * 触发 {@code NoClassDefFoundError}。
      */
     public static boolean isMapScreen(Screen screen) {
         if (screen == null) {

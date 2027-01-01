@@ -13,16 +13,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * 让宿主配置页里「有候选值的字符串配置」显示成可编辑值框 + 候选箭头。
- *
- * <p>宿主对 {@code StringRef} 一律画文本框，只有 {@code EnumAttrKeyValue} 走下拉；
- * 而配置项必须经 {@code builder(...)} 登记，那条路固定产出 {@code StringRef}。
- * 所以模型文件名这类「只能从已有里选、又允许手填」的配置在宿主侧没有入口。
- *
- * <p>注入点是 {@code AttrKeyValue#generateValueWidget} —— 宿主所有值控件的唯一创建入口
- * （{@code KeyValueInputWidget#init} 调它）。没注册候选的配置原样放行，行为逐字节不变。
- *
- * <p>{@code require = 0}：宿主是上游代码，改名后这里会失效；失效时退回文本框，不该让游戏起不来。
+ * 拦截 {@code AttrKeyValue#generateValueWidget}，为在 {@link StringChoicesRegistry} 注册了候选列表的
+ * {@code StringRef} 配置项提供「可编辑值框 + 候选下拉」；未注册项原样放行。
+ * 使用 {@code require = 0} 以在宿主方法签名变更时安全退回原文本框。
  */
 @Mixin(AttrKeyValue.class)
 public interface AttrKeyValueDropdownMixin {

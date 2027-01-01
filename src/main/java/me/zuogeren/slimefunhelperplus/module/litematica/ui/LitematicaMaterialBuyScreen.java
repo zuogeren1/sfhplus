@@ -48,13 +48,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * 投影（Litematica）缺失材料商店补购选择界面。
- *
- * <p>排序与分区：
- * <ol>
- *   <li>顶部：当前服商店缓存直售的可购物品（默认勾选）；
- *   <li>中下：商店无直售但可通过 JEI/配方书购买原料自动合成的物品（默认勾选）；
- *   <li>最底部：商店中不存在且无法由商店原料合成的物品（置灰不可选并提示「商店中不存在」）。
- * </ol>
+ * 列表依次排列商店直售可购项（默认勾选）、可购原料自动合成项（默认勾选）与商店无售且不可合成项（置灰不可选）。
  */
 public class LitematicaMaterialBuyScreen extends GenericScreen {
     private static final int PANEL_W = 460;

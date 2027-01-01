@@ -13,9 +13,7 @@ import net.minecraft.network.chat.TextColor;
 
 /**
  * 跨页面、跨风格共用的复合记录（{@code record}）、可选值（{@link OptionalPrimitive}）与数值类型还原工具。
- *
- * <p>以前这套反射分派在模块页与全配置页各写了一份，甚至出现布尔记录上限 4 vs 8 的口径漂移；
- * 统一收敛到这里，保证行高计算、分量拆解与写回语义全局一致。
+ * 统一行高计算、分量拆解（2~8 格）与写回语义，确保各配置页行为一致。
  */
 public final class RecordFieldOps {
     private static final int MIN_RECORD_PARTS = 2;

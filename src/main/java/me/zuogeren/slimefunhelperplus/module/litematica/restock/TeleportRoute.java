@@ -65,13 +65,8 @@ public final class TeleportRoute {
     }
 
     /**
-     * 规划从 {@code from} 到 {@code target} 的路线：
-     * <ol>
-     *   <li>优先尝试分拍「先水平后垂直」（单段无碰撞、仅因总长超单刻额度时）；</li>
-     *   <li>若被阻挡则升级为「先向上传 10 格 → 水平传送 → 垂直传送」3 拍门字形；</li>
-     *   <li>再回退到宿主 ForwardTp 动态高度门字形；</li>
-     *   <li>最后退回多跳中转点分段规划。</li>
-     * </ol>
+     * 规划从 {@code from} 到 {@code target} 的路线：依次尝试分拍「先水平后垂直」、
+     * 「上移 10 格 → 水平 → 垂直」3 拍门字形、宿主 ForwardTp 动态高度门字形，最后回退到多跳分段规划。
      */
     @Nullable
     public static TeleportRoute plan(Minecraft mc, Vec3 from, Vec3 target, double maxDist) {

@@ -4,15 +4,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * YSM 的物理内建函数 {@code ysm.second_order} / {@code ysm.first_order}：一个模型实例一张模拟器表，
- * 每帧出图前推进一次，表达式求值时按 key 取上一帧的积分结果。
- *
- * <p>key 在 YSM 里是全局字符串池 id，所以 <b>同名即同一个模拟器</b> —— 这是它区别于「每根骨骼一条弹簧」的
- * 关键：作者让多条头发骨写同一个名字，它们就共享同一条弹簧、永远同步。这里直接拿字符串当表键。
- *
- * <p>k1/k2/k3 与子步切分照 YSM 的 {@code SecondOrder}（论文 KPoeNZZ6H4s），步长上限与子步数上限照 SPM 的同名实现
- * （YSM 不钳步长，卡顿时会切出上千个子步）。一帧延迟也照 YSM：调用方先 {@code setArgs} 再取 {@code value()}，
- * 用完的输入给下一帧积分，返回的是上一帧的结果。
+ * YSM 物理内建函数 {@code ysm.second_order} / {@code ysm.first_order}：每模型实例维护一张按 key 共享的
+ * 模拟器表（同名弹簧同步积分）。每帧出图前推进一次，表达式求值时更新输入并返回上一帧积分结果；
+ * 步长与子步数设上限以防卡顿发散。
  */
 final class ModelPhysics {
 
@@ -58,13 +52,7 @@ final class ModelPhysics {
                 : physics.sample(key, true, input, response, DEFAULT_ARGUMENT, DEFAULT_ARGUMENT);
     }
 
-    /**
-     * 每帧出图前推进一次；{@code ageSeconds} 是调用方那根渲染时钟。
-     *
-     * <p>只在时钟**前进**时积分（YSM {@code PhysicsManager:11-21} 的 {@code renderTicks > lastRenderTicks}）：
-     * 首帧没有历史、同一帧的多次出图、时钟回退都不推进。大步长不在这里处理 —— 两个积分器各自把
-     * 步长钳到 {@code MAX_TIME_STEP} 并按稳定性条件切子步，钳在调用方会让子步数算错。
-     */
+    /** 仅在渲染时钟前进时推进全部模拟器（首帧、同帧复绘或时钟回退不推进）；步长钳制与子步切分由积分器自理。 */
     void advance(float ageSeconds) {
         if (!Float.isFinite(ageSeconds)) {
             return;

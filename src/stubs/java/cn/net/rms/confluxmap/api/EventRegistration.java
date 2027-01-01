@@ -1,10 +1,7 @@
 package cn.net.rms.confluxmap.api;
 
 /**
- * 一次登记的句柄（编译期桩，不参与打包）。
- *
- * <p>真类：{@code public final class ... implements java.lang.AutoCloseable}，
- * 由 {@code MarkerApi#registerProvider} 返回；{@code close()} 幂等，重复调用无副作用（javap 实测）。
+ * conflux-map 监听/取样源登记句柄（编译期桩，不参与打包）；{@code close()} 幂等。
  */
 public final class EventRegistration implements AutoCloseable {
 

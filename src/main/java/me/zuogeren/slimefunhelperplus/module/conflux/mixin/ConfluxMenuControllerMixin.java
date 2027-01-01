@@ -21,30 +21,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * conflux 0.1.16 起，右键位置菜单的绘制、状态与按钮都在 {@code MapLocationMenuController}
- * （包级私有）里，屏幕 {@code FullscreenMapScreen} 只保留转发。
+ * 注入包级私有控制器 {@code MapLocationMenuController}（使用 {@code @Pseudo} + 字符串目标与
+ * {@code require = 0}，避免目标类缺失或结构变化导致 Mixin 应用失败）。
  *
- * <p>本 mixin 挂两处：
- * <ul>
- *   <li>{@code drawLocationMenu} 的 HEAD —— 画我们的全屏覆盖层（已加载区块边界 + 旅行目标标记）。
- *       那一刻地图内容已经画完、他们的面板 / 按钮 / 热键提示还没画，我们的线落在地图上、
- *       一定被他们的面板与控件盖住；</li>
- *   <li>{@code locationMenuButtonSpecs} 的 RETURN —— 把我们的条目追加进<b>他们随后逐条造按钮的那个列表</b>。
- *       {@code addLocationMenuButtons()} 读的是控制器自己的这个方法，屏幕上的同名方法只是转发；
- *       挂在屏幕上会「列表里有、按钮没有」，表现就是点得到、看不见。追加逻辑本身在屏幕的 mixin 里
- *       （要读包级私有的 {@code Bounds} 算标签宽度），这里通过 {@link ConfluxMenuRowHost} 回调过去。</li>
- * </ul>
- *
- * <p><b>同一个方法的两套签名各挂一条注入</b>：0.1.18 在 {@code Screen} 之前插入了
- * {@code core.predict.StructureIndex$Marker}（右键命中的结构点），参数表从 4 参变 5 参。
- * 两条注入都是 {@code require = 0}，因此同一份 jar 在 0.1.16 与 0.1.18 上都能生效：
- * 目标方法不存在的那个版本只会静默跳过一条。方法选择器写成<b>完整描述符</b>，
- * 一是免得两个重载之间选不中，二是改签名时能一眼看出对不上。
- *
- * <p><b>为什么用 {@code targets} 字符串 + {@code @Pseudo}</b>：目标类是包级私有的，
- * 源码里连类型名都写不出来；{@code @Pseudo} 保证「这个类不存在时」静默跳过而不是让 mixin 配置加载失败。
- *
- * <p>{@code require = 0}：结构变了就只是这条注入不生效，绝不让 apply 阶段失败把游戏带崩。
+ * <p>{@code drawLocationMenu} HEAD 绘制全屏覆盖层（位于地图之上、菜单面板之下）；
+ * {@code locationMenuButtonSpecs} RETURN 通过 {@link ConfluxMenuRowHost} 追加插件按钮条目，
+ * 分别以完整描述符兼容 0.1.16（4 参）与 0.1.18+（5 参，含 {@code StructureIndex$Marker}）。
  */
 @Pseudo
 @Environment(EnvType.CLIENT)
@@ -58,11 +40,11 @@ public abstract class ConfluxMenuControllerMixin {
             }
             ConfluxMapOverlayRenderer.drawFullscreenOverlay(ConfluxStateAccess.screenOf(this), draw);
         } catch (Throwable ignored) {
-            // 覆盖层自己已经 try/catch 过；这里只防「拿不到模块实例」这类极端情况
+            // 覆盖层内部已兜底；此处防止极端异常影响原生绘制
         }
     }
 
-    /** 0.1.16 的 4 参 {@code locationMenuButtonSpecs(Target, WaypointRenderEntry, UUID, boolean)} */
+    /** 兼容 0.1.16 的 4 参 {@code locationMenuButtonSpecs}。 */
     @SuppressWarnings("rawtypes")
     @Inject(
             method =
@@ -78,13 +60,7 @@ public abstract class ConfluxMenuControllerMixin {
         slimefunhelper$appendOurRows(cir);
     }
 
-    /**
-     * 0.1.18 的 5 参 {@code locationMenuButtonSpecs(Target, WaypointRenderEntry, UUID, boolean, StructureIndex.Marker)}。
-     *
-     * <p>第 5 参是他们右键命中的结构点（没命中是 {@code null}）。它只会让原生按钮多出一行
-     * {@code LOOT}，对我们没有别的意义：追加点仍在 {@code RETURN}、原生行数仍按
-     * {@code cir.getReturnValue().size()} 现量，所以行号、面板补齐与热键数字都自动跟着走。
-     */
+    /** 兼容 0.1.18+ 附加 {@code StructureIndex$Marker} 的 5 参 {@code locationMenuButtonSpecs}。 */
     @SuppressWarnings("rawtypes")
     @Inject(
             method =
@@ -101,7 +77,7 @@ public abstract class ConfluxMenuControllerMixin {
         slimefunhelper$appendOurRows(cir);
     }
 
-    /** 两套签名共用的追加动作：只碰返回值，不关心参数表长什么样 */
+    /** 两套签名共用的追加转发逻辑。 */
     @Unique
     @SuppressWarnings("rawtypes")
     private void slimefunhelper$appendOurRows(CallbackInfoReturnable<List> cir) {
@@ -114,11 +90,10 @@ public abstract class ConfluxMenuControllerMixin {
                 return;
             }
             if (ConfluxStateAccess.screenOf(this) instanceof ConfluxMenuRowHost host) {
-                // 条目数与追加都在屏幕那一侧完成，这里只做转发
                 host.slimefunhelper$appendMenuRows(specs, specs.size());
             }
         } catch (Throwable ignored) {
-            // 追加失败最多少几行，不影响他们的菜单
+            // 追加失败仅不显示插件行，不影响原生菜单
         }
     }
 }

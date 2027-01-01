@@ -20,18 +20,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 
 /**
- * 自绘 ClickGui 的入口模块。界面样式与本站的配色无关：具体画法在 {@code ui} 包里，
- * 换一套外观只需替换那层的调色板与几何常量，这里不跟着动。
+ * 自绘 ClickGui 的入口模块，注册在宿主的 {@code Tasks} 组中；界面外观与主题注册由 {@code ui}、{@code style} 包负责。
  *
- * <p>注册进宿主的模块表，所以在 ClickGui 列表里能看到、能被开关；
- * 但配置**全部存在插件自己的文件里**（{@code config/slimefunhelper-plus/config.yml} 的
- * {@code new-click-gui.*}），不占宿主配置树里的位置。
- *
- * <p>它没有开关：这个模块是触发型的，按键就开界面，不存在"关掉"这个状态。
- * 宿主各处对 {@code getBindFlag()} 返回值都有判空，所以不绑开关是安全的。
- *
- * <p>打开方式是模块自己的一条按键：配置页里设，默认不绑，不往宿主的
- * {@code click-gui-style} 里注册样式。
+ * <p>配置全部保存在插件配置文件 {@code config/slimefunhelper-plus/config.yml} 的 {@code new-click-gui.*} 下。
+ * 模块为热键触发型（无启停开关，宿主对 {@code getBindFlag()} 均已判空），不向宿主 {@code click-gui-style} 注册样式。
  */
 public class NewClickGui extends BaseModule {
     private static NewClickGui instance;
@@ -45,7 +37,7 @@ public class NewClickGui extends BaseModule {
     /** 界面背景的不透明度：1 = 不透明，越低越能看见背后的世界。 */
     public final DoubleRef opacity;
 
-    /** 多人游戏界面右上角的 SlimefunHelper 按钮是否改成本界面；关掉时仍开宿主自己的 ClickGui。 */
+    /** 是否由本界面接管多人游戏界面右上角的 SlimefunHelper 按钮；关闭时打开宿主原 ClickGui。 */
     public final FlagRef takeoverMultiplayer;
 
     /** 界面动效开关：关掉后所有过渡直接落到终态，不淡入、不擦入、不等时间。 */

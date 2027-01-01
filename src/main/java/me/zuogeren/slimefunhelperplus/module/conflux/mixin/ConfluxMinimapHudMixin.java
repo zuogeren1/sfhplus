@@ -16,28 +16,11 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * conflux <b>HUD 小地图</b>的缩放覆盖（{@code conflux-map-extra.conflux-map-helper.minimap-blocks-per-pixel}）。
+ * HUD 小地图缩放覆盖：在 {@code MinimapHudRenderer#render} 读取静态缩放表 {@code BLOCKS_PER_PIXEL}
+ * 处（{@code @ModifyExpressionValue}，{@code require = 0}）统一替换为自定义缩放表，使瓦片、标点、
+ * 雷达与覆盖层保持同一缩放比例；配置为 0 时直接返回原数组引用。
  *
- * <h2>为什么换「表」而不是逐处改「值」</h2>
- * conflux 的小地图缩放只有 4 个离散档位（{@code BLOCKS_PER_PIXEL = {0.5F, 1.0F, 2.0F, 4.0F}}，由
- * {@code ConfluxConfig#minimapZoomIndex} 选），用户要的是 0.1 ~ 8 的任意值。0.1.16 里这张表只在
- * {@code MinimapHudRenderer#render} 读一次（{@code BLOCKS_PER_PIXEL[config.minimapZoomIndex]}），
- * 结果作为局部变量传给各个 painter（{@code drawTiles / drawRadar / drawWaypointMarkers …}），
- * 所以只要在这一处 {@code getstatic} 上把<b>表本身</b>换掉，他们这一帧的所有画法就都落在我们的数值上 ——
- * 瓦片、传送门区块高亮、玩家轨迹、方位字母、路径点、自定义标记、雷达点、玩家箭头一起缩放，不会出现
- * 「瓦片缩了、标记没缩」的错位。
- *
- * <p>配置为 0（默认，跟随 conflux）时 {@link ConfluxMinimapZoom#substitute} <b>直接返回他们那张表的原引用</b>，
- * 连一次拷贝都不做 —— 他们的行为逐字节不变。
- *
- * <h2>为什么反射 + require = 0</h2>
- * {@code config} 与 {@code BLOCKS_PER_PIXEL} 都是 conflux 的<b>私有</b>成员，将来任何一次改名都会让
- * {@code @Shadow} / {@code require = 1} 变成 <b>mixin apply 失败</b>（直接崩游戏，不是少画一层）。
- * 我们的硬约束是「绝不能崩游戏」，所以这里不写任何 {@code @Shadow}、注入只用 {@code require = 0}：
- * 探测不到就整段不生效，由 {@code ConfluxMapHooks} 的启动自检把原因写进日志。
- *
- * <p>本类只负责缩放；小地图上的两层覆盖（已加载区块边界 / 旅行目标标记）在
- * {@link ConfluxMinimapRadarMixin} 里，绘制本身在 {@code ConfluxMapOverlayRenderer}。
+ * <p>私有成员通过反射访问而不使用 {@code @Shadow}，目标结构变动时静默降级而不影响启动。
  */
 @Pseudo
 @Environment(EnvType.CLIENT)
@@ -66,13 +49,7 @@ public abstract class ConfluxMinimapHudMixin {
         }
     }
 
-    /**
-     * 一次性拿到 {@code MinimapHudRenderer#config}、{@code ConfluxConfig#minimapZoomIndex}
-     * 与 {@code MinimapHudRenderer#BLOCKS_PER_PIXEL} 的反射句柄。
-     *
-     * <p>{@code minimapZoomIndex} 在真类里是 <b>public</b> 字段，{@code config} 与
-     * {@code BLOCKS_PER_PIXEL} 是 private。探测失败不影响别的功能，只是不覆盖缩放。
-     */
+    /** 一次性反射获取 {@code MinimapHudRenderer#config} 与 {@code ConfluxConfig#minimapZoomIndex} 字段句柄。 */
     @Unique
     private static void slimefunhelper$probeOnce() {
         if (slimefunhelper$minimapProbed) {
@@ -101,12 +78,8 @@ public abstract class ConfluxMinimapHudMixin {
     }
 
     /**
-     * conflux 每一帧读的缩放表（{@code BLOCKS_PER_PIXEL}）→ 换成我们的表，见 {@link ConfluxMinimapZoom}。
-     *
-     * <p>带描述符是为了避免将来他们加重载时「名字唯一」这个前提失效（那种情况 mixin 会在 apply 阶段
-     * 硬失败 = 崩游戏），而描述符不匹配的后果仅仅是这一处不生效 —— 日志里有
-     * {@link ConfluxMinimapZoom} 的状态行可对照。{@code remap = false}：目标在 conflux 自己的 jar 里，
-     * 不经过任何 MC 映射。
+     * 替换每帧读取的 {@code BLOCKS_PER_PIXEL} 数组（带完整描述符与 {@code remap = false}，
+     * 仅作用于 conflux 目标类，不匹配时静默跳过）。
      */
     @ModifyExpressionValue(
             method = "render(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V",
@@ -129,13 +102,7 @@ public abstract class ConfluxMinimapHudMixin {
         }
     }
 
-    /**
-     * conflux 这一帧会读到的那一格（{@code BLOCKS_PER_PIXEL[config.minimapZoomIndex]}）。
-     *
-     * <p><b>只用来打日志</b>：{@link ConfluxMinimapZoom#substitute} 把整张表填成我们的值，
-     * 压根不需要知道档位。拿不到就返回 {@code NaN}（日志那头会跳过这一行），
-     * 绝不允许为了记一行日志影响他们的渲染。
-     */
+    /** 读取 conflux 当前档位对应的每像素方块数（仅用于状态日志，失败返回 {@code NaN}）。 */
     @Unique
     private float slimefunhelper$confluxBlocksPerPixel(float[] table) {
         try {

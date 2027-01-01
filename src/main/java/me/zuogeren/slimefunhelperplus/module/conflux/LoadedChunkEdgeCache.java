@@ -8,33 +8,10 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
 
 /**
- * 已加载区块的<b>边界边</b>缓存：把「客户端当前已加载的区块集合」变成一组世界坐标下的线段，
- * 只保留<b>边界边</b>（内部相邻区块共享的边两两抵消），供地图类界面直接遍历绘制。
+ * 客户端已加载区块的外边界线段缓存（世界方块坐标）。
  *
- * <p>算法与 {@link me.matl114.hacks.modules.survival.XaeroHelper} 里那套完全一致（它已经跑通）：
- * 每条边用 {@code (2 * chunkX + dx, 2 * chunkZ + dz)} 打包成一个 {@code long}，
- * 四个方向各加一次，<b>同一个 key 第二次出现时移除</b>（等价于异或）——
- * 两个相邻区块共享的那条边必然出现两次而互相抵消，最后剩下的就只有「一边是已加载、另一边不是」的边界边。
- * 这样画的时候只需要走边界（几百条量级），而不是每个区块四条边（几千条）。
- *
- * <p>解包的几何（与 XaeroHelper#unpackEdge 逐行同式，方向数组 {@code {0,-1,0,1} / {1,0,-1,0}}）：
- * <pre>
- *   dx = 0, dz = +1  ->  线段 z = (chunkZ + 1) * 16，x ∈ [chunkX * 16, chunkX * 16 + 16]   （南边）
- *   dx = 0, dz = -1  ->  线段 z = chunkZ * 16，      x ∈ [chunkX * 16, chunkX * 16 + 16]   （北边）
- *   dx = +1, dz = 0  ->  线段 x = (chunkX + 1) * 16，z ∈ [chunkZ * 16, chunkZ * 16 + 16]   （东边）
- *   dx = -1, dz = 0  ->  线段 x = chunkX * 16，      z ∈ [chunkZ * 16, chunkZ * 16 + 16]   （西边）
- * </pre>
- * 全部是轴对齐线段，长度恒为 16 格；坐标是<b>方块坐标</b>（不是区块坐标）。
- *
- * <p>解包之后还会再做一步<b>共线合并</b>：同一条世界直线（{@code x = 常数} 或 {@code z = 常数}）上
- * 首尾相接的边合成一条长线段。一个方形加载区（17x17 区块）的 68 条边界边合并后只剩 4 条 ——
- * 画的时候不再「每 16 格一段」，旋转模式下的观感与每帧的 fill 次数都靠这一步
- * （光栅化那边见 {@code me.matl114.hooks.impl.confluxmap.ConfluxMapOverlay}）。
- * 合并前后的<b>世界覆盖逐区间完全一致</b>：只是把同一时刻相邻的区间接成了一条。
- *
- * <p>本类自成一体：不依赖 XaeroHelper、不依赖 conflux-map，只吃 {@link ChunkAccess} 的迭代器
- * （{@code CommonUtils#chunks(boolean)} 的返回类型），吐出一组线段。
- * 更新只在区块集合真的变化时重建（内部用打包后的 {@code long} 集合比较，不产生 {@link ChunkPos} 垃圾）。
+ * <p>利用相邻区块共享边出现两次互相抵消的特性提取外轮廓边，再对同直线上首尾相接的 16 格边
+ * 做共线合并以减少每帧绘制次数。仅在区块集合变化时重建，内部以打包 {@code long} 判等。
  */
 public final class LoadedChunkEdgeCache {
     /** 一条线段占 4 个 int：x1, z1, x2, z2 */
@@ -57,13 +34,9 @@ public final class LoadedChunkEdgeCache {
     private int version;
 
     /**
-     * 用一份新的已加载区块集合刷新缓存。
+     * 根据当前已加载区块集合刷新边界缓存；集合未变化或参数为 {@code null} 时不重建。
      *
-     * <p>只在集合真的变了的时候重建（比较用打包后的 long 集合，逐元素比较）。
-     * 空集合也会被正常接受：那意味着「一条边界边都不画」。
-     *
-     * @param chunks 已加载区块，直接喂 {@code CommonUtils.chunks(false)} 即可；null 视为无变化
-     * @return true 表示这次真的重建了线段（调用方可以据此打日志）
+     * @return 若本次触发了重建则返回 {@code true}
      */
     public boolean update(Iterable<? extends ChunkAccess> chunks) {
         if (chunks == null) {
@@ -172,11 +145,8 @@ public final class LoadedChunkEdgeCache {
     }
 
     /**
-     * 把「直线坐标 + 区间起点」打包成一个 long，便于 {@link Arrays#sort(long[], int, int)} 之后顺序合并。
-     *
-     * <p>高 32 位是直线坐标（{@code x = 常数} 或 {@code z = 常数}），低 32 位是区间起点。
-     * 起点先 XOR 掉符号位（{@code 0x8000_0000}）：这样按 long 的<b>有符号</b>顺序排序就等价于
-     * 「先按直线坐标、再按起点」升序（起点可能是负数，直接塞进低位会排到后面去）。
+     * 将直线坐标（高 32 位）与区间起点（低 32 位）打包为 {@code long} 以便单次排序。
+     * 起点先异或符号位 {@code 0x80000000}，使有符号 {@code long} 排序等价于先按直线、再按起点升序。
      */
     private static long packRun(int line, int start) {
         return ((long) line << 32) | ((start ^ 0x80000000L) & 0xFFFFFFFFL);
@@ -193,15 +163,10 @@ public final class LoadedChunkEdgeCache {
     }
 
     /**
-     * 把一族排好序的边合并成尽量长的线段，按 {@code x1, z1, x2, z2} 写进 out。
+     * 将已排序的同族边界边合并为尽可能长的线段并写入 {@code out}（格式 {@code x1, z1, x2, z2}）。
      *
-     * <p>同一条直线上「下一段的起点 {@code <=} 当前累计终点」就接着并。XOR 出来的边本来就
-     * 互不重叠，所以实际只会在首尾相接（{@code nextStart == end}）时命中；用 {@code <=} 顺带把
-     * 万一出现的重叠也吃掉，保证合并结果的世界覆盖与合并前逐区间一致。
-     *
-     * @param alongX true 表示这一族是 z 恒定、x 走 16 格的边（{@code line} 是 z）；
-     *               false 表示 x 恒定、z 走 16 格（{@code line} 是 x）
-     * @return 下一个可写的下标（{@code index + 合并后的线段数 * STRIDE}）
+     * @param alongX {@code true} 表示 z 恒定（沿 X 方向），{@code false} 表示 x 恒定（沿 Z 方向）
+     * @return 下一个可写下标
      */
     private static int appendMergedRuns(long[] runs, int count, boolean alongX, int[] out, int index) {
         int i = 0;

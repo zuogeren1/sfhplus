@@ -43,24 +43,11 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 与 conflux-map 联动的两块功能：
- * <ul>
- *   <li><b>右键位置菜单</b>：提供与 {@code XaeroHelper} 右键菜单等价的“自定义指令 / 自定义补全 / 复制坐标”，
- *       外加一条固定的 {@code /!!travel to <坐标>}（{@code enable-travel-command}）；</li>
- *   <li><b>全屏地图覆盖层</b>：客户端已加载区块的边界线（{@code loaded-chunk-render} +
- *       {@code loaded-chunk-render-color}）；</li>
- *   <li><b>同步旅行目标</b>（{@code travel-goal-sync}）：<b>小地图与全屏地图共用同一条数据</b>，
- *       形态对齐 {@code XaeroHelper} —— 在 conflux 的路径点存储里建一个真路径点
- *       （{@code [SFH] Travel} / 绿色 / 标记 {@code T}），跟着目标 update，到达 / 取消 / 切维度 /
- *       关模块 / 断线时 remove（见
- *       {@code me.matl114.hooks.impl.confluxmap.ConfluxTravelWaypointSync}）。
- *       只有 conflux <b>没提供路径点 API</b>（太老）或者这条路探测失败时，才退回老行为：
- *       在我们自己的覆盖层上画一个只存在一帧的临时标记。</li>
- * </ul>
+ * 与 conflux-map 联动的功能模块：提供全屏地图右键位置菜单、已加载区块边界、小地图缩放覆盖、
+ * 地图聊天输入框、旅行目标路径点同步以及宿主临时点的标记/路径点桥接。
  *
- * <p>模块本身只负责收集条目（交给 {@link ConfluxMapHooks}）与维护数据（边界边缓存，
- * 见 {@link LoadedChunkEdgeCache}）：绘制与命中判定在 {@code ConfluxMapScreenMixin} +
- * {@code ConfluxMenuOverlay} / {@code ConfluxMapOverlay} 里完成。
+ * <p>模块本身负责配置、数据收集与生命周期管理；渲染与交互由 {@code ConfluxMapScreenMixin}
+ * 及 {@code hooks/} 下的覆盖层工具完成。
  */
 public class ConfluxMapHelper extends BaseModule {
     public static ConfluxMapHelper INSTANCE;
@@ -113,103 +100,62 @@ public class ConfluxMapHelper extends BaseModule {
             .build();
 
     /**
-     * 同步旅行目标：在 conflux 的<b>路径点列表</b>里建一个真路径点（{@code [SFH] Travel} /
-     * 绿色 / 标记 {@code T} / 可见），跟着目标走，任务结束时删掉 —— 与 {@code XaeroHelper}
-     * 的同名开关行为一致。
-     *
-     * <p>拿不到 conflux 的路径点 API 时（老版本 conflux / 结构变了），自动退回本文档开头说的
-     * 「覆盖层临时标记」老行为，并在日志里 WARN 一次；两种形态不会同时出现
-     * （见 {@link #shouldDrawTravelMarker()}）。
+     * 同步旅行目标：在 conflux 路径点存储中维护临时旅行路径点（{@code [SFH] Travel}）；
+     * 当路径点 API 不可用时自动退回覆盖层标记（见 {@link #shouldDrawTravelMarker()}）。
      */
     public final FlagRef travelGoalSync =
             flagBuilder(root.add("travel-goal-sync")).build();
 
     /**
-     * conflux <b>HUD 小地图</b>的缩放：<b>每像素多少格</b>（与他们的 {@code BLOCKS_PER_PIXEL} 同一量纲）。
-     *
-     * <p>conflux 自己只给 4 个离散档位（{@code 0.5 / 1 / 2 / 4}，由 {@code ConfluxConfig.minimapZoomIndex} 选），
-     * 这里允许 <b>0.1 ~ 8</b> 的任意值：<b>越大越“缩得远”</b>（0.1 = 放到最大，8 = 缩到最远）。
-     *
-     * <ul>
-     *   <li><b>0（默认）= 不覆盖</b>，完全跟随 conflux 自己的档位 —— 老行为逐字节不变；</li>
-     *   <li>{@code > 0} = 覆盖，超出 0.1 ~ 8 的部分<b>夹紧</b>（12 当 8、0.05 当 0.1），不报错。</li>
-     * </ul>
-     *
-     * <p>生效范围是<b>他们小地图自己的绘制</b>（瓦片 / 传送门区块高亮 / 玩家轨迹 / 方位字母 / 路径点 /
-     * 自定义标记 / 雷达点 / 玩家箭头）<b>加上</b>我们画在同一张小地图上的两层覆盖（见 {@code ConfluxMinimapHudMixin}）——
-     * 两边共用 {@code ConfluxMinimapZoom} 这一个出口，保证不会出现“瓦片缩了、我们的区块边界没缩”的错位。
-     * 全屏地图<b>不受影响</b>（它有自己的 {@code scale}）。
-     *
-     * <p>取值与夹紧都写在 {@code me.matl114.hooks.impl.confluxmap.ConfluxMinimapZoom} 里。
+     * HUD 小地图每像素对应的方块数（0 表示跟随 conflux 默认档位；正值夹紧在 0.1~8 之间）。
+     * 缩放统一经由 {@code ConfluxMinimapZoom} 同时作用于小地图本体与覆盖层，不影响全屏地图。
      */
     public final DoubleRef minimapBlocksPerPixel = builder(root.add("minimap-blocks-per-pixel"), Double.class)
             .defaultValue(0.0)
             .build();
 
     /**
-     * 在全屏地图界面里加一个聊天输入框，语义与 {@code XaeroHelper} 的同名开关完全一致：
-     * 输入框本体与样式都借宿主 {@code InGuiChatBox} 那一套，我们只负责在 conflux 的界面初始化之后
-     * 把它挂上去。
-     *
-     * <p>为什么还要判 {@code InGuiChatBox#enableOther}：那个开关打开时宿主已经把输入框加进了
-     * <b>所有</b>非容器界面（含 conflux 地图），我们再挂一个就是两个框叠在一起。
+     * 在 conflux 全屏地图界面附加宿主 {@code InGuiChatBox} 聊天输入框。
+     * 当 {@code InGuiChatBox#enableOther} 已开启时跳过，避免重复添加。
      */
     public final FlagRef addChatInGuiMap = flagBuilder(root.add("add-chat-input-in-gui-map")).build();
 
-    /**
-     * 捕获宿主各点源模块（StructureLabel / SearchLabel / FeatureLabel / EntityLog / Warps）提交的 Xaero 路径点。
-     *
-     * <p>这一版<b>只写日志不渲染</b>：它要回答的是「这套点能不能拿来用」——有多少、什么坐标、
-     * 什么颜色、什么时候被删。实现见 {@link WaypointCaptureProbe}（反射替换 {@code XaeroHooks#minimap}，
-     * 宿主零改动）。装了真 Xaero 的玩家这里会自动跳过，不会抢走他们的路径点数据。
-     */
+    /** 启用宿主 Xaero 路径点捕获探针的周期性汇总日志（实现见 {@link WaypointCaptureProbe}）。 */
     public final FlagRef waypointCapture = flagBuilder(root.add("xaero-waypoint-capture")).build();
 
-    /**
-     * 把宿主那批临时点（结构 / 区块记录 / 传送点 / 玩家离开点）画到 conflux 的地图上。
-     *
-     * <p>形态是 conflux 的「自定义标记」：拉取式、不落盘、进不了它的路点列表，也不能点击 ——
-     * 与宿主给 Xaero 的那批 {@code temp=true} 临时点语义正好一一对应。
-     * 开关打开时同时启用捕获（{@link WaypointCaptureProbe}），日志那部分仍归
-     * {@code xaero-waypoint-capture} 管。
-     */
+    /** 将捕获的宿主临时点以 conflux 自定义标记（拉取式、不落盘）形式绘制到地图上。 */
     public final FlagRef waypointMarkers = flagBuilder(root.add("waypoint-markers")).build();
 
     /**
-     * 把 SFH 的点写成 conflux 的**真路径点**（进路径点列表、可编辑、可传送、显示距离）。
-     *
-     * <p>与 {@link #waypointMarkers} 二选一：标记只是画点，路径点还能被玩家管理；同时开会画两份。
-     * 所有由我们写的点都归在 {@link ConfluxWaypointManager#GROUP} 组里，清理以组为边界。
+     * 将捕获的宿主点写入 conflux 路径点存储（统一归入 {@link ConfluxWaypointManager#GROUP} 组）。
+     * 启用时优先于 {@link #waypointMarkers}。
      */
     public final FlagRef waypointMode = flagBuilder(root.add("waypoint-mode"), true).build();
 
     /**
-     * 临时：这些路径点只在本次世界会话里存在 —— 离开世界 / 关开关 / 下次启动都会把
-     * {@link ConfluxWaypointManager#GROUP} 整组清空。对齐 Xaero 的 {@code temp} 语义
-     * （那边是「不写盘 + 重进世界即消失」），区别只在于 conflux 的写入一定会落盘，
-     * 所以这里靠清理把事情拉回同样的可观察结果。
+     * 临时路径点模式：不落盘，且在离开世界、关闭开关或下次进入世界时清空 {@link ConfluxWaypointManager#GROUP} 组。
      */
     public final FlagRef waypointTemp = flagBuilder(root.add("waypoint-temp"), true).build();
 
-    /** 路径点写入器；{@code null} = 还没接上 */
+    /** 路径点写入器；{@code null} 表示尚未接入 */
     private ConfluxWaypointManager waypointManager;
 
-    /** 写路径点的重试冷却（tick） */
+    /** 路径点写入器重试冷却（tick） */
     private int waypointAttachCooldown;
 
-    /** 写路径点接不上的原因只打一次 */
+    /** 路径点写入器接入失败日志去重标记 */
     private boolean waypointAttachWarned;
 
-    /** 只读捕获器：开关关掉时立即还原 hooks 并清空已捕获的点 */
+    /** 宿主 Xaero 路径点捕获器；停用时还原 hooks 并清空缓存 */
     private final WaypointCaptureProbe waypointProbe = new WaypointCaptureProbe();
 
-    /** 标记取样源；{@code null} = 还没接上（conflux 未就绪或开关没开） */
+    /** 标记取样源；{@code null} 表示尚未接入 */
     private ConfluxMarkerSource markerSource;
 
-    /** 接不上时的重试间隔（tick）：conflux 的 API 在它自己的客户端初始化里才 install，晚几秒是常态 */
+    /** 标记源重试间隔（tick）：conflux API 在其客户端初始化阶段注册，可能晚于本模块 */
     private int markerAttachCooldown;
 
-    /** 接不上的原因只打一次，避免每 2 秒一条 */
+    /** 标记源接入失败日志去重标记 */
     private boolean markerAttachWarned;
 
     /** 已加载区块的边界边缓存：数据在这里按 tick 刷新，绘制在 ConfluxMapScreenMixin 里读 */
@@ -230,7 +176,7 @@ public class ConfluxMapHelper extends BaseModule {
         registerListener(Listener.getPostInitializeScreen(), this::onScreenSetup);
     }
 
-    /** 模块被关（开关）时立刻收掉我们建的路径点，别让它留在地图上 */
+    /** 模块关闭时立即清理旅行点、路径点写入器、标记源与捕获探针 */
     @Override
     public void onDisableModule() {
         super.onDisableModule();
@@ -251,12 +197,8 @@ public class ConfluxMapHelper extends BaseModule {
     }
 
     /**
-     * 断开连接 / 进 reconfiguration：删掉我们的路径点并清空状态。
-     *
-     * <p>「临时」开着时也试着清 {@code SFH} 组，但**不能指望它**：conflux 自己的
-     * {@code onSessionChanged} 先于插件收到 sessionEnded（它的注释写着 last in the listener chain），
-     * 那时 store 已经 flush 并置空，我们的 remove 只会拿到 NO_SESSION / NOT_FOUND。
-     * 真正的兜底是下次会话开头的启动清扫（{@code syncWaypointWriter} 里那一次 clearGroup）。
+     * 离开服务器或进入配置阶段时清理旅行点，并在临时模式下尝试清空 {@code SFH} 组。
+     * conflux 可能先于本监听清空会话存储，残留由下次进入世界时的启动清扫兜底。
      */
     public void onServerLeave(Event<Void> event) {
         ConfluxTravelWaypointSyncHolder.removeNow();
@@ -266,16 +208,8 @@ public class ConfluxMapHelper extends BaseModule {
     }
 
     /**
-     * conflux 全屏地图初始化之后，按开关给它挂一个聊天输入框。
-     *
-     * <p>控件与行为全部来自宿主 {@code InGuiChatBox}（同一个 {@code ChatLikeInputWidget}、
-     * 同一份位置/宽度配置、同样是把内容交给 {@code ChatTasks.sayMessage}），我们只负责
-     * 「什么时候挂到哪个界面」——与 {@code XaeroHelper#onGuiSetup} 对 Xaero 世界地图做的事同构。
-     *
-     * <p>为什么先判 {@code enableOther}：那个开关会把输入框加进所有非容器界面，我们再挂就是两个。
-     *
-     * <p>整段 try/catch：界面初始化在启动路径上，这里出问题最多是「没有那个输入框」，
-     * 不能让它把地图界面带崩。
+     * 全屏地图初始化后按开关附加宿主聊天输入框；若 {@code InGuiChatBox#enableOther} 已启用则跳过。
+     * 捕获全部异常以防影响地图界面打开。
      */
     public void onScreenSetup(Event<Screen> event) {
         if (!addChatInGuiMap.get()) {
@@ -297,18 +231,12 @@ public class ConfluxMapHelper extends BaseModule {
     }
 
     /**
-     * 每个客户端 tick 之后刷新一次边界边缓存（与 {@code XaeroHelper#onTickMapRender} 同一个节奏、同一个数据源）。
-     *
-     * <p>刷新本身很便宜：{@link LoadedChunkEdgeCache#update} 只在区块集合真的变了的时候才重建线段。
-     * {@code mc.level == null}（主菜单 / 断线）必须提前挡掉 —— {@code CommonUtils#chunks(boolean)} 返回的
-     * 迭代器一构造就解引用 {@code mc.level}，不挡会直接 NPE。
+     * 每客户端 tick 同步捕获探针、路径点/标记源、旅行目标及已加载区块边界缓存。
+     * {@code mc.level == null} 时提前返回，避免区块迭代器解引用空世界。
      */
     public void onPostGameTick(Event<LocalPlayer> event) {
-        // 探针与 loadedChunkRender 无关，但必须放在它那个提前返回之前，否则关掉区块渲染就收不到样本。
-        // 捕获是所有下游开关共用的底座：只要有一个要，就得装。
-        // 路径点模式也必须算上 —— 探针是点的唯一来源，不装的话默认配置下什么都写不出来。
-        // 但它只在 conflux 可用时才算：conflux 不在时接管探针只会让装 Xaero 的玩家
-        // 白白失去 Xaero 侧的 SFH 点，换不来任何东西。
+        // 探针为日志/标记/路径点共用数据源，须在 loadedChunkRender 提前返回前维护；
+        // 路径点模式仅在 conflux 可用时启用探针，避免无 conflux 时抢占 Xaero 路径点
         boolean wantCapture = waypointCapture.get()
                 || waypointMarkers.get()
                 || (waypointMode.get() && ConfluxMapHooks.getInstance().isEnabled());
@@ -318,7 +246,7 @@ public class ConfluxMapHelper extends BaseModule {
             detachMarkers();
             waypointProbe.uninstall();
         }
-        // 日志只归「捕获开关」管：只想看地图点的人不该被每 10 秒六行样本刷屏
+        // 汇总日志仅由 waypointCapture 开关控制
         waypointProbe.tick(waypointCapture.get());
         syncWaypointWriter();
         syncMarkers();
@@ -333,22 +261,17 @@ public class ConfluxMapHelper extends BaseModule {
         try {
             loadedChunkEdges.update(PluginHosts.context().world().chunks(false));
         } catch (Throwable ignored) {
-            // 换世界的那一瞬间区块存储可能已经在换引用：跳过这一次即可，下一 tick 会重来
+            // 切换世界瞬间区块存储可能正在替换，跳过当前 tick
         }
     }
 
-    /** 标记源接不上时的重试间隔：40 tick ≈ 2 秒，够盖住 conflux 的 install 比我们晚的那几秒 */
+    /** API 尚未就绪时的重试间隔（40 tick ≈ 2 秒） */
     private static final int MARKER_ATTACH_RETRY_TICKS = 40;
 
-    /**
-     * 按需接上 conflux 的标记取样源。
-     *
-     * <p>接不上基本只有一个原因：conflux 还没把它自己的 API install 上（它的客户端初始化在我们之后）。
-     * 所以按 tick 重试、带冷却，日志只留一次 —— 与旅行点那条路径的取舍一致。
-     */
+    /** 按需接入 conflux 标记取样源；API 尚未注册时按冷却重试。 */
     private void syncMarkers() {
         if (!waypointMarkers.get() || waypointMode.get() || !ConfluxMapHooks.getInstance().isEnabled()) {
-            // conflux 不在（或结构与适配目标不符）时连尝试都不做：否则每 2 秒一次 NoClassDefFoundError
+            // conflux 不可用时不触发标记类加载，避免反复 NoClassDefFoundError
             detachMarkers();
             return;
         }
@@ -372,14 +295,9 @@ public class ConfluxMapHelper extends BaseModule {
         }
     }
 
-    /**
-     * 按需接上路径点写入器。
-     *
-     * <p>接上时如果「临时」是开的，先做一次启动清扫：上一次会话（含崩溃）留下的 {@code SFH} 组
-     * 会被整组删掉 —— 这正是 Xaero 那边「temp 不落盘、重进世界就没有」的可观察结果。
-     */
+    /** 按需接入路径点写入器，并同步落盘过滤开关。 */
     private void syncWaypointWriter() {
-        // 过滤只该在「临时」开着时生效；关掉之后这些点要能像普通路径点一样留下来
+        // 仅在临时路径点模式下过滤落盘，关闭后允许作为普通路径点保留
         SfhWaypointPersistence.setFiltering(waypointMode.get() && waypointTemp.get());
         if (!waypointMode.get() || !ConfluxMapHooks.getInstance().isEnabled()) {
             detachWaypointWriter();
@@ -395,8 +313,7 @@ public class ConfluxMapHelper extends BaseModule {
         }
         waypointAttachCooldown = MARKER_ATTACH_RETRY_TICKS;
         try {
-            // 启动清扫不在这里做：接上的那一 tick conflux 的 store 可能还没读盘，
-            // 由 manager 自己在 sync 里等就绪（见 ConfluxWaypointManager#sweepIfReady）
+            // 启动清扫在 manager.sync() 等待 store 就绪后执行，避免刚接入时漏扫
             ConfluxWaypointManager manager = ConfluxWaypointManager.create(waypointProbe);
             waypointManager = manager;
             waypointAttachWarned = false;
@@ -435,14 +352,8 @@ public class ConfluxMapHelper extends BaseModule {
     }
 
     /**
-     * 每个客户端 tick 把「当前旅行目标」同步进 conflux 的路径点存储。
-     *
-     * <p>{@code travelTask == null} 时也要跑（传 null 进去），因为那一刻正是「到达 / 取消」
-     * —— 得把点删掉。真正与 {@code XaeroHelper#onXaeroTempWaypointSync} 同构的只有三点：
-     * 同源的数据（{@code TravellingControl.travelTask}）、同样的建/跟/删时机、同一套默认外观。
-     *
-     * <p>{@code mc.level == null}（主菜单 / 断线）直接跳过：那一刻既没有目标，
-     * 也读不到当前维度，删点由 {@link #onServerLeave(Event)} 负责。
+     * 每 tick 将当前旅行目标同步至 conflux 路径点（无目标时传 {@code null} 以移除）。
+     * 不在世界时跳过，断线清理由 {@link #onServerLeave(Event)} 处理。
      */
     private void syncTravelWaypoint() {
         Minecraft mc = Minecraft.getInstance();
@@ -452,12 +363,7 @@ public class ConfluxMapHelper extends BaseModule {
         ConfluxTravelWaypointSyncHolder.tick(travelGoalSync.get(), currentTravelTarget(), currentDimensionId());
     }
 
-    /**
-     * 当前维度的完整 id，形如 {@code minecraft:overworld} —— 与 conflux 的
-     * {@code DimensionId#toString()} 同一拼法（{@code namespace + ":" + path}，
-     * javap 实测：{@code DimensionId.parse} 按 {@code ':'} 切分，{@code ApiMappers.toApi} 直接把
-     * {@code DimensionId.toString()} 当成 {@code ApiWaypoint#dimensionId}）。
-     */
+    /** 返回当前维度的完整标识（{@code namespace:path}），与 conflux {@code DimensionId#toString()} 一致。 */
     private static String currentDimensionId() {
         try {
             Minecraft mc = Minecraft.getInstance();
@@ -470,26 +376,14 @@ public class ConfluxMapHelper extends BaseModule {
     }
 
     /**
-     * 现在该不该在我们自己的覆盖层上画那个临时标记。
-     *
-     * <p>「同步旅行目标」有两种形态、<b>同一个目标只能出现一份</b>：
-     * <ul>
-     *   <li>conflux 的路径点 API 可用、且我们真的建出了那个点 → 不画覆盖层（他们自己会画点）；</li>
-     *   <li>API 不可用 / 还没建出来 / 建失败 / 点被删 → 画覆盖层标记。</li>
-     * </ul>
-     * 判断交给 {@link ConfluxTravelWaypointSyncHolder#shouldHideOwnMarker()}：
-     * 它只在「我们亲手建出的那个 UUID 还活着」时为真，所以任何一步失败都会自动退回覆盖层，
-     * 不会出现「地图上什么都没有」。
+     * 是否应在覆盖层绘制旅行目标标记。
+     * 仅当旅行目标已成功写入 conflux 路径点并存活时隐藏覆盖层标记，避免重复显示。
      */
     public boolean shouldDrawTravelMarker() {
         return !ConfluxTravelWaypointSyncHolder.shouldHideOwnMarker();
     }
 
-    /**
-     * 当前旅行目标的位置；没有任务 / 取不到就返回 null。
-     *
-     * <p>只读 {@code TravellingControl#travelTask}（静态字段），不碰它的任何状态。
-     */
+    /** 获取当前旅行目标坐标；无任务或不可用时返回 {@code null}。 */
     public Vec3 currentTravelTarget() {
         try {
             return PluginHosts.context().travel().currentFlyingTarget();

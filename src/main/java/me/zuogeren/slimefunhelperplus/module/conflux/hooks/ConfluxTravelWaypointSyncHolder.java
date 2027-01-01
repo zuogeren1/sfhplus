@@ -6,46 +6,21 @@ import me.matl114.utils.Debug;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 「同步旅行目标到 conflux <b>真路径点</b>」的窄门（对齐 {@code XaeroHelper#onXaeroTempWaypointSync}）。
+ * {@link ConfluxTravelWaypointSync} 的安全隔离门面。
  *
- * <h2>为什么要隔一层</h2>
- * conflux-map 的 API 类在它的 JiJ 包里（{@code META-INF/jars/api-x.y.z.jar}），
- * <b>没装 conflux 时这些类根本不存在</b>。JVM 的链接是惰性的、但<b>按类</b>的：
- * 只要某个会被无条件加载的类，它的字段描述符或方法体里出现了 {@code cn.net.rms.confluxmap.*}，
- * 那个类一加载就 {@code NoClassDefFoundError}，而且是在 {@code <clinit>} / 首次调用这种最难受的地方炸。
- * 所以：
- * <ul>
- *   <li><b>本类</b>（会被模块无条件碰到）<b>只用字符串 + 反射</b>提 conflux，不出现任何 API 类型；</li>
- *   <li>真正调用 API 的代码全在 {@link ConfluxTravelWaypointSync} 里，只有确定
- *       {@code cn.net.rms.confluxmap.api.ConfluxMapApi} 能加载、成员也齐了，
- *       才 {@code Class.forName(...)} 把它拉进来。</li>
- * </ul>
- *
- * <h2>探测内容与「不求甚解」的边界</h2>
- * 下面 {@link #PROBE_SIGNATURES} 逐条比的是<b>方法名 + 形参类型名 + 返回类型名</b>，
- * 与 {@code ConfluxMapHooks} 自检同一套路数：光看类在不在不够，要有签名。
- * 0.1.16 的 {@code api/} 包是 37 个类、{@code WaypointApi} 六个方法逐字一致
- * （javap 实测 26.1.2 / 26.2 两份 jar），但将来多一个参数就会在
- * <b>调用点</b>才炸 —— 那时机是「玩家刚开始旅行」，不如启动时一次性判掉。
- * 判失败 = 退回老路（只在我们自己的覆盖层上画标记），原因记进 {@link #UNAVAILABLE_REASON}。
- *
- * <p>探测在 {@code <clinit>} 里做第一次（状态在启动期就定下来，绘制侧不必等第一个 tick），
- * 但<b>不只有一次</b>：探不到时会在 {@link #tick} 里<b>有界地</b>补探（见 {@link #retryProbe()}）。
- * 因为 {@code ConfluxMapApi.install(...)} 是 conflux 在<b>它自己的</b>客户端初始化里做的，
- * 而我们模块的构造发生在<b>我们的</b>入口点里 —— 两个 mod 的入口点顺序 Fabric 并不保证。
- * 构造期探到 {@code Optional.empty()} 完全可能只是「它还没轮到初始化」，不是「conflux 太老」；
- * 就此认输的话，那一整局都只剩覆盖层标记，看起来就像这个功能没做出来。
+ * <p>本类仅通过类名字符串与反射探测 {@code cn.net.rms.confluxmap.api.*} 及其关键方法签名，
+ * 避免未安装 conflux 或版本不兼容时触发 {@link NoClassDefFoundError}。
+ * 首次探测在类初始化时执行；因 mod 初始化顺序不保证，未就绪时在进世界后的 {@link #tick}
+ * 中按固定间隔与总预算有界重探，探测失败则保持降级至覆盖层标记。
  */
 public final class ConfluxTravelWaypointSyncHolder {
-    /** conflux-map 的 API 入口（字符串，不能写成类字面量） */
+    /** API 入口全限定类名（仅使用字符串避免提前触发类加载） */
     private static final String ENTRY = "cn.net.rms.confluxmap.api.ConfluxMapApi";
 
-    /** 异常只记一次：这种事一旦发生就会每 tick 复现，不设闸会把日志刷爆 */
+    /** 一次性告警闸，避免每 tick 异常刷屏 */
     private static final AtomicBoolean WARNED = new AtomicBoolean();
 
-    /**
-     * 「类名 / 方法名 / 形参类型名（逗号分隔）/ 返回类型名」四元组，覆盖我们真正会调到的每一个成员。
-     */
+    /** 探测签名四元组：{类名, 方法名, 逗号分隔形参类型名, 返回类型名} */
     private static final String[][] PROBE_SIGNATURES = {
         {ENTRY, "instance", "", "java.util.Optional"},
         {"cn.net.rms.confluxmap.api.WaypointApi", "list", "", "java.util.List"},
@@ -148,50 +123,28 @@ public final class ConfluxTravelWaypointSyncHolder {
         },
     };
 
-    /**
-     * API 可用时才有值；{@code null} = 走老路（覆盖层标记）。
-     *
-     * <p>{@code <clinit>} 探不到时先为 null，之后由 {@link #retryProbe()} 在 {@code tick} 里补上 ——
-     * 所以它<b>不是 final</b>；但它只会从 null 变成非 null，绝不会反过来（消失由内部状态表达）。
-     * 跨线程可见性靠 volatile：绘制侧会在渲染路径上问 {@link #shouldHideOwnMarker()}。
-     */
+    /** 探测通过后绑定的同步器实例（单调由 {@code null} 转为非空）；{@code null} 时由覆盖层兜底 */
     private static volatile ConfluxTravelWaypointSync IMPL;
-    /** 不可用时的原因；可用时（含补探成功之后）为 {@code null} */
+    /** 最近一次探测失败原因；可用时为 {@code null} */
     private static volatile String UNAVAILABLE_REASON;
 
-    /** 客户端固定 20 tps，只用来把下面两个常量换算成日志里的人话 */
     private static final int TICKS_PER_SECOND = 20;
 
-    /**
-     * 补探的<b>间隔</b>：每这么多游戏 tick 重探一次（20 tps ≈ 0.25 秒）。
-     *
-     * <p>为什么不每 tick 探：conflux 没装时 {@code probeMembers()} 会对入口类做一次注定失败的
-     * {@code Class.forName}，而 JVM 只缓存<b>成功</b>的类加载，失败的那次每次都要重新问一遍
-     * classloader。4 次/秒 × 30 秒 = 最多 121 次，够快也够便宜。
-     */
+    /** 重探间隔（tick），避免未装 conflux 时每 tick 触发未缓存的 {@code Class.forName} */
     private static final int RETRY_INTERVAL_TICKS = 5;
 
-    /**
-     * 补探的<b>总预算</b>（游戏 tick）：20 tps ≈ 30 秒，用完就不再探。
-     *
-     * <p>为什么是这个量级：要盖住「conflux 的 {@code ConfluxMapApi.install(...)} 比我们模块构造晚」
-     * 的全部可能。而 {@link #tick} 只在<b>进了世界之后</b>才会被调用（调用方见
-     * {@code ConfluxMapHelper#syncTravelWaypoint}：{@code mc.level == null} 时直接返回），
-     * 所以这 30 秒实际是「进世界后的头 600 tick」。再长也没意义：conflux 的 install 要么在这之前
-     * 就做完了，要么这个进程里永远不会做。
-     */
+    /** 进世界后的重探总预算（600 tick ≈ 30s），覆盖 conflux 晚于本模块初始化的窗口 */
     private static final int RETRY_BUDGET_TICKS = 600;
 
-    /** 补探预算的剩余量（游戏 tick）；{@code <= 0} = 不再探、也不再打日志。只由主线程读写 */
+    /** 剩余重探预算（主线程） */
     private static int retryTicksLeft = RETRY_BUDGET_TICKS;
-    /** 距上次探测过了多少 tick；初始 = 间隔 - 1，让进世界后的<b>第一个</b> tick 就补探一次（只由主线程读写） */
+    /** 距上次探测的 tick 计数，初值使进世界首 tick 即触发补探（主线程） */
     private static int ticksSinceProbe = RETRY_INTERVAL_TICKS - 1;
 
     static {
         String reason = probeOnce();
         if (reason != null) {
-            // 启动期这次几乎必然早于 conflux 自己的 install（两个 mod 的入口点顺序不保证），
-            // 按 WARN 报只会让每次启动都出现一条几秒后自动消失的警报。
+            // 构造期可能早于 conflux 初始化，仅按 debug 记录以免误报
             Debug.getLogger()
                     .debug("ConfluxMapHelper: the conflux waypoint API is not installed yet (" + reason
                             + "); will keep probing every " + RETRY_INTERVAL_TICKS + " ticks for "
@@ -199,17 +152,11 @@ public final class ConfluxTravelWaypointSyncHolder {
         }
     }
 
-    /**
-     * 探测一次：成功就把实现挂到 {@link #IMPL} 上并返回 {@code null}，失败返回给日志看的原因
-     * （同时记进 {@link #UNAVAILABLE_REASON}）。{@code <clinit>} 与 {@link #retryProbe()} 共用它。
-     *
-     * <p>「返回 {@code null}」与「{@link #IMPL} 非 null」严格等价 —— 补探那边靠这个判断成败。
-     */
+    /** 执行单次 API 探测；成功时绑定 {@link #IMPL} 并返回 {@code null}，失败返回原因。 */
     private static String probeOnce() {
         try {
             String reason = probeMembers();
             if (reason == null) {
-                // create() 要么给出实现、要么抛（它里面那个 Optional 是 orElseThrow）
                 IMPL = ConfluxTravelWaypointSync.create();
                 UNAVAILABLE_REASON = null;
                 return null;
@@ -224,21 +171,14 @@ public final class ConfluxTravelWaypointSyncHolder {
     }
 
     /**
-     * 有界地补探 conflux 的 API：只在 {@link #tick} 里、主线程上跑，只碰本类的静态字段，不碰游戏状态。
-     *
-     * <p>每 {@link #RETRY_INTERVAL_TICKS} tick 一次、一共 {@link #RETRY_BUDGET_TICKS} tick
-     * （≈ 30 秒）的预算：成功一次就永远不再进来（{@code tick} 只在 {@link #IMPL} 还是 null 时调它），
-     * 预算耗尽则彻底停手 —— 不再探测、也不再打日志。
-     *
-     * <p>失败<b>不</b>逐次打日志：启动期已经记过原因，中间每次失败都是同一件事。只有
-     * 「补探成功」和「预算用尽仍不行」这两个转折点各补一行 —— 后者才是真告警（那时进世界已满
-     * {@link #RETRY_BUDGET_TICKS} tick，conflux 的 install 早该做完了）。
+     * 在 {@link #RETRY_BUDGET_TICKS} 预算内按 {@link #RETRY_INTERVAL_TICKS} 间隔重探（主线程）。
+     * 仅在补探成功或预算耗尽时记录日志。
      */
     private static void retryProbe() {
         if (retryTicksLeft <= 0) {
             return;
         }
-        // 预算里的最后一个 tick 无条件再探一次：好让「还是不行」那行日志正好落在预算的边界上
+        // 预算末 tick 强制补探一次，使耗尽告警准确落在该边界
         boolean last = --retryTicksLeft <= 0;
         if (++ticksSinceProbe < RETRY_INTERVAL_TICKS && !last) {
             return;
@@ -258,12 +198,10 @@ public final class ConfluxTravelWaypointSyncHolder {
 
     private ConfluxTravelWaypointSyncHolder() {}
 
-    /**
-     * 触发本类的 {@code <clinit>} 探测，让首次探测落在模块构造期（与 {@code ConfluxMapHooks} 的自检同节奏）。
-     */
+    /** 触发类初始化阶段的首次 API 探测。 */
     public static void init() {}
 
-    /** {@code null} 表示探测通过；否则是给日志看的原因 */
+    /** 校验全部必需类与方法签名；通过返回 {@code null}，否则返回失败原因。 */
     private static String probeMembers() {
         for (String[] signature : PROBE_SIGNATURES) {
             Class<?> owner;
@@ -280,7 +218,7 @@ public final class ConfluxTravelWaypointSyncHolder {
         return null;
     }
 
-    /** 按「名字 + 形参类型名 + 返回类型名」找方法（形参写逗号分隔的类型名列表，空串 = 无形参） */
+    /** 按方法名、形参类型名列表与返回类型名匹配声明方法。 */
     private static boolean hasMethod(Class<?> owner, String name, String parameterTypes, String returnType) {
         String[] expected = parameterTypes.isEmpty() ? new String[0] : parameterTypes.split(",");
         for (Method method : owner.getDeclaredMethods()) {
@@ -308,26 +246,19 @@ public final class ConfluxTravelWaypointSyncHolder {
         return false;
     }
 
-    // ---------------------------------------------------------------- 对外接口
-    // 下面每一个都在里面再 try/catch(Throwable) 兜一层：探测通过 ≠ 运行期一定不炸
-    // （conflux 的 store 可能因为会话切换 / 只读等原因抛），我们最多是「那两层不画」。
+    // 以下对外入口均捕获 Throwable 兜底，避免运行期 conflux 存储异常外泄
 
-    /** conflux 的路径点 API 能不能真的用（false = 保留我们覆盖层上的临时标记） */
+    /** conflux 原生路径点 API 是否已就绪 */
     public static boolean isAvailable() {
         return IMPL != null;
     }
 
-    /** 取不到（conflux 没装 / 版本太老 / 结构变了）时的原因，可用时返回 null */
+    /** API 不可用原因；已就绪时返回 {@code null} */
     public static String getUnavailableReason() {
         return UNAVAILABLE_REASON;
     }
 
-    /**
-     * 一个玩家 tick 一次；只在主线程调用。
-     *
-     * <p>实现还不存在时会顺带做一次<b>有界</b>的补探（见 {@link #retryProbe()}）：
-     * 探到的那一 tick 直接走正常路径，不丢 tick。
-     */
+    /** 每 tick 驱动路径点同步（主线程）；尚未就绪时执行有界补探，探通当帧即生效。 */
     public static void tick(boolean travelGoalSync, Vec3 target, String dimensionId) {
         ConfluxTravelWaypointSync impl = IMPL;
         if (impl == null) {
@@ -344,14 +275,7 @@ public final class ConfluxTravelWaypointSyncHolder {
         }
     }
 
-    /**
-     * 现在「我们的标记已经由 conflux 的路径点负责」了吗？
-     *
-     * <p>绘制侧用它决定要不要再画覆盖层那一份：true = 别再画（避免同一个目标两份）。
-     * <b>只有真的存在一个我们建出来、且 conflux 侧还认得的路径点时才为 true</b> ——
-     * 建点失败 / 点被删 / 拿不到 API 时都是 false，于是自动退回覆盖层标记，
-     * 「地图上什么都没有」这种最坏情况不会出现。
-     */
+    /** 仅当存在由本同步器维护的存活原生路径点时返回 {@code true}，通知覆盖层隐藏临时标记。 */
     public static boolean shouldHideOwnMarker() {
         if (IMPL == null) {
             return false;
@@ -364,7 +288,7 @@ public final class ConfluxTravelWaypointSyncHolder {
         }
     }
 
-    /** 模块被关掉 / 被移除 / 断开连接：立刻把我们的点删掉并清空状态 */
+    /** 关模块或断线时立即清理当前路径点并重置状态 */
     public static void removeNow() {
         if (IMPL == null) {
             return;
@@ -376,7 +300,6 @@ public final class ConfluxTravelWaypointSyncHolder {
         }
     }
 
-    /** 异常只记一次日志（同一处失败每 tick 都会复现） */
     private static void warnOnce(String stage, Throwable e) {
         if (WARNED.compareAndSet(false, true)) {
             Debug.getLogger()

@@ -7,9 +7,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 /**
- * 适配 {@code Litematica-Printer (Hana) RC14+}：发包逻辑从 {@code ActionManager#sendQueue}
- * 拆到了静态辅助类 {@code QueuedClickDispatch#sendQueue}。
- * 开启「放置使用数据包」时将 {@code localPrediction} 改为 {@code false} 直接发包。
+ * 针对 {@code Litematica-Printer (Hana) RC14+}（发包入口位于 {@code QueuedClickDispatch#sendQueue}），
+ * 在开启插件「放置使用数据包」设置时将 {@code localPrediction} 覆盖为 {@code false} 以直接发包。
  */
 @Pseudo
 @Mixin(targets = "me.aleksilassila.litematica.printer.printer.QueuedClickDispatch", remap = false)

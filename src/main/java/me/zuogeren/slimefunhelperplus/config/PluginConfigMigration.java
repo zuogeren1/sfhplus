@@ -11,15 +11,11 @@ import me.matl114.managers.config.ConfigLoader;
 import me.matl114.utils.Debug;
 
 /**
- * 把插件配置收拢成**一份** {@code config/slimefunhelper-plus/config.yml}，只搬一次。
+ * 将早期独立配置文件（{@code conflux.yml} / {@code locator.yml}）及宿主旧配置键一次性迁入
+ * {@code config/slimefunhelper-plus/config.yml}。
  *
- * <p>来源按优先级：插件自己拆分时期的 {@code conflux.yml} / {@code locator.yml}（用户已经跑过旧版本的
- * 情况）→ 宿主 {@code sfhelper-configs/survival.yml} 的 {@code conflux-map-extra} 段与
- * {@code render.yml} 的 {@code player-info.name-list.locator-*}。
- *
- * <p>conflux 那几个键的值是 {@code nbt:primitivelist:{...}} 这类字符串，**原样复制文本**才不会破坏转义；
- * 定位栏的 5 个键全是布尔/整数/小数，源文件里又是嵌套在 {@code player-info.name-list} 下的，
- * 所以用宿主现成的 YAML 解析读值、再按标量拼一遍。
+ * <p>conflux 段原样复制文本以保留 {@code nbt:primitivelist:{...}} 转义；定位栏键嵌套在
+ * 宿主 {@code render.yml} 的 {@code player-info.name-list} 下，经 YAML 解析后按标量写出。
  */
 final class PluginConfigMigration {
 
@@ -75,7 +71,7 @@ final class PluginConfigMigration {
         }
     }
 
-    /** conflux 段：拆分时期的整份文件 → 宿主 survival.yml 里的同名段。 */
+    /** 优先读取独立 conflux.yml，否则提取宿主 survival.yml 中的同名段。 */
     private static List<String> confluxSection(Path configDir) throws IOException {
         Path old = configDir.resolve(OLD_CONFLUX);
         if (Files.exists(old)) {
@@ -85,7 +81,7 @@ final class PluginConfigMigration {
         return Files.exists(legacy) ? extractSection(readLines(legacy), CONFLUX_SECTION) : null;
     }
 
-    /** 定位栏段：拆分时期的 locator.yml → 宿主 render.yml 的 player-info.name-list.locator-*。 */
+    /** 优先读取独立 locator.yml，否则提取宿主 render.yml 中的 locator-* 键。 */
     private static List<String> locatorSection(Path configDir) throws IOException {
         Path old = configDir.resolve(OLD_LOCATOR);
         if (Files.exists(old)) {

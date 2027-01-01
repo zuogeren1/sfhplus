@@ -13,15 +13,8 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Endfield
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 
 /**
- * 「宏」页：绑定命令与事件命令两个模块的配置合在一起，按各自的配置路径分节。
- *
- * <p>两个模块各自只暴露三项可编辑设置：启用开关、触发键、一整张条目表。
- * 条目表在宿主里是一个带「点击编辑列表」按钮的控件，点开就进宿主的列表编辑界面，
- * 增删条目都在那里完成，所以这一页不自造增删按钮，只在正文上方把两张表的规模和
- * 各自的启用状态摆出来——模块停着时表里的宏不会触发，这一点值得先看见。
- *
- * <p>两个模块的配置前缀是 {@code bind-command} 与 {@code event-command}，不会互相串节；
- * 返回顺序按模块排，于是每张条目表都紧跟着它自己的开关和触发键。
+ * 「宏」页：合并展示 {@code bind-command} 与 {@code event-command} 两个模块的配置，
+ * 顶部摘要栏展示两张条目表的条数与启用状态，条目增删委托至宿主列表编辑界面。
  */
 public class MacrosPage extends EndfieldModuleConfigScreen {
     /** 数据条高度：一行数据块 + 一条分区分隔线。 */

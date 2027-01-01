@@ -6,16 +6,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Molang 的数值子集：覆盖模型里最常见的写法（{@code math.sin/cos}、{@code query.anim_time}、
- * {@code math.clamp} 等），够让 idle 呼吸、头发摆动这类通道动起来。
- *
- * <p>不是完整实现：条件、四则、比较、三元、常用数学函数，以及 YSM 的物理内建函数
- * （{@code ysm.second_order} / {@code ysm.first_order}，弹簧状态在 {@link ModelPhysics}）都支持。
- * {@code v.*} 是模型自定义变量，读写都落在 {@link MolangVariables} 的变量表上；未赋值的按 0 读
- * （NaN 会把整条通道算废）。写入侧是 {@link #statements}：模型的弹簧物理全写在各片段的 timeline 语句里，
- * 功能骨骼（0 面片）则把同样的语句串直接写在通道上，由 {@link #channel} 分流。
- *
- * <p>解析失败按 0 处理，不抛异常：一个坏表达式不应该让整帧的骨骼矩阵算不出来。
+ * Molang 数值表达式与语句子集求值器，支持四则、比较、三元、常用数学函数、
+ * {@code ysm.second_order}/{@code first_order} 物理内建函数与 {@code v.*}/{@code t.*} 局部变量（未赋值读 0）。
+ * 时间轴语句由 {@link #statements} 编译，功能骨骼通道内的语句串由 {@link #channel} 分流；解析失败按 0 处理。
  */
 public final class MolangExpression {
 
@@ -32,11 +25,8 @@ public final class MolangExpression {
     }
 
     /**
-     * 结构体值（YSM 的 {@code Vec3fStruct}）：只有成员访问 {@code .x/.y/.z} 会用到它。
-     *
-     * <p>按分量取值而不是返回一个向量对象：成员访问是每帧每通道都要走的热路径，为一次取值构造一个
-     * record 会把整条求值链变成分配器。标量上下文里按 SPM 的 {@code ValueConversions#asFloat} 取 1
-     * （非 Number/Boolean 一律 1），与 {@code ysm.bone_rot('Head')} 直接参与算术时的行为一致。
+     * 结构体值（对应 {@code Vec3fStruct}）：供 {@code .x/.y/.z} 按分量惰性求值以避免热路径分配；
+     * 标量上下文按 Molang 语义返回 1。
      */
     public interface VecExpr extends Expr {
 
@@ -111,11 +101,7 @@ public final class MolangExpression {
         return parsed;
     }
 
-    /**
-     * 把一段时间轴语句（模型里的 {@code timelineEvents}，形如 {@code "v.a=1;v.b=v.a+1"}）编译成语句表。
-     *
-     * <p>单条语句解不出来只跳过这一条：模型的物理是一长串弹簧积分语句，一条写错的语句不该让整段停摆。
-     */
+    /** 编译时间轴语句串（如 {@code "v.a=1;v.b=v.a+1"}）；单条解析失败仅跳过该条。 */
     public static List<Statement> statements(String source) {
         if (source == null || source.isBlank()) {
             return List.of();
@@ -323,14 +309,7 @@ public final class MolangExpression {
             return this.text.substring(start, this.index).toLowerCase(java.util.Locale.ROOT);
         }
 
-        /**
-         * Molang 的空值合并 {@code a ?? b}：左边没有值（{@code v.*} 还没被写过）时取右边。
-         *
-         * <p>优先级夹在三元与 {@code ||} 之间，正好避开 {@code ? :} 的首问号。
-         * 未赋值的 {@code v.*} 在算术里仍当 0 用（作者写成 {@code expr + v.hv}），只有 {@code ??}
-         * 这一处需要区分「没值」与「值是 0」，判定交给 {@link Variable#isNull}：表达式按原文缓存，
-         * 变量表每帧都在变，只能运行期问。
-         */
+        /** 空值合并 {@code a ?? b}（优先级介于三元与 {@code ||} 之间）：运行期通过 {@link Variable#isNull} 区分未赋值与 0。 */
         private Expr coalesce() {
             Expr left = or();
             while (true) {
@@ -523,14 +502,7 @@ public final class MolangExpression {
             return primary();
         }
 
-        /**
-         * 原子表达式后面可以跟成员访问（{@code ysm.bone_rot('Head').x}）：SPM 把 DOT 当后缀运算符
-         * （{@code MolangParserImpl:261-269}），优先级高于所有二元运算。
-         *
-         * <p>只有「原子已经闭合」的位置才可能剩下点：调用、括号、字面量。标识符里的点由
-         * {@link #identifier} 一并吃掉 —— {@code v.roaming.*} 这类名字本身就是带点的扁平变量
-         * （语料 179 处写入 / 3286 处读取），拆成成员访问会把它们读成未定义。
-         */
+        /** 后缀成员访问 {@code .x/.y/.z}（优先级高于二元运算）；标识符内的点（如 {@code v.roaming.*}）由 {@link #identifier} 整体消费。 */
         private Expr primary() {
             Expr base = atom();
             while (true) {
@@ -584,13 +556,7 @@ public final class MolangExpression {
             throw new IllegalArgumentException("unexpected '" + first + "'");
         }
 
-        /**
-         * 成员访问 {@code .x/.y/.z}：只有结构体值（{@link VecExpr}）有分量可取。
-         *
-         * <p>非结构体按 SPM 的 {@code ExpressionEvaluatorImpl#visitStruct} 处理：取不到属性返回 null，
-         * 参与算术时 {@code ValueConversions#asFloat} 给 0。但「没有值」（NaN，未实现的查询量）要原样
-         * 传染下去，否则 {@code ysm.bone_pivot_abs(...).x} 会从「无效」变成「0」，把弹簧输入钉死。
-         */
+        /** 成员访问 {@code .x/.y/.z}：{@link VecExpr} 按分量求值；非结构体透传 {@code NaN}，其余按 0 处理。 */
         private static Expr member(Expr base, String name) {
             int axis = switch (name) {
                 case "x" -> 0;
@@ -718,16 +684,8 @@ public final class MolangExpression {
         }
 
         /**
-         * {@code ==} / {@code !=}：含字符串字面量时按文本比较，其余仍走数值比较。
-         *
-         * <p>SPM 的 EQ/NEQ（{@code ExpressionEvaluatorImpl:129-158}）按两侧的值类型分流：一侧是字符串就按
-         * {@code equals} 比，一侧是 Number 就按 {@code asFloat} 比，一侧是 null 则 EQ 假、NEQ 真。这里只有
-         * float 一种值，文本只可能来自字面量或 {@link MolangVariables#text}，所以「查询量没有值（NaN）」
-         * 对应 SPM 的 null 分支 —— 于是 {@code ysm.shoot_item_id!='minecraft:crossbow'} 判真，
-         * 而改动前 NaN 让 {@code !=} 恒假。
-         *
-         * <p>只对含字面量的 EQ/NEQ 生效：其余比较仍按「未知量为假」，那套语义要单独评估。
-         * 字面量对数值表达式按 {@code asFloat} 折算（字面量是 1，见 {@code ValueConversions:22-38}）。
+         * {@code ==}/{@code !=}：含字符串字面量时优先经 {@link MolangVariables#text} 文本比较，
+         * 查询值为 {@code NaN} 时 {@code ==} 判假、{@code !=} 判真（字面量数值域取 1）；其余走数值比较。
          */
         private static float equal(Expr left, Expr right, float animTime, float lifeTime, boolean negated) {
             if (left instanceof Literal leftText && right instanceof Literal rightText) {
@@ -750,11 +708,7 @@ public final class MolangExpression {
             return compare(left, right, animTime, lifeTime, '=', negated);
         }
 
-        /**
-         * 任一操作数无效（NaN）时比较按 false 处理，避免未知查询把条件判成真。
-         *
-         * <p>{@code '<'}/{@code '>'} 的 {@code inclusive} 表示闭区间，{@code '='} 的表示「不等」。
-         */
+        /** 数值比较，任一操作数为 {@code NaN} 时判假；{@code inclusive} 对 {@code <}/{@code >} 表示闭区间，对 {@code =} 表示不等。 */
         private static float compare(Expr left, Expr right, float animTime, float lifeTime,
                 char operator, boolean inclusive) {
             float a = left.eval(animTime, lifeTime);
@@ -771,8 +725,7 @@ public final class MolangExpression {
         }
 
         private Expr call(String name, List<Expr> arguments) {
-            // q.* 是 query.* 的官方简写。变量那条路径是逐名列举别名的，函数调用没有，
-            // 而语料里 q.position( 19 次、query.position( 6 次，不归一就有一多半落到 UNKNOWN。
+            // 将 q.* 简写统一归一为 query.*，覆盖所有函数调用
             String function = name.startsWith("q.") ? "query." + name.substring(2) : name;
             Expr a = argument(arguments, 0);
             Expr b = argument(arguments, 1);
@@ -787,8 +740,7 @@ public final class MolangExpression {
                 case "math.tan" -> {
                     return (animTime, lifeTime) -> (float) Math.tan(Math.toRadians(a.eval(animTime, lifeTime)));
                 }
-                // 反三角函数返回**弧度**：模型普遍写成 80*math.acos(x)/math.pi 这种「弧度除以 π 再缩放」的形式，
-                // 换成角度会让结果放大 57.3 倍，喂进弹簧直接发散。
+                // 反三角函数返回弧度（模型常按 math.acos(x)/math.pi 缩放），不可转为角度
                 case "math.asin" -> {
                     return (animTime, lifeTime) -> (float) Math.asin(a.eval(animTime, lifeTime));
                 }
@@ -992,12 +944,7 @@ public final class MolangExpression {
             float component(int axis, String name);
         }
 
-        /**
-         * {@code ysm.bone_rot(name)} 这类「一个骨骼名 → 结构体」的查询量。
-         *
-         * <p>名字在解析期取定（{@link #literal}），求值期只按分量问一次，不产生每帧分配。
-         * 缺实参时按空名处理，宿主侧查不到骨骼即返回 0。
-         */
+        /** {@code ysm.bone_*(name)} 骨骼查询调用：解析期固定骨骼名，求值期按分量惰性读取，无每帧分配。 */
         private static Expr boneParamCall(List<Expr> arguments, BoneParam param) {
             String name = literal(arguments, 0);
             return MolangExpression.vec(
@@ -1068,13 +1015,7 @@ public final class MolangExpression {
             return (animTime, lifeTime) -> MolangVariables.effectLevel(ids);
         }
 
-        /**
-         * 闭区间 [min, max] 的整数随机（SPM {@code RandomInteger#nextInclusive}）。
-         *
-         * <p>区间宽度按 long 算：{@code max - min + 1} 在 int 上会溢出（{@code [Integer.MIN_VALUE, Integer.MAX_VALUE]}
-         * 的宽度是 2^32），溢出后 {@code nextInt} 会抛 IllegalArgumentException。宽度超过 int 时改用
-         * 无符号 63 位取模 + 拒绝采样，保证均匀且不越界。
-         */
+        /** 闭区间 {@code [min, max]} 随机整数；区间宽度按 long 计算防 int 溢出，超限时用无符号 63 位拒绝采样。 */
         private static float randomInteger(float first, float second) {
             int low = (int) first;
             int high = (int) second;
@@ -1131,11 +1072,7 @@ public final class MolangExpression {
             return start + (end - start) * position;
         }
 
-        /**
-         * {@code math.die_roll(count, min, max)}：count 次 [min, max) 均匀取值的和（SPM {@code DieRoll:17-33}）。
-         *
-         * <p>count 按 int 截断（SPM 的 {@code getAsInt} 走 {@code Number#intValue}），NaN 截成 0 即不掷。
-         */
+        /** {@code math.die_roll(count, min, max)}：count（int 截断）次 {@code [min, max)} 均匀随机和。 */
         private static float dieRoll(float count, float low, float high) {
             int rolls = (int) count;
             float min = low;
@@ -1155,13 +1092,7 @@ public final class MolangExpression {
             return total;
         }
 
-        /**
-         * {@code math.die_roll_integer(count, min, max)}：count 次 [min, max) 整数取值的和
-         * （SPM {@code DieRollInteger:17-33}，上界不含 —— 与 SPM 的 {@code nextInt(range)} 一致）。
-         *
-         * <p>区间宽度为 0 时 SPM 的 {@code nextInt(0)} 会抛 {@code IllegalArgumentException}，
-         * 这里按「每次必取 min」处理：渲染线程不能因为一条表达式崩掉。
-         */
+        /** {@code math.die_roll_integer(count, min, max)}：count（四舍五入）次 {@code [min, max)} 整数随机和；区间宽为 0 时取 min。 */
         private static float dieRollInteger(float count, float low, float high) {
             int rolls = Math.round(count);
             int min = (int) low;

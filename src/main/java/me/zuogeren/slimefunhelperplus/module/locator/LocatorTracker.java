@@ -19,28 +19,12 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.waypoints.TrackedWaypoint;
 
 /**
- * 定位栏（Locator Bar）坐标反推器。
+ * 定位栏（Locator Bar）水平坐标反推器：waypoint 仅暴露水平方位角（{@link TrackedWaypoint#yawAngleToCamera}），
+ * 通过自身移动产生视差，对窗口内全部观测射线做最小二乘（垂距平方和最小）反推 XZ 估计坐标，以抑制服务端 0.5° 阶梯量化误差。
  *
- * <p>定位栏只对外暴露每个 waypoint 的<b>水平方位角</b>（{@link TrackedWaypoint#yawAngleToCamera}）、
- * 上下方向与（部分类型的）距离，<b>不暴露坐标</b>：4 个几何子类与它们的字段在 26.2/26.1.2 都是 private。
- * 所以“看不见的玩家”只能靠自身移动产生视差，用两次以上的方位射线求交来反推。
- *
- * <p><b>角度口径</b>（与 {@code Vec3iWaypoint#yawAngleToCamera} 的源码逐字对应）：
- * <pre>
- *   d  = camera.position() - target;    d' = rotateClockwise90(d) = (-d.z, d.y, d.x)
- *   rel = wrapDegrees(atan2(d'.z, d'.x) * 180/PI - camera.yaw())
- *   =&gt; theta = wrapDegrees(camera.yaw() + rel)    // 从观测点看目标、按 MC yaw 口径的绝对朝向
- *   =&gt; 单位方向 = (-sin(theta), cos(theta))        // XZ 平面
- * </pre>
- * 该式与相机 yaw 无关（自洽），并已用数值仿真按源码公式校验过。
- *
- * <p><b>为什么用最小二乘而不是两两求交取中位数</b>：服务端的方位角是“变化超过 0.5° 才补发”的阶梯值
- * （{@code EntityAzimuthConnection#update}），可见玩家的方位角通常远在 332 格外，单对观测的夹角只有 1°~2°，
- * 两两求交误差可达十几格；把窗口内全部观测一起做最小二乘（观测点到射线的垂距平方和最小）
- * 在同一组数据下误差可压到 1~4 格。
- *
- * <p><b>局限</b>：定位栏只有水平信息，反推出的只有 XZ 坐标、没有 Y；目标自己也在移动时会被抹平，
- * 因此显示时必须标成估计值。
+ * <p>角度口径（对应 {@code Vec3iWaypoint#yawAngleToCamera}）：
+ * {@code theta = wrapDegrees(camera.yaw() + rel)}，XZ 平面单位方向 {@code (-sin(theta), cos(theta))}。
+ * 仅含水平信息且不跟踪目标自身位移，结果作为估计值展示。
  */
 public class LocatorTracker {
     public static final LocatorTracker INSTANCE = new LocatorTracker();

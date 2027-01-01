@@ -17,10 +17,8 @@ import java.nio.charset.StandardCharsets;
 import static me.zuogeren.slimefunhelperplus.module.custommodel.format.ysm.DigestUtil.sha256Hex;
 
 /**
- * 1.2.7 §24.2：从 {@code YSMFolderDeserializer} 外提的几何解析职责（行为等价，纯搬运）。
- *
- * 负责 Bedrock {@code minecraft:geometry} JSON → RawGeometry 的解析（含面 UV 归一与
- * cube 烘焙），以及 {@code geometry.*} identifier 选择。不读任何 zip/目录资源。
+ * 解析 Bedrock {@code minecraft:geometry} JSON 为 {@link RawYsmModel.RawGeometry}
+ * （含面 UV 归一、cube 烘焙与 {@code geometry.*} identifier 选择），不读外部 zip/目录资源。
  */
 public final class YsmGeometryParsing {
 
@@ -28,15 +26,7 @@ public final class YsmGeometryParsing {
     }
 
     /**
-     * legacy 元数据回填回调。
-     *
-     * <p>拆分前 {{@code parseGeometry}} 在解析到 {{@code ysm_extra_info}} 时直接写调用方的
-     * model 状态（{@code parseLegacyMetadata}）。为保持行为完全一致：
-     * <ul>
-     *   <li>实例路径（{{@code deserialize}}）传入真实回调，副作用照旧写入 model；</li>
-     *   <li>静态探测路径（{{@code parseBedrockGeometry}}）传入 {{@code null}}，等同于拆分前
-     *       在一次性 probe 实例上写入后被丢弃的行为。</li>
-     * </ul>
+     * 解析到 {@code ysm_extra_info} 时的 legacy 元数据回调；为 {@code null} 时忽略该段。
      */
     @FunctionalInterface
     public interface LegacyMetadataSink {
@@ -47,8 +37,7 @@ public final class YsmGeometryParsing {
      * 解析 Bedrock {@code minecraft:geometry} JSON。
      *
      * @param identifier 非空时按 {@code description.identifier} 选择几何（支持
-     *                   {@code geometry.xxx} 与 {@code xxx} 两种写法，大小写不敏感）；
-     *                   为空或找不到时回退到第一个（与旧行为一致，YSM 包不受影响）。
+     *                   {@code geometry.xxx} 与 {@code xxx}，大小写不敏感）；为空或未命中时回退到第一个。
      */
     public static RawYsmModel.RawGeometry parseGeometry(byte[] data, int modelType, String identifier) {
         return parseGeometry(data, modelType, identifier, null);

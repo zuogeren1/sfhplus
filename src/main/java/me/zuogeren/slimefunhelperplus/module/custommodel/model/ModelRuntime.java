@@ -39,18 +39,10 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 /**
- * 一个已烘焙好的 YSM 模型：骨骼矩阵 + 每个骨骼的面片，直接往 {@link VertexConsumer} 里写顶点。
- *
- * <p>几何在反序列化阶段已经烘焙成模型空间的面片（见 {@code YsmGeometryParsing}，坐标是方块单位），
- * 这里只负责按骨骼层级乘矩阵；根的朝向（{@code 180 - bodyRot}）由调用方在 PoseStack 上施加。
- *
- * <p>动画吃 {@code animation-main}（animType=1）：状态表与 YSM 的 {@code AnimationRegister} 对齐
- * （death/riptide/sleep/swim/climb/ladder/fly/elytra/swim_stand/attacked/jump/sneak/run/walk/idle），
- * 主状态一律循环，只有死亡与被击是一次性；关键帧的字符串通道走 {@link MolangExpression} 的数值子集。
- *
- * <p>舞台道具分两类识别：整棵只由非基础动画（{@code parallel*}/{@code pre_parallel*}/{@code stage}）
- * 引用的根（钢琴、背景板、车、鼓），以及挂在身体根下、在 {@code pre_parallel*} 里被缩放到 0 的骨骼
- * （吉他、手机、备用服装）。{@code show-props} 打开时全部显示。
+ * 已烘焙 YSM 模型的运行时：管理骨骼层级矩阵、多层动画与控制器合成，并向 {@link VertexConsumer} 提交顶点。
+ * 几何已在反序列化阶段烘焙为方块单位模型空间，根朝向由调用方在 PoseStack 上施加；
+ * 主动画状态表对齐 YSM {@code AnimationRegister}（仅死亡/受击单次播放），字符串通道走 {@link MolangExpression}；
+ * 舞台道具（仅被非基础动画引用的根子树，或 {@code pre_parallel*} 中缩放到 0 的部件）按构建参数 {@code hideProps} 默认隐藏。
  */
 public final class ModelRuntime {
 
@@ -85,24 +77,13 @@ public final class ModelRuntime {
     private static final String[] SWING_MAIN = {"swing_hand", "swing"};
     private static final String[] SWING_OFF = {"swing_offhand"};
     private static final String[] JUMP = {"jump"};
-    /**
-     * 第一人称手臂的片段名。
-     *
-     * <p>只有 {@code fp_arm}：YSM 的 {@code ExpressionSet.FP_ARM} 只收 animType=11 那一个文件，
-     * {@code arm}（animType=2）归 {@code ExpressionSet.MAIN}，是第三人称的手部条件层。
-     * 语料里 {@code arm}/{@code idle}/{@code empty} 作为片段名 0 命中，留着只会误命中。
-     */
+    /** 第一人称手臂片段名（仅收 {@code animType=11} 的 {@code fp_arm}，{@code animType=2} 属第三人称手部层）。 */
     private static final String[] FP_ARM = {"fp_arm"};
 
     /** 只播一次的状态；其余主状态按 YSM 的 {@code playLoopAnimation} 语义一律循环。 */
     private static final Set<String> ONE_SHOT = Set.of("death", "attacked");
 
-    /**
-     * 控制器槽名（去掉 {@code player.} 前缀），按 YSM {@code PlayerControllerCollection:33-74} 的注册顺序排列。
-     *
-     * <p>顺序即合成顺序：越靠后越晚叠上去。{@code pre_*} 在对应主槽之前、{@code post_*} 之后，
-     * {@code parallel} 排在 {@code use} 之上。
-     */
+    /** 控制器槽名（去掉 {@code player.} 前缀），按 YSM {@code PlayerControllerCollection} 注册与合成顺序排列。 */
     private static final List<String> CONTROLLER_LAYERS = List.of(
             "pre_parallel",
             "pre_main", "main", "post_main",
@@ -111,24 +92,13 @@ public final class ModelRuntime {
             "pre_use", "use", "post_use",
             "parallel");
 
-    /**
-     * 允许多实例的槽：YSM 用 {@code multi(...)} 注册，槽名是 {@code player.<槽>_<后缀>}。
-     *
-     * <p>其余槽（{@code main} / {@code hold_*} / {@code swing} / {@code use}）是 {@code simple(...)} 单实例，
-     * 带后缀的名字不是 YSM 的槽，归到自定义桶，否则会落进一个没人采样的桶里。
-     */
+    /** 允许多实例的槽（{@code player.<槽>_<后缀>}）；单实例槽带后缀不视为已知槽，归入自定义桶。 */
     private static final List<String> MULTI_SLOTS = List.of(
             "pre_parallel", "pre_main", "post_main",
             "pre_hold", "post_hold", "pre_swing", "post_swing", "pre_use", "post_use",
             "parallel");
 
-    /**
-     * YSM 的定位组名（{@code PlayerLocator:13-25}）：按「去掉结尾数字后全等」匹配骨骼名，
-     * 一组可以有多根骨（{@code GeoModelState#visitLocatorGroup} 逐根回调）。
-     *
-     * <p>只列渲染层真正会挂东西的几个：装备/鞘翅/鹦鹉/头顶物/背包。手部两组走
-     * {@link #RIGHT_HAND_CHAIN} 的候选链，不在这里。
-     */
+    /** YSM 定位组名（去末尾数字全等匹配骨骼，支持多骨）；手部挂点另走 {@link #RIGHT_HAND_CHAIN}。 */
     private static final String[] LOCATOR_NAMES = {
             "Head", "ElytraLocator", "BackpackLocator",
             "LeftShoulderLocator", "RightShoulderLocator",
@@ -155,17 +125,8 @@ public final class ModelRuntime {
     };
 
     /**
-     * 手持物挂点候选链，按优先级短路取第一根存在的骨骼。
-     *
-     * <p>YSM 只认 {@code RightHandLocator}/{@code LeftHandLocator}，没有这两根骨的模型在原版里就不画手持物；
-     * 而原版手持物渲染已被 cancel（{@code PlayerModelSubmitMixin}），这里找不到骨就等于物品完全不出现，
-     * 所以按 SPM {@code GeometryBaker#buildPathFirst} 的顺序回退：先专用定位组，再退到手臂链。
-     *
-     * <p>主链（{@code *HandLocator → *Item → *Hand → *Palm → *Wrist → *ForeArm → *LowerArm → *Arm}）
-     * 的相对顺序与 SPM 一致；{@code *HandLocator2..8} 与 {@code *Sword} 是 YSM 2.4.0 起的额外定位组，
-     * 插在专用定位组之后、手臂链之前 —— 它们和 {@code *HandLocator} 一样落在手上，而手臂骨的 pivot
-     * 在肩关节（内置 27 个模型里 RightArm 的 pivot Y 比 RightHandLocator 高 7~14 像素），
-     * 拿手臂骨当挂点会把物品画到肩上；若把它们排到手臂链之后，有手臂骨的模型就永远走不到。
+     * 手持物挂点候选链（按优先级短路取首个存在骨骼）：先专用手部定位组，再 {@code *HandLocator2..8}/{@code *Sword}，
+     * 最后退回手臂链（手臂骨 pivot 在肩关节，优先级须在手部定位组之后）。
      */
     private static final String[] RIGHT_HAND_CHAIN = {
             "righthandlocator", "rightitem", "righthand",
@@ -196,12 +157,7 @@ public final class ModelRuntime {
     /** 缺法线的面用的默认法线（朝上），常量避免内层循环分配。 */
     private static final float[] DEFAULT_FACE_NORMAL = {0.0F, 1.0F, 0.0F};
     private final float[] poses;
-    /**
-     * 上一帧结束时的姿态快照（布局同 {@link #poses}）。
-     *
-     * <p>{@code ysm.bone_rot} 这类查询量在采样过程中求值，此时本帧的 {@link #poses} 只填了一部分，
-     * 读到哪根骨骼取决于层序；按上一帧的完整姿态回答才是确定的，也与 SPM 的 PhysicsManager 一致。
-     */
+    /** 上一帧完整姿态快照（布局同 {@link #poses}），供 {@code ysm.bone_*} 查询以避免受本帧层序影响。 */
     private float[] lastFramePoses;
     private final boolean[] hiddenDefault;
     private final boolean[] hiddenCurrent;
@@ -211,12 +167,7 @@ public final class ModelRuntime {
     private final List<ExtraOption> extraOptions;
     private final String defaultExtraKey;
     private Identifier texture;
-    /**
-     * 左右手各自的 {@code *Sword} 锚点子树里有没有几何。
-     *
-     * <p>作者把剑的模型直接烘在 {@code RightSwordLocator} 下面时，手上再画一把原版剑就是双剑
-     * （SPM {@code SwordReplacementHelper:20-77} 同样按这个判据抑制原版物品）。
-     */
+    /** 左右手 {@code *Sword} 锚点子树是否自带几何；为真时抑制原版剑渲染以免双剑重叠。 */
     private final boolean[] swordGeometry = new boolean[2];
 
     /** 定位组名 → 该组的骨骼下标（构建期算好，渲染期只查表）。 */
@@ -225,12 +176,7 @@ public final class ModelRuntime {
     private String previewAnimation = "";
     /** 作者声明「预览时不要转」（{@code properties.disable_preview_rotation}）。 */
     private boolean disablePreviewRotation;
-    /**
-     * 卡片底图/前景图（{@code properties.gui_background} / {@code gui_foreground}）。
-     *
-     * <p>存的是**内嵌图**而不是注册好的 {@link Identifier}：注册要建 GPU 纹理，只能在渲染线程做，
-     * 而卡片实例是在后台线程建的。第一次取用时才注册，之后缓存。
-     */
+    /** 卡片内嵌底图/前景图：后台构建仅留 {@link RawYsmModel.RawImage}，首次在渲染线程访问时延迟上传。 */
     private RawYsmModel.RawImage guiBackgroundImage;
     private RawYsmModel.RawImage guiForegroundImage;
     private Identifier guiBackground;
@@ -280,11 +226,8 @@ public final class ModelRuntime {
     /** 同一控制器状态里多条动画的合成暂存（布局同 {@link #poses}）：旋转/位移加权和，缩放连乘。 */
     private final float[] blendPose;
     /**
-     * {@link #blendPose} 里本帧真的被写过的通道组，按位记：{@code 1}=旋转、{@code 2}=位移、{@code 4}=缩放。
-     *
-     * <p>YSM 的 {@code pollRotationPoint} / {@code pollPositionPoint} / {@code pollScalePoint} 是三个独立
-     * 通道，动画没写的那一组返回空、快照保持原值。所以覆盖也只能按组来 —— 整骨覆盖会把
-     * {@code pre_parallel} 藏道具用的 {@code scale=0} 一起抹成 1。
+     * {@link #blendPose} 中本帧实际写入的通道位掩码（{@link #ROTATION}/{@link #POSITION}/{@link #SCALE}）；
+     * 按通道组覆写，避免把其它层写入的 {@code scale=0} 抹回 1。
      */
     private final byte[] blendChannels;
     /** 控制器状态切换时的过渡暂存：切换那一帧的姿态快照 + 起点 + 时长。 */
@@ -322,22 +265,10 @@ public final class ModelRuntime {
     private RawYsmModel.RawAnimation activeExtra;
     private String activeExtraKey = "";
     private float activeExtraStart = Float.NaN;
-    /**
-     * 卡片预览的第二个覆盖层（{@code focus}）。
-     *
-     * <p>YSM 的 {@code ModelButton} 用两个独立槽：{@code previous} 播 hover/hover_fadeout、
-     * {@code queued} 播 focus，两者可以同时非空 —— 悬停中的选中卡片本来就该同时播这两条。
-     * 轮盘的额外动作只有一个槽，卡片预览另开一个，互不顶掉。
-     */
+    /** 卡片预览第二覆盖槽（{@code focus}），与 hover 槽独立并存，对齐 YSM {@code ModelButton}。 */
     private RawYsmModel.RawAnimation cardFocus;
     private float cardFocusStart = Float.NaN;
-    /**
-     * 卡片预览模式：主体态固定为 {@code idle}，不跟玩家状态走。
-     *
-     * <p>卡片要回答的是「这个模型长什么样」，不是「玩家现在在干什么」；跟着世界玩家走会让
-     * 十张卡片同时摆出同一个姿势（潜行、游泳、骑乘）。查询量仍然绑定真实玩家，
-     * 所以 idle 里的 {@code q.ground_speed} 这类条件照常求值。
-     */
+    /** 卡片预览模式：主体态固定为预览/idle 不跟随世界玩家状态，但查询量仍绑定真实玩家。 */
     private boolean cardMode;
     /** 额外动作是否单次播放（预览页用）；循环语义下末帧永远播不到。 */
     private boolean extraOnce;
@@ -347,23 +278,12 @@ public final class ModelRuntime {
     private int[] armRootOf;
     private float[] armRootX;
     private boolean[] renderMask;
-    /**
-     * 发光骨掩膜：骨名前缀 {@code ysmGlow} 的骨骼（YSM 的 {@code GeoBone:6,50} 判据）。
-     *
-     * <p>这些骨要单独用 emissive 渲染类型再画一遍，否则眼睛/灯/魔法件在夜里是全黑的。
-     * 掩膜在构建期算好，出图时按它分两趟（见 {@link #renderGlow}）。
-     */
+    /** 发光骨掩膜（骨名前缀 {@code ysmGlow}），构建期计算，供 {@link #renderGlow} 第二趟 emissive 绘制。 */
     private boolean[] glowMask;
     /** 贴图半透明像素的扫描结果；{@code null} 表示还没扫过（首次出图时才扫，避免加载期卡顿）。 */
     private Boolean translucentPixels;
     private List<ModelController> controllers = List.of();
-    /**
-     * 控制器按 YSM 的注册顺序分桶：键是槽名前缀（{@code pre_main} 这类），值是这一层要采样的控制器。
-     *
-     * <p>YSM 的 {@code PlayerControllerCollection:33-74} 按固定顺序注册控制器，后注册的覆盖先注册的。
-     * 全塞进一个桶压在主层之上，{@code pre_parallel} 就会盖掉主动画的 {@code scale=1}（道具不露），
-     * {@code parallel} 又会被 swing/use 盖住。
-     */
+    /** 控制器按 YSM 注册顺序分桶（键为槽名前缀），确保各层按序合成。 */
     private Map<String, List<ModelController>> controllerBuckets = Map.of();
     /** 模型属性里的渲染缩放（YSM 默认 0.7）；作者可以用它整体调大小。 */
     private float widthScale = 1.0F;
@@ -393,13 +313,7 @@ public final class ModelRuntime {
      */
     private final ModelPhysics physics = new ModelPhysics();
 
-    /** 轮盘里的一条：{@code key} 是动画名，{@code variant} 标记「服装预设」而不是额外动作。 */
-    /**
-     * 预览页/轮盘的一条可选动作。
-     *
-     * <p>{@code category} 区分来源：主体态动作（{@code animType=1} 的 idle/walk/death…）、
-     * 轮盘额外动作（{@code animType=3}）、服装预设。预览页按它分组，轮盘只列后两类。
-     */
+    /** 轮盘/预览页可选动作条目；{@code category} 区分主体态（MAIN）、轮盘动作（EXTRA）与服装预设（VARIANT）。 */
     public record ExtraOption(String key, String label, boolean variant, Category category) {
         public ExtraOption(String key, String label, boolean variant) {
             this(key, label, variant, variant ? Category.VARIANT : Category.EXTRA);
@@ -471,12 +385,7 @@ public final class ModelRuntime {
         return build(model, texture, hideProps, DefaultAnimations.clips());
     }
 
-    /**
-     * 卡片预览用的实例：几何与贴图照常，音效表丢掉。
-     *
-     * <p>选择页一屏十份，而单个模型的 ogg 字节最大 64MB —— 卡片是静态展示，不需要音效，
-     * 留着等于把模型常驻内存翻好几倍。
-     */
+    /** 构建卡片预览实例：与 {@link #build} 相同但立即释放音效表以节省内存。 */
     public static ModelRuntime buildCard(RawYsmModel model, Identifier texture, boolean hideProps) {
         ModelRuntime built = build(model, texture, hideProps);
         if (built != null) {
@@ -727,11 +636,7 @@ public final class ModelRuntime {
                 parallelCount++;
             }
         }
-        // 控制器槽名与片段名差一个下划线（player.parallel_6 驱动 parallel6），先换算成片段名。
-        // 这些槽**仍然保留默认循环**：YSM 的 HybridAnimationController 在模型控制器处于内置状态
-        // （{@code ysm-builtin}，动画数为 0）时照跑 coded 控制器，也就是 ParallelPredicate 的无条件循环；
-        // 只有模型自定义状态真正生效时才 reset 掉它。构建期直接摘除会让「控制器条件不匹配」的模型
-        // 整条物理不播（弹簧恒 0、头发挂 rest），所以让位判断挪到运行期，见 {@link #yieldedSlots}。
+        // 保留默认循环，运行期按 HybridAnimationController 语义在自定义状态生效时让位（见 yieldedSlots）
         List<String> base = new ArrayList<>();
         List<String> parallel = new ArrayList<>();
         for (int index = 0; index < 8; index++) {
@@ -780,16 +685,7 @@ public final class ModelRuntime {
         return runtime;
     }
 
-    /**
-     * 控制器按槽名前缀分桶，键是 YSM 的注册顺序里那一层的名字。
-     *
-     * <p>{@code PlayerControllerCollection:33-74} 的注册顺序就是合成顺序：{@code pre_parallel} 最底，
-     * 然后 {@code pre_main} / {@code main} / {@code post_main}、{@code pre_hold} / {@code hold_*} /
-     * {@code post_hold}、{@code pre_swing} / {@code swing} / {@code post_swing}、
-     * {@code pre_use} / {@code use} / {@code post_use}，{@code parallel} 在 {@code use} 之上。
-     * 槽名是 {@code player.<槽>}，多实例槽再带 {@code _<后缀>}（{@code MultiControllerDiscovery:22}），
-     * 所以按「最长匹配的已知槽名」归类，{@code parallel_6} 归 {@code parallel} 而不是 {@code pre_parallel}。
-     */
+    /** 按 YSM 注册表最长前缀将控制器分桶（未登记的自定义槽归入空串桶）。 */
     private static Map<String, List<ModelController>> bucketControllers(List<ModelController> controllers) {
         if (controllers.isEmpty()) {
             return Map.of();
@@ -805,7 +701,7 @@ public final class ModelRuntime {
                     bucket = known;
                 }
             }
-            // 槽名不在注册表里的（模型自定义槽）归到空串桶，保持它们原来的位置
+            // 未登记的模型自定义槽归入空串桶
             buckets.computeIfAbsent(bucket == null ? "" : bucket, key -> new ArrayList<>()).add(controller);
         }
         return buckets;
@@ -834,13 +730,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 第一人称手臂：{@code mainEntity.armModel} 是独立的一套骨骼，动画在 {@code animType=2/11} 的两份文件里
-     * （{@code animation-arm} / {@code animation-fp_arm}）。
-     *
-     * <p>做法是把它包成一个「只有手臂几何 + 手臂动画」的临时模型再走同一个 {@link #build}，
-     * 矩阵、采样、UV 全部复用，不用给主模型开分支。动画文件在这里改标成 {@code animType=1}，
-     * 因为 {@code build} 只收主模型那一类。
-     * {@code hideProps} 固定 false —— 手臂动画里没有基础状态名，道具启发式会把整条手臂当成道具藏掉。
+     * 构建第一人称手臂 runtime：将 {@code armModel} 与 {@code animType=11}（fp_arm）包装后复用 {@link #build}
+     * （{@code hideProps = false}，避免手臂骨骼被道具启发式隐藏）。
      */
     public static ModelRuntime buildArm(RawYsmModel model, Identifier texture) {
         if (model == null || model.mainEntity == null) {
@@ -856,9 +747,7 @@ public final class ModelRuntime {
         main.animationFiles = new LinkedHashMap<>();
         for (Map.Entry<String, RawYsmModel.RawAnimationFile> entry : model.mainEntity.animationFiles.entrySet()) {
             RawYsmModel.RawAnimationFile file = entry.getValue();
-            // 只收 animType=11（fp_arm）。animType=2 是第三人称的手部条件层：它的片段名与
-            // 手臂表撞车（hold_mainhand:sword 之类能解析到），但写的是身体骨骼的姿态，
-            // 套到 armModel 上会错位 —— 语料里 arm 片段引用的骨骼有 48% 在 armModel 里不存在。
+            // 仅收 animType=11（fp_arm）；animType=2 为第三人称手部层，骨骼结构与 armModel 不匹配
             if (file == null || file.animType != 11) {
                 continue;
             }
@@ -882,12 +771,7 @@ public final class ModelRuntime {
         return runtime;
     }
 
-    /**
-     * 手臂模型里通常左右两条手臂各成一根，这里按根 pivot 的 X 正负把它们分开。
-     *
-     * <p>反序列化阶段已经把 YSM 的 X 取负。渲染时右手还有 {@code x' = -p.x - 0.25} 这一步，
-     * 要落在屏幕右侧需要 {@code p.x > 0}，所以「X 为正」才是右手那一条。
-     */
+    /** 按根骨骼归属划分左右手臂（反序列化已翻转 X，渲染镜像后 {@code p.x > 0} 为右手）。 */
     private void initArmSides() {
         int count = bones.size();
         armRootOf = new int[count];
@@ -903,13 +787,7 @@ public final class ModelRuntime {
         }
     }
 
-    /**
-     * 一根骨骼属于哪只手：正数右手、负数左手、0 未知。
-     *
-     * <p>优先按骨名判（YSM {@code FirstPersonModelState:41-43} 直接认 {@code LeftArm}/{@code RightArm}）：
-     * 语料里有 11/37 个模型的手臂是**单根无面容器**（{@code Arm}），按根 pivot 的 X 正负分会让所有骨骼
-     * 落到同一侧，另一只手整个不画。骨名找不到才退回 pivot 符号。
-     */
+    /** 判断骨骼所属左右手（正=右，负=左，0=未知）：优先按祖先骨名 {@code left}/{@code right} 前缀，未命中回退根 pivot X。 */
     private float armSideOf(int boneIndex, int root) {
         for (int node = boneIndex; node >= 0; node = parents[node]) {
             String name = bones.get(node).name;
@@ -953,7 +831,6 @@ public final class ModelRuntime {
         return total;
     }
 
-    /** 骨骼名字里带身体部位词根：用来避免把「身体根」当成道具整棵藏掉。 */
     /** YSM 的 Head 组按「去掉结尾数字后等于 Head」匹配（PlayerLocator + GeoLocatorType 的规则）。 */
     private static boolean isHeadBone(String name) {
         if (name == null) {
@@ -977,6 +854,7 @@ public final class ModelRuntime {
                 || animType == 10 || animType == 12 || animType == 13;
     }
 
+    /** 骨骼名是否包含身体部位词根，避免将身体根误判为道具整棵隐藏。 */
     private static boolean isBodyName(String name) {
         if (name == null) {
             return false;
@@ -1055,17 +933,7 @@ public final class ModelRuntime {
         return depths;
     }
 
-    /**
-     * 被模型自带控制器槽引用到的骨骼名（小写）。
-     *
-     * <p>道具启发式靠「pre_parallel 里 scale=0」判断默认隐藏，但作者也会用同一手法做
-     * 「默认藏、控制器放」：丛雨的 {@code cyw}（剑）在 {@code pre_parallel0} 里 scale=0，
-     * 由 {@code player.parallel_6} 的 {@code 手持剑} 状态写回 1。这类骨骼一旦被藏掉，
-     * 控制器写多少都画不出来，所以构建期先收集控制器引用集，把它们排除出隐藏名单。
-     *
-     * <p>只收控制器状态里真正会播的动画名（{@code animations} 的 key），不看转移条件 ——
-     * 条件里出现的是状态名，不是骨骼。
-     */
+    /** 收集控制器状态 {@code animations} 引用的骨骼名（小写），排除出默认隐藏名单以免压死控制器放出的道具。 */
     private static Set<String> controllerReferencedBones(RawYsmModel model) {
         if (model.mainEntity == null || model.mainEntity.animationControllerFiles == null) {
             return Set.of();
@@ -1120,12 +988,7 @@ public final class ModelRuntime {
         return bones;
     }
 
-    /**
-     * 按 YSM 的定位组规则收集骨骼下标：去掉结尾数字后与组名全等（{@code GeoLocatorType#getByBoneName}）。
-     *
-     * <p>一组可以有多根骨 —— {@code GeoModelState#visitLocatorGroup} 对组内每根骨各回调一次，
-     * 所以 {@code Head1}/{@code Head2} 会各挂一份头顶物。没有该组的模型不进表。
-     */
+    /** 按 YSM 定位组规则（去末尾数字全等匹配）收集各组骨骼下标，支持同组多骨。 */
     private static Map<String, int[]> collectLocatorGroups(List<RawYsmModel.RawBone> bones) {
         Map<String, List<Integer>> groups = new HashMap<>();
         for (int i = 0; i < bones.size(); i++) {
@@ -1159,13 +1022,7 @@ public final class ModelRuntime {
         return result;
     }
 
-    /**
-     * 扫描 {@code *Sword} 锚点子树里有没有几何，结果写进 {@link #swordGeometry}。
-     *
-     * <p>判据照 SPM {@code SwordReplacementHelper:36-77}：骨名去掉非字母数字后等于
-     * {@code leftsword}/{@code rightsword}（或带纯数字后缀），且该骨或其后代有面片。
-     * 有几何就说明作者已经画了剑，手上不该再叠一把原版物品。
-     */
+    /** 扫描 {@code leftsword}/{@code rightsword}（可带数字后缀）子树是否含面片，写入 {@link #swordGeometry}。 */
     private void scanSwordGeometry(List<RawYsmModel.RawBone> bones, int[] parents) {
         for (int i = 0; i < bones.size(); i++) {
             if (faceCount(bones.get(i)) <= 0) {
@@ -1222,12 +1079,7 @@ public final class ModelRuntime {
         return true;
     }
 
-    /**
-     * 按候选链顺序找第一根存在的骨骼，全部未命中返回 -1。
-     *
-     * <p>候选名一律小写，与骨骼名 {@code toLowerCase} 后全等比较；-1 是合法结果，
-     * 调用方据此不挂手持物，不抛异常。
-     */
+    /** 按候选链顺序（小写全等）查找首个存在的骨骼下标，未命中返回 -1。 */
     private static int findHand(List<RawYsmModel.RawBone> bones, String... candidates) {
         for (String candidate : candidates) {
             for (int i = 0; i < bones.size(); i++) {
@@ -1241,14 +1093,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 轮盘可选项：服装预设（主文件里的 {@code skirtN_original}，只含 scale/position，用来隐藏其它变体）
-     * 在前，模型自带的额外动画（{@code animation-extra}，animType=3）在后。
-     *
-     * <p>没有骨骼通道、但**有 timeline 语句**的动画要列出来：嘴型差分 / 惊吓 / 名牌开关 / 骨翼开关
-     * 这类功能动作就是靠 timeline 写 {@code v.*} 变量驱动的，过滤掉会让轮盘只剩一半选项
-     * （樱羽艾玛 8 个 extra 里 4 个是这种）。真正空的占位（无骨骼也无语句）才跳过。
-     *
-     * <p>返回默认服装预设的 key，没有则为空串。
+     * 收集轮盘与预览页可选项（服装预设 {@code skirtN_original} 在前，主体态与 {@code animType=3} 额外动作在后；
+     * 保留仅含 timeline 语句的功能动作），返回默认服装键。
      */
     private static String collectExtras(RawYsmModel model, Map<String, RawYsmModel.RawAnimation> clips,
             List<ExtraOption> options) {
@@ -1318,24 +1164,14 @@ public final class ModelRuntime {
         return variants.isEmpty() ? "" : variants.get(0).getKey();
     }
 
-    /**
-     * 主体态动作的显示名。
-     *
-     * <p>走语言文件（{@code custom-model.state.<name>}），没翻译的键会原样返回键名，
-     * 所以这里先判一下：拿到的还是键名就退回动作原名，避免界面上出现 {@code custom-model.state.xxx}。
-     */
+    /** 主体态显示名：查语言键 {@code custom-model.state.<name>}，未翻译时回退原名。 */
     private static String mainStateLabel(String name) {
         String key = "custom-model.state." + name;
         String translated = net.minecraft.network.chat.Component.translatable(key).getString();
         return translated.equals(key) ? name : translated;
     }
 
-    /**
-     * 片段有没有实际内容：骨骼通道或 timeline 语句任一非空即可。
-     *
-     * <p>只判骨骼会把功能型动作（嘴型/惊吓/开关类）整批漏掉 —— 它们只写 {@code v.*}，
-     * 由别的片段读走，本身一根骨都不动。
-     */
+    /** 片段是否含有效内容（骨骼通道或 timeline 语句任一非空，保留纯写变量的开关型动作）。 */
     private static boolean hasContent(RawYsmModel.RawAnimation animation) {
         if (animation.boneAnimations != null && !animation.boneAnimations.isEmpty()) {
             return true;
@@ -1391,12 +1227,7 @@ public final class ModelRuntime {
         recomputeHidden();
     }
 
-    /**
-     * 额外动作：循环叠加层；空串表示不播。
-     *
-     * <p>叠加语义——只有动画写到的通道才参与叠加，没写到的保持走路/待机；
-     * 同时把它引用到的、默认藏起来的道具整棵放出来（弹琴要看得见钢琴）。
-     */
+    /** 额外动作（循环叠加层，空串清空），同时放行其引用的默认隐藏道具子树。 */
     public void setExtra(String key) {
         String wanted = key == null ? "" : key;
         RawYsmModel.RawAnimation clip = wanted.isEmpty() ? null : extraClips.get(wanted);
@@ -1412,12 +1243,7 @@ public final class ModelRuntime {
         recomputeHidden();
     }
 
-    /**
-     * 预览页播一个动作：从头播一次，播完停在末帧。
-     *
-     * <p>与 {@link #setExtra(String)} 的差别只在时间取模方式 —— 循环语义下末帧永远播不到，
-     * 而预览要看的正是收尾姿势。重复点同一个动作会重新起算，方便反复看。
-     */
+    /** 预览页单次播放动作（播完停末帧）；重复点击同一动作从头重播。 */
     public void playExtraOnce(String key) {
         String wanted = key == null ? "" : key;
         RawYsmModel.RawAnimation clip = wanted.isEmpty() ? null : extraClips.get(wanted);
@@ -1454,12 +1280,7 @@ public final class ModelRuntime {
         recomputeHidden();
     }
 
-    /**
-     * 模型卸载：停掉还在解码的音效播放并释放 ogg 字节引用。
-     *
-     * <p>由持有本实例的一方在换模型时调用 —— 本类自己不知道「什么时候不再渲染」。
-     * 不能挂在 {@link #clearAll()} 上：那是轮盘取消选择，模型还在用，释放后音效就再也响不了。
-     */
+    /** 模型卸载时停止音效解码并释放 ogg 字节引用（独立于 {@link #clearAll()} 的轮盘清空）。 */
     public void release() {
         if (soundCursors != null) {
             soundCursors.release();
@@ -1476,14 +1297,7 @@ public final class ModelRuntime {
         return null;
     }
 
-    /**
-     * 重算本帧的隐藏表：默认隐藏的道具，只要「当前有东西在驱动它」就放出来。
-     *
-     * <p>三种驱动源：轮盘的服装预设、轮盘的额外动作、以及**正在播的控制器状态**。
-     * 第三种是 YSM 的常规做法 —— 作者在 {@code pre_parallel} 里把道具缩到 0 当默认隐藏，
-     * 再由 {@code parallel_6} 这类控制器槽把 scale 写回 1 放出来（丛雨的剑就是）。
-     * 只认轮盘的话，控制器放出来的道具仍然是全透明的。
-     */
+    /** 重算隐藏表：解除轮盘服装/动作、卡片 focus 及当前活跃控制器引用的默认隐藏道具子树。 */
     private void recomputeHidden() {
         System.arraycopy(hiddenDefault, 0, hiddenCurrent, 0, hiddenCurrent.length);
         Set<Integer> roots = new HashSet<>();
@@ -1501,13 +1315,7 @@ public final class ModelRuntime {
     /** 本帧控制器状态机选中的片段（{@link #sampleControllerLayers} 每帧重填）。 */
     private final List<RawYsmModel.RawAnimation> controllerPlayingClips = new ArrayList<>();
 
-    /**
-     * 本帧真正由模型控制器驱动的槽（片段名口径，如 {@code parallel6}）：默认循环遇到它们要让位。
-     *
-     * <p>YSM 的 {@code HybridAnimationController} 只在模型控制器进入**自定义状态**时才 reset 掉
-     * coded 控制器；处于内置状态（{@code ysm-builtin}）时两者都跑，默认循环照常生效。
-     * 所以让位是逐帧的，不是构建期一次性的。
-     */
+    /** 本帧由模型自定义控制器接管的槽位（片段名口径，如 {@code parallel6}），默认循环遇到时让位。 */
     private final Set<String> yieldedSlots = new HashSet<>();
 
     /** 本帧各控制器 tick 出来的动画名：控制器只 tick 一次，采样按桶顺序消费这份结果。 */
@@ -1545,15 +1353,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 片段内时间：按 {@code loopMode} 决定循环还是停在末帧。
-     *
-     * <p>与 SPM {@code AnimationMapper:48-50} 一致：0=PLAY_ONCE、1=LOOP、3=HOLD_ON_LAST_FRAME。
-     * 只有 LOOP 取模，其余一律 {@code min(elapsed, length)} —— 取模会让单次动作的收尾帧永远播不到。
-     *
-     * <p><b>默认层一律循环</b>：YSM 的 {@code ParallelPredicate} 走 {@code playLoopAnimation}，
-     * 也就是 {@code LoopType.LOOP}，不看模型里写的 {@code loopMode}。语料里 {@code parallel6}/{@code parallel7}
-     * 常写成 {@code loopMode=2}（PLAY_ONCE）却承载弹簧积分，按单次处理会让积分只跑一个片段长度就冻住，
-     * 表现成「头发完全没有物理」。
+     * 计算片段内时间：{@code loopMode == 1} 或 {@code alwaysLoop} 时取模循环，其余停在末帧。
+     * 默认并行层按 YSM {@code ParallelPredicate} 语义强制循环，避免弹簧积分片段播完冻结。
      */
     private static float layerTime(RawYsmModel.RawAnimation clip, float ageSeconds, boolean alwaysLoop) {
         float length = lengthOf(clip);
@@ -1575,18 +1376,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 一层「自动循环」片段：先推进它自己的 timeline 语句（弹簧积分写 {@code v.*}），再把骨骼通道叠上去。
-     *
-     * <p>顺序不能反过来 —— 同一片段里先写变量、后读变量，与 YSM 的
-     * {@code AnimationControllerInstance#process}（先 {@code executeTimelineEvents} 再
-     * {@code processRunningAnimation}）一致。
-     *
-     * <p>{@code override} 是这一层并进当前姿态的方式：{@code true} 时写到的通道整体取代原值，
-     * {@code false} 时加到原值上。YSM 里只有高并行控制器是 additive —— {@code AnimationProcessor}
-     * 对 {@code blendRotation} 的控制器把旋转 {@code add} 进快照，其余走 {@code AnimationVec3#applyRotation}
-     * 的 {@code dst.set(this)}（无退场过渡时）。{@code PlayerControllerCollection} 装配 pre_parallel 时
-     * 没传 {@code blendRotation}，只有 parallel 传了，所以前者覆盖、后者相加。
-     * 相加会让同通道被多个 pre_parallel 片段写入时成倍放大。
+     * 采样自动循环层：先执行 timeline 语句写 {@code v.*} 再采样骨骼（与 YSM 同序）；
+     * {@code override} 控制覆盖或叠加（{@code pre_parallel} 覆盖，{@code parallel} 叠加）。
      */
     private void sampleLayers(List<String> names, float ageSeconds, boolean override) {
         for (String name : names) {
@@ -1612,12 +1403,7 @@ public final class ModelRuntime {
         }
     }
 
-    /**
-     * 每帧开头把所有控制器 tick 一遍，结果留给 {@link #sampleControllerLayers} 按桶顺序消费。
-     *
-     * <p>必须与采样分开：{@code pre_parallel} / {@code parallel} 的默认循环排在各自控制器**之前**，
-     * 而「这个槽本帧要不要让位」只有 tick 完才知道。tick 本身不碰姿态，提前跑没有副作用。
-     */
+    /** 帧首统一 tick 所有控制器并记录让位槽位，供后续按桶顺序消费（tick 不修改姿态）。 */
     private void tickControllers(float ageSeconds) {
         controllerFrame.clear();
         yieldedSlots.clear();
@@ -1644,16 +1430,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 采样一个控制器桶：状态机选出本帧该播的动画，按覆盖层叠上去。
-     *
-     * <p>桶的键是 YSM 注册顺序里的槽名（见 {@link #CONTROLLER_LAYERS}），空串是模型自定义槽。
-     * 同一状态里的动画共用一个起点，各自按自己的 {@code loopMode} 取时间 —— 单次动作播完停在最后一帧，
-     * 取模会让收尾帧永远播不到（连击链就是靠「播完 → all_animations_finished」往下走的）。
-     *
-     * <p>同一状态里的多条动画先按 {@code blend_weight} 合成再一次性叠上去：SPM 的
-     * {@code BoneBlendState} 对同一根骨骼的多个来源做 {@code fma(blendWeight)}（旋转/位移）与
-     * {@code result.mul}（缩放），逐条覆盖会让先写的动画完全消失 —— 默认控制器的
-     * {@code pre_parallel_0/default} 一次就挂 8 条片段。
+     * 按桶采样控制器：同状态内动画共用状态起点并按自身 {@code loopMode} 取时间，
+     * 经 {@code blend_weight} 汇总到 {@link #blendPose} 后统一写入姿态。
      */
     private void sampleControllerLayers(String bucket, float ageSeconds) {
         List<ModelController> layer = controllerBuckets.get(bucket);
@@ -1692,13 +1470,7 @@ public final class ModelRuntime {
         }
     }
 
-    /**
-     * 把一条动画按 {@code blend_weight} 累进 {@link #blendPose}：旋转与位移加权求和，缩放连乘。
-     *
-     * <p>与 SPM {@code BoneBlendState:565-573}（{@code fma(blendWeight, lerpPoint)}）和
-     * {@code :694-711}（{@code result.mul}）同形。缩放用连乘而不是加权和：缩放的中性值是 1，
-     * 加权和会让两条各写 1.0 的动画合成 2.0，而作者的本意是「两条都生效」。
-     */
+    /** 按 {@code blend_weight} 将片段累进 {@link #blendPose}（旋转/位移加权求和，缩放连乘）。 */
     private void accumulateBlend(RawYsmModel.RawAnimation clip, float time, float ageSeconds) {
         float weight = blendWeightOf(clip, time, ageSeconds);
         if (weight <= 0.0F) {
@@ -1756,21 +1528,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 把 {@link #blendPose} 里被写过的通道组**覆盖**到当前姿态上。
-     *
-     * <p>模型自带的控制器在 YSM 里是 {@code HybridAnimationController}，一旦
-     * {@code definitions.apply(name)} 命中就切到 {@code BedrockAnimationController}，
-     * 而它的 {@code blendRotation()} 是 {@code IAnimationController} 的默认实现 {@code false} ——
-     * 于是 {@code AnimationProcessor:121-128} 走 {@code AnimationVec3#applyRotation} 的
-     * {@code dst.set(this)}，整体取代。位移与缩放同理（{@code AnimationVec3#apply}）。
-     *
-     * <p>这一点对丛雨是决定性的：它的 {@code parallel_6/手持剑} 把
-     * {@code RightArm/RightForeArm/RightHand2} 写成 {@code [0,0,0]}，语义是「这三根骨回到静止姿态」。
-     * 按相加处理等于什么都没做，待机动画的手臂角度会一直留在身上。
-     *
-     * <p>内置的 {@code parallelN} 默认片段不走这里：它们是
-     * {@code PlayerControllerCollection:73} 那个带 {@code blendRotation=true} 的控制器，
-     * 走 {@link #sampleLayers} 的 {@code override=false}（相加）。
+     * 将 {@link #blendPose} 中写入的通道组覆盖到 {@link #poses}（必要时与状态切换快照混合）。
+     * 模型自定义控制器按 YSM {@code BedrockAnimationController} 语义采用覆盖模式（与默认 {@code parallelN} 区分）。
      */
     private void applyBlend(ControllerTransition transition, float ageSeconds) {
         float weight = 1.0F;
@@ -1819,14 +1578,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 记下控制器最近一次状态切换的过渡窗口。
-     *
-     * <p>过渡挂在**目标状态**上（SPM {@code AnimationControllerRuntime:326} 用
-     * {@code nextState.getBlendTransition()} 覆盖槽位插值器），所以起点姿态取切换那一帧、
-     * 本控制器还没叠上去之前的 {@link #poses} —— 那正是「旧姿态」。
-     *
-     * <p>首帧进入不算切换（没有「从哪来」），{@code ModelController#lastBlend} 那时也返回
-     * {@link ModelController.Blend#NONE}；未声明过渡或时长为 0 时同样硬切。
+     * 追踪控制器状态切换过渡窗口（过渡配置挂在目标状态，起点姿态取切换帧尚未叠加本控制器前的 {@link #poses}）；
+     * 首帧进入或未声明过渡时硬切。
      */
     private ControllerTransition trackTransition(ModelController controller, float ageSeconds) {
         ControllerTransition transition = transitions.get(controller);
@@ -1860,12 +1613,7 @@ public final class ModelRuntime {
         return transition;
     }
 
-    /**
-     * 旋转按四元数最短弧插值：欧拉角直接线性插值会在两轴同时转时走出一条外扩的弧。
-     *
-     * <p>与 SPM {@code MathUtil.nlerpEulerAngles} 同形 —— 先把 rest 旋转加回去换成四元数，
-     * 插完再减掉，因为 {@link #poses} 存的是动画空间的偏移量。
-     */
+    /** 旋转四元数最短弧插值：加回 rest 旋转做 nlerp 再减去，避免欧拉角线性插值外扩。 */
     private void blendRotation(float weight, float[] from, float[] to, int offset, float[] initial) {
         if (weight >= 1.0F) {
             poses[offset] = to[offset];
@@ -1901,12 +1649,7 @@ public final class ModelRuntime {
         return from + (to - from) * weight;
     }
 
-    /**
-     * 片段的 {@code blend_weight}：缺省 1.0，数字直接用，字符串按 Molang 求值（SPM
-     * {@code AnimationControllerInstance:284/307/329} 三处都是 {@code evalAsFloat}）。
-     *
-     * <p>结果按 {@code BoneAnimationQueue#setBlendWeight} 夹到 {@code >= 0}：负权重在 SPM 里被吞成 0。
-     */
+    /** 计算片段的 {@code blend_weight}（缺省 1.0，支持 Molang 字符串，负值夹至 0，帧内单条缓存）。 */
     private float blendWeightOf(RawYsmModel.RawAnimation clip, float time, float ageSeconds) {
         Object raw = clip.blendWeight;
         if (raw == null) {
@@ -1929,11 +1672,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 执行片段里「片段内时间已经越过」的 timeline 语句（YSM 的 {@code InstructionKeyFrameExecutor}）。
-     *
-     * <p>语句是逐帧增量执行的：只跑游标之后、时间戳 {@code <= time} 的那几条；片段循环回卷时先把上一轮
-     * 剩下的补完再把游标归零。模型的二阶弹簧正是靠这个次序「回写(commit) → 再积分」各跑一次 ——
-     * 顺序颠倒会把积分结果当场覆盖掉，看上去就是「物理不动」。
+     * 增量执行片段内时间越过的 timeline 语句；循环回卷时先补齐上一轮剩余条目再归零
+     * （保持弹簧物理提交-积分顺序）。
      */
     private void runTimeline(RawYsmModel.RawAnimation clip, float time, float lifeTime, String layer) {
         List<RawYsmModel.RawTimelineEvent> events = clip.timelineEvents;
@@ -1958,13 +1698,7 @@ public final class ModelRuntime {
         cursor.time = time;
     }
 
-    /**
-     * 把音效游标推进到与同一次 {@link #runTimeline} 相同的片段内时间。
-     *
-     * <p>两者必须同源：音效关键帧的时间戳和 timeline 语句一样是片段内秒数，用别的时间推进会让
-     * 音效与动作错位；循环回卷（{@code time} 变小）由 {@link ModelSoundCursorTable} 自己识别。
-     * 模型没有自带音频时 {@code soundCursors} 为 {@code null}，整条路径跳过。
-     */
+    /** 以与 {@link #runTimeline} 相同的片段内时间推进音效游标（无音效表时跳过）。 */
     private void advanceSound(String layer, RawYsmModel.RawAnimation clip, float time) {
         if (soundCursors != null) {
             soundCursors.advance(layer, clip, time);
@@ -1991,16 +1725,7 @@ public final class ModelRuntime {
     /** 时间轴游标的键：层标识 + 片段名。 */
     private record CursorKey(String layer, String clip) {}
 
-    /**
-     * 覆盖层：写到的通道**赋值**而不是相加，没写到的骨骼完全不动。
-     *
-     * <p>YSM 里跨控制器一律是 {@code set} 覆盖：{@code AnimationProcessor#updateModel} 对每个控制器的
-     * {@code pollRotationPoint} 结果调 {@code AnimationVec3#applyRotation}，运行中的动画
-     * {@code endingTransitionPercentProgress == 0} 走 {@code dst.set(this)}；只有单个控制器内部的多条动画
-     * 才按 {@code blend_weight} 做 {@code fma}。{@code PlayerControllerCollection} 里只有 {@code parallel}
-     * 传了 {@code blendRotation}，{@code pre_parallel}、{@code main} 与手部三层都是覆盖。
-     * 用相加会让同一通道被两层各写一次时叠成两倍变形。
-     */
+    /** 覆盖采样：仅覆写动画声明的骨骼通道（旋转/位移/缩放），未声明通道保持不变（对齐 YSM 跨控制器 {@code set} 语义）。 */
     private void sampleOverride(RawYsmModel.RawAnimation clip, int boneIndex, float time, float lifeTime) {
         String boneName = bones.get(boneIndex).name;
         if (boneName == null) {
@@ -2034,18 +1759,7 @@ public final class ModelRuntime {
         }
     }
 
-    /**
-     * 手部条件动画层：按 YSM 的控制器顺序 {@code hold_offhand → hold_mainhand → swing → use} 依次覆盖。
-     *
-     * <p>片段名由 {@link ItemClassifier#candidates} 给出的后缀候选拼成（{@code hold_mainhand:sword}、
-     * {@code swing$minecraft:mace} 这类），取第一个存在的。挥动与使用是单次播放，持有是循环。
-     */
-    /**
-     * 基础姿态的短时交叉淡入：切片段时把上一帧的姿态按比例混进来，避免「跑动忽然站定」那种硬切。
-     *
-     * <p>只作用于基础层（pre_parallel → 主动画 → 轮盘/额外/控制器），手部动作、parallel 与头部朝向
-     * 都在它之后应用，不受影响 —— 那些层要么是瞬时动作，要么本身就带自己的时间轴。
-     */
+    /** 基础姿态短时交叉淡入（{@link #BLEND_SECONDS}）：仅作用于基础层，避免切片段硬切。 */
     private void blendBasePose(float ageSeconds) {
         int needed = poses.length;
         if (lastBasePoses == null || lastBasePoses.length != needed) {
@@ -2070,14 +1784,7 @@ public final class ModelRuntime {
         System.arraycopy(poses, 0, lastBasePoses, 0, needed);
     }
 
-    /**
-     * 持有层：换物品时从头播一次，其余时间保持。
-     *
-     * <p>它排在主动画**之后**、{@code pre_swing} 之前，与 YSM 的控制器注册顺序一致
-     * （{@code PlayerControllerCollection:44-52}：main → pre_hold → hold_offhand → hold_mainhand →
-     * post_hold → pre_swing）。持有姿势必须压过待机/走路的手臂通道，否则作者写的持物动作会被
-     * 主体态的呼吸摆动盖掉；反过来挥动/使用要压过持有，所以它们排在更后面。
-     */
+    /** 持有层（{@code hold_offhand} → {@code hold_mainhand}，排在主动画后、挥动前）：换物品时重置起点重播。 */
     private void sampleHoldLayers(LocalPlayer player, float ageSeconds) {
         if (player == null) {
             return;
@@ -2097,13 +1804,7 @@ public final class ModelRuntime {
         applyHandLayer(player, InteractionHand.MAIN_HAND, "hold_mainhand", ageSeconds, handStartMain);
     }
 
-    /**
-     * 动作层：挥动与使用。这两层排在主动画与轮盘层**之后**，因为它们是一次性的动作，
-     * 本来就该盖住待机/走路的手臂姿态。
-     *
-     * <p>拆成两次采样是为了让 {@code pre_swing} / {@code post_swing} / {@code pre_use} / {@code post_use}
-     * 这四个控制器槽能夹在对应动作的前后（{@code PlayerControllerCollection:54-60} 的注册顺序）。
-     */
+    /** 挥动层（与使用层拆分以便 {@code pre_swing}/{@code post_swing} 控制器夹在前后）：起手锁存片段直至播完。 */
     private void sampleSwingLayer(AvatarRenderState avatar, LocalPlayer player, float ageSeconds) {
         if (player == null) {
             return;
@@ -2170,16 +1871,7 @@ public final class ModelRuntime {
         }
     }
 
-    /**
-     * 播一个「锁存」的手部片段：从 {@code start} 起单次播放，播完返回 {@code null} 表示可以释放。
-     *
-     * <p>时间用 {@code min(elapsed, length)} 而不是取模 —— 取模是循环，收尾帧永远播不到。
-     *
-     * <p>播完不是立刻撒手：SPM 的 {@code AnimationControllerInstance:147-152} 在 PLAY_ONCE 播完时
-     * 先进 {@code ENDING_TRANSITION}，把收尾帧的姿态按 {@code defaultTransitionTick}（3 tick）淡回中性
-     * （{@code :254-280} 存快照、{@code :328-342} 用 {@code ConstantPoint} 逐帧降权）。直接返回
-     * {@code null} 会让下一帧的 {@code resetPose} 把手臂硬拽回待机，重锤这类长尾动作看起来就是「蹦一下」。
-     */
+    /** 单次播放已锁存的挥动片段，播完后按 {@link #ENDING_SECONDS}（3 tick）将末帧偏移淡回中性再释放。 */
     private RawYsmModel.RawAnimation playLatched(RawYsmModel.RawAnimation clip, float start, float ageSeconds) {
         if (clip == null) {
             return null;
@@ -2216,12 +1908,7 @@ public final class ModelRuntime {
         return clip;
     }
 
-    /**
-     * 覆盖层按权重写入：{@code weight=1} 等价于 {@link #sampleOverride}，{@code weight=0} 完全不写。
-     *
-     * <p>退场过渡期间不能整条丢掉（那正是硬蹦的来源），也不能按 1.0 写（那就永远停在收尾帧）。
-     * 与 SPM 的 {@code ConstantPoint} 一样，权重作用在「相对中性值」的偏移量上。
-     */
+    /** 按权重叠加覆盖层（用于退场淡出，{@code weight <= 0} 时不写入也不标记驱动）。 */
     private void sampleOverrideWeighted(RawYsmModel.RawAnimation clip, int boneIndex, float time, float lifeTime,
             float weight) {
         if (weight <= 0.0F) {
@@ -2261,10 +1948,7 @@ public final class ModelRuntime {
         }
     }
 
-    /**
-     * 持有层：从 {@code start} 起单次播放，播完**停在最后一帧**并一直保持 —— 换物品时会重置起点，
-     * 于是切换武器时重播一次（YSM 的 {@code indicateReload}）。和挥动不同，它不释放。
-     */
+    /** 持有层单次播放并保持在末帧，换物品时重置起点。 */
     private void applyHandLayer(LocalPlayer player, InteractionHand hand, String prefix, float ageSeconds,
             float start) {
         RawYsmModel.RawAnimation clip = resolveHandClip(player, hand, prefix, null);
@@ -2282,13 +1966,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 按「前缀 + 分类后缀」找一个手部片段；找不到返回 {@code null}（保持主动画姿态）。
-     *
-     * <p>命中判据是「模型里有这个名字」，**空片段也算命中**：YSM 的 {@code AnimationStore#resolve}
-     * 先查本地表（{@code containsLocal}），本地有就返回本地那条，哪怕它一根骨都没写；
-     * SPM 合并默认动作预设用的是 {@code computeIfAbsent}，同理。作者留一条 0 骨的同名片段
-     * 就是在说「这个分类我不要额外姿势」，此时不该拿默认模型的姿势去补 —— 那套姿势是按默认
-     * 骨架的静止角写的，套到别的骨架上会扭。
+     * 按「前缀 + 候选后缀」查找手部片段；本地 0 骨空片段也视为命中（抑制默认回退），
+     * 全部未命中时尝试 {@code fallback}。
      */
     private RawYsmModel.RawAnimation resolveHandClip(LocalPlayer player, InteractionHand hand, String prefix,
             String fallback) {
@@ -2310,17 +1989,7 @@ public final class ModelRuntime {
     }
 
 
-    /**
-     * 叠加层只动它写到的通道，**赋值**而不是相加；没写到的通道保持基础姿态。
-     *
-     * <p>YSM 的跨控制器合并是逐骨覆盖：{@code AnimationProcessor:113-147} 对每个控制器
-     * {@code pollRotationPoint/pollPositionPoint/pollScalePoint} 的结果调
-     * {@code AnimationVec3#apply}，运行中的动画 {@code endingTransitionPercentProgress == 0}
-     * 走 {@code dst.set(this)}（{@code AnimationVec3:25-32}）。
-     * 所以 hover/focus 这类覆盖层写的是**绝对**姿态，相加会让位移翻倍
-     * （Trissy 的 focus 写 {@code AllBody pos=[-3,-7,7.25]}、gui 写 {@code [-1,-8,7.25]}，
-     * 叠加成 {@code [-4,-15,14.5]}，卡片里就是往左下偏）。
-     */
+    /** 叠加层采样：仅覆写动画声明的通道，未声明通道保持底层姿态（对齐 YSM 跨控制器绝对覆盖语义）。 */
     private void sampleOverlay(RawYsmModel.RawAnimation clip, int boneIndex, float time, float lifeTime) {
         String boneName = bones.get(boneIndex).name;
         if (boneName == null) {
@@ -2410,25 +2079,14 @@ public final class ModelRuntime {
         return texture;
     }
 
-    /**
-     * 绑定贴图。
-     *
-     * <p>卡片实例的几何在后台线程建好，那时贴图还没上传（{@code DynamicTexture} 只能在渲染线程建），
-     * 所以先留空、上传完再绑上来。
-     */
+    /** 绑定贴图并清空半透明缓存（卡片在渲染线程上传贴图后调用）。 */
     public void bindTexture(Identifier id) {
         this.texture = id;
         // 贴图换了，半透明判定要重扫：建实例时贴图还没上传，那次的结果是「按不透明处理」
         this.translucentPixels = null;
     }
 
-    /**
-     * 该模型是否自己承担鞘翅平飞时的实体俯仰（因此这一层要抵消掉原版的俯仰与朝向）。
-     *
-     * <p>判据取 YSM 官方渲染器：{@code GeoReplacedEntityRenderer#setupRotations} 直接 super，
-     * 实体级从不补平飞俯仰；SPM 则是按模型判（{@code detectsFallFlyingRootRotation}）。我们跟着 YSM 走，
-     * 缺省抵消；将来接模块开关时改这里即可，调用方不用动。
-     */
+    /** 该模型是否由自身动画承担鞘翅平飞俯仰（缺省返回 {@code true}，对齐 YSM 渲染器）。 */
     public boolean handlesElytraPitch() {
         return true;
     }
@@ -2453,25 +2111,12 @@ public final class ModelRuntime {
         return bones.size();
     }
 
-    /**
-     * 手持物品的挂点：{@code 手骨骼矩阵 · translate(pivot) · 默认握持偏移}。
-     *
-     * <p>与 YSM 的 {@code RenderUtils.prepMatrixForLocator} + {@code applyAuthoredDefaultHandTransform}
-     * 同形；调用方把这个矩阵乘进实体姿态即可让物品跟手走。
-     *
-     * <p>挂点骨骼在构建期由候选链解析（见 {@link #RIGHT_HAND_CHAIN}），未命中时返回 {@code null}。
-     */
+    /** 默认握持类别的手持物挂点矩阵；无匹配手骨时返回 {@code null}。 */
     public Matrix4f handItemMatrix(boolean rightHand) {
         return handItemMatrix(rightHand, ItemClassifier.Grip.DEFAULT);
     }
 
-    /**
-     * 手持物品的挂点，按握持类别微调。
-     *
-     * <p>三叉戟/长矛/锤的重心与剑不同，用同一套偏移会插进手里或悬空
-     * （SPM {@code CustomPlayerItemInHandLayer:213-242} 的 {@code applyAuthoredHandTransform}）。
-     * 偏移量照抄 SPM 的 YSM 自定义骨骼那一套（不是原版装备那一套）。
-     */
+    /** 手持物挂点矩阵（{@code 手骨矩阵 · translate(pivot) · 默认握持偏移}），并按 {@code grip} 微调长柄/重锤偏移。 */
     public Matrix4f handItemMatrix(boolean rightHand, ItemClassifier.Grip grip) {
         int index = rightHand ? rightHandBone : leftHandBone;
         if (index < 0) {
@@ -2496,15 +2141,7 @@ public final class ModelRuntime {
     }
 
     /**
-     * 定位组里第 {@code index} 根骨的挂点矩阵。
-     *
-     * <p><b>不要再平移 pivot</b>：{@link #localOf} 算骨骼局部矩阵时是
-     * {@code translate(pivot) · rot · scale · translate(-pivot)}，净效果已经把骨骼原点挪到了 pivot 上。
-     * 再 translate 一次等于把挂点推高一个 pivot —— 鞘翅「偏上」就是这么来的。
-     *
-     * <p>SPM 的 {@code prepMatrixForLocator} 对末骨确实会 {@code translateToPivotPoint}，但那是配着
-     * {@code prepMatrixForBone} 里的 {@code translateAwayFromPivotPoint} 用的；我们的 {@code localOf}
-     * 已经抵消过，语义不同。
+     * 定位组第 {@code index} 根骨骼的世界矩阵；{@link #localOf} 已包含 pivot 抵消，此处不再额外平移 pivot。
      */
     public Matrix4f locatorMatrix(String locator, int index) {
         int[] group = locatorGroups.get(locator);
@@ -2523,34 +2160,17 @@ public final class ModelRuntime {
         return swordGeometry[rightHand ? 1 : 0];
     }
 
-    /**
-     * 作者声明的预览动画名；空串表示没声明。
-     *
-     * <p>YSM 的 {@code PlayerModelScreen:464} 用它当卡片初始动画 —— 作者明确指定了
-     * 「这个模型在预览里该播什么」，比一律 idle 更贴近作者意图。
-     */
+    /** 作者声明的预览动画名（空串表示未声明）。 */
     public String previewAnimation() {
         return previewAnimation;
     }
 
-    /**
-     * 作者声明预览时不要转（{@code properties.disable_preview_rotation}）。
-     *
-     * <p>有自定义 {@code preview_animation} 时**不生效**：YSM 的 {@code PreviewRenderHost:130-135}
-     * 判的是「声明了 disable 且没有自定义 preview」—— 作者自己摆的姿势自带朝向，
-     * 再套一层默认视角会把它转歪。
-     */
+    /** 预览时是否禁止默认旋转（声明了有效自定义 {@code preview_animation} 时不生效，对齐 YSM）。 */
     public boolean disablePreviewRotation() {
         return disablePreviewRotation && !hasAuthoredPreview();
     }
 
-    /**
-     * 作者是否写了自定义 {@code preview_animation}（且模型里真有这条片段）。
-     *
-     * <p>只用来判 {@link #disablePreviewRotation()} 该不该让位 —— 卡片摆位本身不需要它：
-     * {@code posedCenterY()} 取的是**本帧姿态**的包围盒，作者写在 preview 里的位移已经算进去了，
-     * 居中不会把它抵消掉。
-     */
+    /** 是否存在作者声明且有效的 {@code preview_animation} 片段。 */
     public boolean hasAuthoredPreview() {
         return !previewAnimation.isEmpty() && clip(previewAnimation) != null;
     }
@@ -2571,13 +2191,7 @@ public final class ModelRuntime {
         return guiForeground;
     }
 
-    /**
-     * 按 {@code gui_background} / {@code gui_foreground} 的路径找对应的内嵌图。
-     *
-     * <p>这两个字段存的是**路径**（如 {@code textures/gui/background.png}），
-     * 真正的字节在 {@code properties.backgroundImages} 里，按 {@code name} 对应。
-     * 匹配时只比文件名：作者写的路径前缀与内嵌名不一定一致（有的只存 {@code background.png}）。
-     */
+    /** 按 {@code gui_background}/{@code gui_foreground} 路径匹配内嵌图（兼容完整路径、文件名及 {@code gui_<role>}）。 */
     private static RawYsmModel.RawImage findGuiImage(RawYsmModel.RawProperties properties, String path, String role) {
         if (path == null || path.isEmpty() || properties.backgroundImages == null) {
             return null;
@@ -2617,13 +2231,7 @@ public final class ModelRuntime {
         return index == null ? -1 : index;
     }
 
-    /**
-     * {@code ysm.bone_rot}：骨骼上一帧姿态的欧拉角，**度**，X/Y 取负、Z 取正（SPM {@code BoneRotation:22-34}）。
-     *
-     * <p>加上骨骼自己的 rest 旋转：SPM 的 {@code getRotationX} 读的是「动画偏移 + 初始旋转」的合成值
-     * （{@code BoneTopLevelSnapshot#reset} 把 {@code rotation + initialRotation} 写回骨骼）。
-     * 骨骼不存在返回 0。
-     */
+    /** {@code ysm.bone_rot}：上一帧骨骼欧拉角（度，含 rest 旋转，X/Y 取负、Z 取正）；缺骨骼返回 0。 */
     public float boneRotation(int axis, String name) {
         int index = boneIndexOf(name);
         if (index < 0 || axis < 0 || axis > 2) {
@@ -2642,13 +2250,7 @@ public final class ModelRuntime {
         return lastFramePoses[index * 9 + 6 + axis];
     }
 
-    /**
-     * {@code ysm.bone_pivot_abs}：骨骼 pivot 的绝对位置（模型像素），X 取负（SPM {@code GpuRenderPath:906-910}）。
-     *
-     * <p>只累乘到父骨骼为止：目标骨骼自己的 {@code -pivot} 回移不算进绝对 pivot，SPM 在
-     * {@code computeOnePivotAbs} 里也是写完 {@code stateBuffer} 就返回、不再回移。
-     * 骨骼不存在返回 0。
-     */
+    /** {@code ysm.bone_pivot_abs}：上一帧骨骼 pivot 绝对坐标（模型像素，X 取负，不含自身 -pivot 回移）；缺骨骼返回 0。 */
     public float bonePivotAbs(int axis, String name) {
         int index = boneIndexOf(name);
         if (index < 0 || axis < 0 || axis > 2) {
@@ -2684,12 +2286,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 这张贴图有没有半透明像素。cutout 会把 alpha 直接切掉，软边头发/纱/翅膀会被硬切；
-     * 有半透明像素时主趟要换成 {@code entityTranslucent} 才能按 alpha 混合。
-     *
-     * <p>判据取「存在 0 < alpha < 255 的像素」，与 SPM 的 {@code TextureAlphaAnalyzer} 同口径
-     * （它按面 UV 区间扫，这里按整张贴图扫：RenderType 是整趟的，逐面区分不了）。
-     * 贴图读不到（占位图/已释放）时返回 {@code false}，退回 cutout。
+     * 贴图是否含半透明像素（{@code 0 < alpha < 255}），决定主趟走 {@code entityTranslucent} 还是 cutout；
+     * 贴图未绑定时暂返回 {@code false} 且不缓存。
      */
     public boolean hasTranslucentPixels() {
         Boolean cached = translucentPixels;
@@ -2697,8 +2295,7 @@ public final class ModelRuntime {
             return cached;
         }
         if (texture == null) {
-            // 卡片实例在后台线程建好时贴图还没上传，这时扫不出结果；先按不透明处理，
-            // 但**不能缓存** —— 绑上贴图之后要重新扫。
+            // 贴图未上传前暂按不透明返回且不缓存，待绑定贴图后再扫
             return false;
         }
         boolean result = scanTranslucent(texture);
@@ -2751,12 +2348,7 @@ public final class ModelRuntime {
         return false;
     }
 
-    /**
-     * 发光骨的第二趟出图：只出 {@code ysmGlow} 骨，用 emissive 渲染类型提交。
-     *
-     * <p>必须紧跟在主趟 {@link #render} 之后调用同一帧：姿态矩阵是那一趟算出来的，
-     * 单独再算一遍会让发光骨与身体错开一帧。主趟没有跑过（{@code frameValid} 为假）时退回静止姿态。
-     */
+    /** 发光骨第二趟出图（emissive）；须紧跟主趟复用本帧矩阵，未采样时回退静止姿态。 */
     public void renderGlow(PoseStack.Pose pose, VertexConsumer buffer, int light) {
         if (glowMask == null) {
             return;
@@ -2768,13 +2360,7 @@ public final class ModelRuntime {
         }
     }
 
-    /**
-     * 只出图不采样：用最近一次 {@link #sampleFrame} 算好的姿态，没有就退回静止姿态。
-     *
-     * <p>卡片预览一屏十份，逐帧全量采样会把主线程吃满；采样按调用方的节奏跑
-     * （{@code ModelPickerScreen#sampleCard}），出图每帧都走这里。姿态矩阵是采样那一帧的快照，
-     * 所以两次采样之间画面是静止的 —— 卡片尺寸下看不出来。
-     */
+    /** 仅按最近一次 {@link #sampleFrame} 快照出图（无快照时回退静止姿态），供卡片预览复用。 */
     public void renderSnapshot(PoseStack.Pose pose, VertexConsumer buffer, int light) {
         if (frameValid) {
             emit(pose, buffer, light, frameMatrices, frameNormals);
@@ -2795,12 +2381,7 @@ public final class ModelRuntime {
         }
     }
 
-    /**
-     * 模型里有没有这条片段。
-     *
-     * <p>卡片动画（{@code hover} / {@code hover_fadeout} / {@code focus}）是作者在模型里自己写的，
-     * 没有就退回 {@code empty}；判据与 {@link #setExtra(String)} 一致，走同一张片段表。
-     */
+    /** 模型（含默认兜底表）是否包含指定名称的动画片段。 */
     public boolean hasClip(String name) {
         return name != null && !name.isEmpty() && clip(name) != null;
     }
@@ -2811,15 +2392,7 @@ public final class ModelRuntime {
         return clip == null ? 0.0F : lengthOf(clip);
     }
 
-    /**
-     * 卡片动画：把一条按名字找到的片段当覆盖层播。
-     *
-     * <p>与 {@link #setExtra(String)} 的差别是查找范围 —— 卡片的 {@code hover} / {@code focus}
-     * 是作者写在主动画文件里的普通片段，不在轮盘的额外动作表里，走 {@code extraClips} 永远找不到。
-     *
-     * <p>{@code once} 为真时播完停在末帧（{@code hover_fadeout} 要停在收尾姿势），
-     * 为假时循环（{@code hover} / {@code focus} 是持续状态）。
-     */
+    /** 设置卡片覆盖动画（查完整 {@code clips} 表）；{@code once} 为真时停末帧，否则循环。 */
     public void setCardAnimation(String name, boolean once) {
         RawYsmModel.RawAnimation clip = name == null || name.isEmpty() ? null : clip(name);
         if (clip == activeExtra && once == extraOnce) {
@@ -2834,12 +2407,7 @@ public final class ModelRuntime {
         recomputeHidden();
     }
 
-    /**
-     * 卡片预览的第二个覆盖层（{@code focus}），与 {@link #setCardAnimation} 各占一个槽。
-     *
-     * <p>YSM 的 {@code ModelButton:180-184} 把 focus 写在 {@code queued} 槽、hover 写在
-     * {@code previous} 槽，两个槽同时生效；合成顺序上 focus 在后（盖住 hover 写到的通道）。
-     */
+    /** 设置卡片第二覆盖槽（{@code focus}），独立于 hover 槽且后写入。 */
     public void setCardFocus(String name) {
         RawYsmModel.RawAnimation clip = name == null || name.isEmpty() ? null : clip(name);
         if (clip == cardFocus) {
@@ -2864,12 +2432,7 @@ public final class ModelRuntime {
         emit(pose, buffer, light, frameMatrices, frameNormals);
     }
 
-    /**
-     * 只采样不出图：把本帧姿态算进 {@link #frameMatrices}，物理与控制器照常推进。
-     *
-     * <p>卡片预览一屏十份，逐帧全量采样太贵，所以采样与出图拆开：采样按调用方的节奏跑，
-     * 出图走 {@link #renderSnapshot}。返回 {@code false} 表示没有可播的片段，调用方退回静止姿态。
-     */
+    /** 推进物理与控制器并采样本帧骨骼矩阵至 {@link #frameMatrices}；无可用片段时返回 {@code false}。 */
     public boolean sampleFrame(AvatarRenderState avatar, LocalPlayer player, float ageSeconds) {
         RawYsmModel.RawAnimation clip = pickClip(avatar, player);
         if (clip == null) {
@@ -2961,22 +2524,16 @@ public final class ModelRuntime {
         // 控制器槽（parallel*/pre_parallel*/模型自定义槽）：道具显隐、换装、连击链都写在这些片段里，
         // 由状态机按 Molang 条件选出来当覆盖层。
         sampleControllerLayers("post_main", ageSeconds);
-        // 持有层排在主动画之后（YSM 的注册顺序：main → post_main → pre_hold → hold_* → post_hold）：
-        // 它是**覆盖**语义，只改自己写到的骨骼，所以持物姿势能盖住 idle 的手臂，而没写到的身体骨
-        // 仍保持主动画的呼吸与迈腿。放在主动画之前会被 idle 的手臂通道盖掉，表现成「拿着剑但手臂还是待机」。
+        // 持有层排在主动画后按覆盖语义叠加，使持物手臂压过待机/走路姿态
         sampleControllerLayers("pre_hold", ageSeconds);
-        // 卡片预览不跑手部层：持有/挥动/使用都会按玩家当前手持物覆盖手臂姿态，
-        // 卡片就会摆出「拿着玩家手里那把剑」的姿势。YSM 的卡片预览同样清空装备
-        // （{@code renderLivingEntityPreview} 的 {@code hideEquipment}），这里直接跳过这几层。
+        // 卡片预览跳过手部层，避免把世界玩家的手持物姿势带进模型卡片
         if (!cardMode) {
             sampleHoldLayers(player, ageSeconds);
         }
         sampleControllerLayers("post_hold", ageSeconds);
-        // 槽名不在 YSM 注册表里的控制器（模型自定义槽）保持原来的位置：主动画之后、手部动作之前。
+        // 未登记的自定义控制器槽在持物层之后、挥动/使用层之前采样
         sampleControllerLayers("", ageSeconds);
-        // 手部条件动画：YSM 的控制器顺序是 pre_hold → hold_offhand → hold_mainhand → pre_swing → swing
-        // → pre_use → use，全部排在主动画之后、parallel 之前，且是**覆盖**（绝对姿态）而不是相加。
-        // 主副手各一层、互不覆盖（不同手臂），万一同骨骼则 mainhand 赢（顺序在后）。
+        // 手部挥动/使用层排在主动画后、parallel 前，按覆盖语义写入对应手臂通道
         blendBasePose(ageSeconds);
         sampleControllerLayers("pre_swing", ageSeconds);
         if (!cardMode) {
@@ -2995,12 +2552,8 @@ public final class ModelRuntime {
         // 本帧控制器播的片段都收集完了，按它们重算一次隐藏表：作者用控制器把道具放出来时，
         // 默认隐藏的那棵子树要跟着解除，否则 scale 写回 1 也画不出来。
         recomputeHidden();
-        // 头部朝向：YSM 在动画求值之后把视线角度加到 Head 组骨骼上（CustomHumanoidEntity#codeAnimation），
-        // 加的是「头相对身体」的分量 —— 身体朝向由实体变换那一层（applyEntityTransform）负责，这里只管头怎么偏。
-        // YSM / SPM 在同一个（X/Y 已取负的）骨骼空间里加 headPitch = -xRot、netHeadYaw = -clamp(±85)，
-        // 两个值原样搬过来即可，再翻一次符号等于在镜像空间里多反了一次。
-        // avatar.yRot 本身就是 wrapDegrees(头朝向 - 身体朝向)（LivingEntityRenderer#extractRenderState），
-        // 再减 bodyRot 会把它当成绝对角用，转过头时被 clamp 顶死，看起来就是「只有身体在转」。
+        // 动画求值后将相对头部视线角叠加到 Head 组：avatar.yRot 已为头相对身体偏航（夹在 ±85°），
+        // 在 X/Y 已取负的骨骼空间里直接取负叠加。
         if (avatar != null) {
             float headX = (float) Math.toRadians(-avatar.xRot);
             float headY = (float) Math.toRadians(-Math.clamp(
@@ -3036,13 +2589,7 @@ public final class ModelRuntime {
         return true;
     }
 
-    /**
-     * 第一人称手臂的每帧出图：只播 {@code fp_arm}，循环。
-     *
-     * <p>不按实体状态选片段 —— 第一人称看不到身体，YSM 在这里也只播手臂动画。
-     * 模型没有 {@code fp_arm} 文件时画静止姿态：语料 37 个模型里只有 1 个带它，
-     * 而 {@code arm}（animType=2）是第三人称的手部条件层，套过来会错位。
-     */
+    /** 第一人称手臂每帧渲染：循环播放 {@code fp_arm}（缺失时绘制静止姿态），不随身体状态切换。 */
     public void renderFirstPerson(PoseStack.Pose pose, VertexConsumer buffer, int light, float ageSeconds,
             boolean rightArm) {
         if (armRootOf != null) {
@@ -3105,13 +2652,7 @@ public final class ModelRuntime {
         return world;
     }
 
-    /** 采样三个通道，写入该骨骼的 9 个 float（弧度/像素/倍率）；字符串值按 Molang 求值。 */
-    /**
-     * 把一根骨骼的姿态复位成静止值；分层叠加靠它划清每帧的起点。
-     *
-     * <p>复位本身仍是硬清零：本帧有没有层写它要等所有层跑完才知道，所以「不再被驱动」的收尾
-     * 放在 {@link #settleDecay} 里做（SPM 也是在控制器全部跑完之后才按 {@code resetSpeed} 衰减）。
-     */
+    /** 将骨骼复位为静止值并清除本帧驱动标记；未驱动骨骼的回弹由帧末 {@link #settleDecay} 处理。 */
     private void resetPose(int boneIndex) {
         int offset = boneIndex * 9;
         poseDriven[boneIndex] = false;
@@ -3126,12 +2667,7 @@ public final class ModelRuntime {
         poses[offset + 8] = 1.0F;
     }
 
-    /**
-     * 记下这根骨骼本帧被驱动过：它当前没有在衰减，姿态由本帧的层决定。
-     *
-     * <p>「被驱动」的判据是「本帧有层真的写了它的通道」—— 见各采样方法里的调用点。
-     * 只被复位、没被任何层写到的骨骼不算，否则衰减永远从复位值出发，等于没有衰减。
-     */
+    /** 标记骨骼本帧已被驱动，并记录当前姿态与时刻作为后续衰减起点。 */
     private void markDriven(int boneIndex) {
         poseDriven[boneIndex] = true;
         // 记下「最后一次被驱动时的姿态与时刻」：下一帧若不再被驱动，衰减就从这里出发
@@ -3140,16 +2676,7 @@ public final class ModelRuntime {
     }
 
     /**
-     * 帧末收尾：本帧没有任何层写到的骨骼，从它最后一次被驱动时的姿态按 {@link #DECAY_SECONDS} 衰减回中性。
-     *
-     * <p>「不再被驱动」的判据是 {@link #poseDriven}：本帧所有采样方法（默认层、控制器层、主动画、
-     * 服装变体、轮盘额外动作、手部 hold/swing/use、头部朝向）都没写这根骨骼的通道。只被
-     * {@link #resetPose} 复位过不算驱动 —— 否则衰减永远从复位值出发，等于没有衰减。
-     *
-     * <p>与 SPM {@code AnimationProcessor:169-226} 同形：那里也是在所有控制器跑完之后，对
-     * {@code isCurrentlyRunning*Animation == false} 的骨骼按 {@code (seekTime - mostRecentResetTick) / resetSpeed}
-     * 做 lerp。{@link #decayStart} 记的是「最后一次被驱动的 tick」，起点姿态在那一帧由
-     * {@link #markDriven} 抓一次 —— 每帧重抓会把进度重置回 0，衰减永远走不完。
+     * 帧末收尾：本帧未被任何层驱动的骨骼从上次驱动姿态按 {@link #DECAY_SECONDS}（3 tick）线性衰减回中性。
      */
     private void settleDecay(float ageSeconds) {
         for (int i = 0; i < bones.size(); i++) {
@@ -3179,12 +2706,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 采样一条通道在 {@code time} 处的三元值；通道为空返回 {@code null}。
-     *
-     * <p>关键帧有 pre / post 两个值：**段内插值的目标是下一帧的 pre**，到帧点才跳到它的 post
-     * （SPM {@code EasingType#buildLinearKeyFrame} 用 {@code end.preValue()} 当终点、
-     * {@code postValue()} 当帧点值）。作者用 pre≠post 表达「到这里瞬间换姿势」，
-     * 只读 post 会把这段跳变摊成一条多余的过渡。
+     * 采样通道在 {@code time} 处的三元值（空返回 {@code null}）；
+     * 段内插值以当前帧 {@code post} 到下一帧 {@code pre} 为端点，到帧点再跳至 {@code post}。
      */
     private static float[] sampleChannel(List<RawYsmModel.RawKeyframe> frames, float time, float lifeTime) {
         if (frames == null || frames.isEmpty()) {
@@ -3246,12 +2769,7 @@ public final class ModelRuntime {
         return frame.postData;
     }
 
-    /**
-     * Catmull-Rom 插值（SPM {@code MathUtil.catmullRom} 同形）。
-     *
-     * <p>用左右两个邻居控制切线，比线性插值多一次导数连续 —— 走跑、裙摆、头发这类
-     * 关键帧密集的通道，线性插值会在每个帧点留下折角。
-     */
+    /** Catmull-Rom 样条插值，利用前后邻点控制切线以保持高密关键帧平滑。 */
     private static float catmullRom(float t, float left, float begin, float end, float right) {
         float v0 = (end - left) * 0.5F;
         float v1 = (right - begin) * 0.5F;
@@ -3369,11 +2887,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 是否是新一次挥动。
-     *
-     * <p>26.3 的 {@code SwingDescription.durationTicks} 是<b>挥动总时长（常量）</b>，不随时间变化；
-     * 快连击时 {@code currentSwing} 又一直非空，递减判据永远不成立 —— 只能靠实例身份：
-     * 每次 {@code swing()} 都会新建一个 {@code SwingDescription} 记录。
+     * 是否为新一次挥动：26.3+ 通过 {@code currentSwing} 实例引用变化判定（{@code durationTicks} 为常量），
+     * 26.2 及以前通过 {@code swingTime} 回绕判定。
      */
     private boolean isNewSwing(AvatarRenderState avatar, float swingTick) {
         //#if MC >= 260300
@@ -3395,23 +2910,13 @@ public final class ModelRuntime {
         //#endif
     }
 
-    /**
-     * 取片段：模型自带的优先，缺失时退回默认模型的同名动画。
-     *
-     * <p>兜底只在读取侧生效，绝不写进 {@code clips} —— {@code references}、道具启发式与
-     * {@code pre_parallel*} 的统计都按模型自己的骨骼名算，混进默认模型的骨骼会把它们污染掉。
-     */
+    /** 查找片段：模型自带优先，缺失时读取默认动画兜底表（不写回 {@code clips} 以免污染道具统计）。 */
     private RawYsmModel.RawAnimation clip(String name) {
         RawYsmModel.RawAnimation own = clips.get(name);
         return own != null ? own : defaultClips.get(name);
     }
 
-    /**
-     * 只在模型自带的片段里找，**不**回落默认模型。
-     *
-     * <p>主体态必须用这个：默认模型的 {@code swing_hand} 只写双臂，一旦被选成主体态，边挖边走时腿就停了。
-     * 挥动/使用的默认兜底交给手部层（它只覆盖手臂骨骼），主体态继续走 walk/idle。
-     */
+    /** 仅查模型自带片段（不回退默认动画）：主体态禁用默认 {@code swing_hand}，避免边走边挥冻结腿部。 */
     private RawYsmModel.RawAnimation firstOwnOf(String[] candidates) {
         for (String name : candidates) {
             RawYsmModel.RawAnimation clip = clips.get(name);
@@ -3433,14 +2938,8 @@ public final class ModelRuntime {
     }
 
     /**
-     * 主体态名字，供控制器的 {@code ctrl.idle} / {@code ctrl.run} 这类谓词读。
-     *
-     * <p>顺序照 YSM {@code ControlReadBuiltins#selectedControl}：死亡 → 激流 → 睡觉 → 游泳 →
-     * 游泳姿态（动/静）→ 攀爬 → 飞行 → 鞘翅 → 水中悬停 → 受击 → 跳跃 → 潜行（动/静）→ 疾跑 → 走 → 待机。
-     * 骑乘时 YSM 直接给空串（载具自己有控制器），所以 {@code ctrl.*} 在车上全为假。
-     *
-     * <p>和 {@link #pickClip} 分开算：那边要按「模型里有没有这条片段」逐级回退，这里要的是
-     * 「玩家当前处在哪个状态」这个纯判定，缺片段不该影响 {@code ctrl.*}。
+     * 按 YSM {@code ControlReadBuiltins} 优先级返回当前主体态名供 {@code ctrl.*} 谓词读取
+     * （骑乘时返回空串；独立于 {@link #pickClip} 的片段缺失回退）。
      */
     private static String selectControlName(AvatarRenderState avatar, LocalPlayer player) {
         if (player == null) {
@@ -3501,17 +3000,7 @@ public final class ModelRuntime {
         if (avatar == null) {
             return firstOf(IDLE);
         }
-        // 卡片预览：主体态取作者声明的 preview_animation，没声明才退回 idle。
-        //
-        // 这是 YSM 的语义（{@code CatalogModelPreviewAnimationState:23-24}：preview 为空才用 idle；
-        // {@code GuiAnimationClosure:34-38} 把 preview 与 idle 一起放进闭包），
-        // 而且作者正是靠这条动画调位置 —— 官方 default 模型的 {@code gui} 片段写的是
-        // {@code MAllBody.position = [0,-22,0]}、{@code scale = 2}，就是「选择界面里怎么摆」。
-        //
-        // hover/focus 是**独立的覆盖层**，不是替换：YSM 里它们是两个独立控制器
-        // （{@code PlayerControllerCollection:68-71}），各自跑完由 {@code AnimationProcessor:96-149}
-        // 逐骨合并，后写者胜。整条替换会丢掉只在主体态里出现的骨
-        // （Trissy 的 gui 有 57 根、focus 只有 35 根，23 根只在 gui 里）。
+        // 卡片模式主体态优先取作者声明的 preview_animation，否则回退 idle；hover/focus 作为独立覆盖层叠加
         if (cardMode) {
             RawYsmModel.RawAnimation preview = previewAnimation.isEmpty() ? null : clip(previewAnimation);
             return preview != null ? preview : firstOf(IDLE);
@@ -3624,12 +3113,7 @@ public final class ModelRuntime {
         return firstOf(IDLE);
     }
 
-    /**
-     * 载具对应的动画，顺序照 YSM 的 {@code VehiclePredicate}：
-     * 猪 → {@code ride_pig}，可骑乘（马/驴/骆驼…）→ {@code ride}，船 → {@code boat}，其余 → {@code sit}。
-     *
-     * <p>必须先判猪再判可骑乘：{@code Pig} 自己就实现了 {@code Saddleable}。
-     */
+    /** 载具动画映射：先判猪（{@code Pig} 实现 {@code Saddleable}）再判船，其余回退通用 {@code ride}。 */
     private RawYsmModel.RawAnimation rideClip(LocalPlayer player, AvatarRenderState avatar) {
         Entity vehicle = player == null ? null : player.getVehicle();
         if (vehicle instanceof net.minecraft.world.entity.animal.pig.Pig) {
@@ -3661,7 +3145,7 @@ public final class ModelRuntime {
         int emitted = 0;
         Vector3f position = new Vector3f();
         Vector3f normal = new Vector3f();
-        // 缺法线的面用这个常量：原来在内层循环里 new float[3]，每帧上千次分配
+        // 缺法线面复用的默认法线常量，避免每帧重复分配
         float[] defaultNormal = DEFAULT_FACE_NORMAL;
         for (int i = 0; i < bones.size(); i++) {
             Matrix4f matrix = matrices[i];

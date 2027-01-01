@@ -7,9 +7,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 /**
- * 为 {@code Litematica-Printer (Hana)} 分支恢复「放置使用数据包」功能：
- * 将 {@code ActionManager#sendQueue} 调用 {@code litematica_printer$useItemOn}
- * 时硬编码的 {@code localPrediction=true} 改为受插件 Settings 控制（开启后传 {@code false} 直接发包）。
+ * 针对 {@code Litematica-Printer (Hana)} 早期版本，在 {@code ActionManager#sendQueue} 调用
+ * {@code litematica_printer$useItemOn} 时按插件「放置使用数据包」设置覆盖 {@code localPrediction}（开启时传 {@code false} 直接发包）。
  */
 @Pseudo
 @Mixin(targets = "me.aleksilassila.litematica.printer.printer.ActionManager", remap = false)

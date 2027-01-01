@@ -15,19 +15,9 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 
 /**
- * 动作预览页：左边一块大预览，右边一列动作，点动作即切换。
- *
- * <p>版式与可交互预览原型一致：面板 420×235、
- * 左栏 262、右栏 155、动作 8 条一页、返回按钮 145×22。
- *
- * <p>从模型选择页的齿轮进来，返回（按钮或 Esc）回到模型选择页 —— 父屏由
- * {@link HostScreens#open(net.minecraft.client.gui.screens.Screen)} 记下，所以这里只管调 {@code onClose()}。
- *
- * <p>动作列表直接取 {@link ModelRuntime#extras()}：服装预设与额外动作都在里面。动作点一下从头播一次、
- * 播完停在末帧（{@link ModelRuntime#playExtraOnce(String)}）；服装预设是静态覆盖层，点一下切换。
- *
- * <p>预览跑在 {@link CustomModelManager#beginPreview()} 建出来的独立实例上：世界里的玩家有自己的
- * 物理与控制器状态，预览里播动作不会推进它，关掉页面也不会留下选择。
+ * 动作预览页：左栏 3D 预览，右栏按分类分页展示服装预设与动作。
+ * 从模型选择页齿轮进入，关闭返回父屏；预览运行在 {@link CustomModelManager#beginPreview()} 的独立实例上，
+ * 点动作通过 {@link ModelRuntime#playExtraOnce(String)} 单次播放，不影响世界玩家状态。
  */
 public class ActionPreviewScreen extends GenericScreen {
 
@@ -145,12 +135,7 @@ public class ActionPreviewScreen extends GenericScreen {
                 .addTo(this);
     }
 
-    /**
-     * 当前分类下的动作列表。
-     *
-     * <p>主体态动作（idle/walk/run/death…）与轮盘额外动作分开列：语料实测每个模型有 22~26 条
-     * 主体态动作，混在一起会把轮盘动作挤到后面几页。
-     */
+    /** 当前分类下的动作列表；主体态动作条目较多，与轮盘动作分开列以免挤占翻页。 */
     private List<ModelRuntime.ExtraOption> options() {
         ModelRuntime runtime = CustomModelManager.runtime();
         if (runtime == null) {
@@ -272,12 +257,7 @@ public class ActionPreviewScreen extends GenericScreen {
         SlateUi.button(ctx, x, y, NAV_SIZE, NAV_SIZE, glyph, SlateUi.Tone.SECONDARY, hot, enabled);
     }
 
-    /**
-     * 分类切换：主体动作 / 轮盘动作 / 服装。
-     *
-     * <p>语料实测每个模型有 22~26 条主体态动作（idle/walk/run/death…），
-     * 与轮盘动作混在一列会把后者挤到后面几页，所以分开列。
-     */
+    /** 绘制分类切换条（主体动作 / 轮盘动作 / 服装）。 */
     private void paintTabs(VDrawContext ctx, int px, int py) {
         ModelRuntime.Category[] cats = {
                 ModelRuntime.Category.MAIN, ModelRuntime.Category.EXTRA, ModelRuntime.Category.VARIANT
@@ -451,11 +431,7 @@ public class ActionPreviewScreen extends GenericScreen {
         return false;
     }
 
-    /**
-     * 点一条动作：在预览实例上从头播一次。
-     *
-     * <p>预览实例没建起来（模型没加载）时什么都不做 —— 落到世界实例上就等于把预览的选择带进世界。
-     */
+    /** 在预览实例上切换服装或单次播放动作；预览实例未就绪时忽略，避免影响世界实例。 */
     private void play(ModelRuntime.ExtraOption option) {
         ModelRuntime runtime = CustomModelManager.runtime();
         if (runtime == null || !CustomModelManager.previewActive()) {

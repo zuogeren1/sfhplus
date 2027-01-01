@@ -79,8 +79,8 @@ public class YSMBinaryDeserializer implements AutoCloseable{
 
             model.footer.extra = reader.readString(); // 导出时的额外字符串
 
-            if (format >= 24) { // TODO: 这个是什么数据？
-                model.footer.unkInt2 = reader.readVarInt(); // always 0，暂时没看到过其他的情况，似乎是字符串
+            if (format >= 24) {
+                model.footer.unkInt2 = reader.readVarInt(); // 常见为 0，语义未明
             }
 
         } catch (Throwable ignored) {
@@ -192,7 +192,7 @@ public class YSMBinaryDeserializer implements AutoCloseable{
             tempModels.add(rawGeometry);
         }
 
-        assignMainModels(tempModels); //TODO
+        assignMainModels(tempModels);
 
         Map<Integer, RawYsmModel.RawAnimationFile> tempAnims = new HashMap<>();
         int animationBlobCount = reader.readVarInt();
@@ -299,10 +299,6 @@ public class YSMBinaryDeserializer implements AutoCloseable{
         for (int i = 0; i < animationTableSize; ++i) {
             int animationId = reader.readVarInt();
             String animationHash = reader.readString();
-//            if (tempAnims.get(animationId) == null) {
-//                "".hashCode();
-//
-//            }
             tempAnims.get(animationId).fileHash = animationHash;
         }
 
@@ -318,7 +314,7 @@ public class YSMBinaryDeserializer implements AutoCloseable{
             for (int j = 0; j < subTextureSize; ++j) {
                 int specularType = reader.readVarInt();
                 String specialImageHash = reader.readString();
-                // 修復舊版丟棄子紋理Hash
+                // 回填子纹理 Hash
                 if (tex != null) {
                     for (RawYsmModel.RawTexture.SubTexture sub : tex.subTextures) {
                         if (sub.specularType == specularType) {

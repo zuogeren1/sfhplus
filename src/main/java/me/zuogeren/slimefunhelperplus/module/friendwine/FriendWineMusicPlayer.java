@@ -17,18 +17,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundSource;
 
 /**
- * 「朋友的酒」的背景乐播放器：直接读**音频文件**，不走声音事件 / sounds.json。
- *
- * <p>取值语义与 {@code SkyRender} 的背景图一致：默认是包内资源路径
- * （{@code slimefunhelperplus:music/friend_wine.ogg}），也可以写本地文件路径
- * （{@code D:/music/friend_wine.ogg}）——先按资源 id 找，找不到再按文件系统打开。
- *
- * <p>解码用原版自带的 {@link JOrbisAudioStream}（jorbis，纯 Java），解码出的 PCM 交给
- * {@link SourceDataLine} 播放：它不经过 {@code SoundEngine}，所以不需要注册声音事件，
- * 也不会因为 {@code SoundManager} 没加载好而静默失败。循环由本类自己重开文件实现。
- *
- * <p>音量跟随游戏的主音量（{@code SoundSource.MASTER}），因此玩家把主音量拖到 0 时
- * 这里也会静音；音乐音量条不影响它（避免"音乐条 0 → 完全没声音"这种坑）。
+ * 「朋友的酒」背景乐播放器：优先按资源 ID 读取 OGG，回退到本地文件系统路径。
+ * 使用原版 {@link JOrbisAudioStream} 解码 PCM 并通过 {@link SourceDataLine} 循环播放，
+ * 绕开 {@code SoundEngine} / 声音事件注册；音量仅跟随主音量（{@code SoundSource.MASTER}）。
  */
 public final class FriendWineMusicPlayer {
     private static final int CHUNK_BYTES = 8192;

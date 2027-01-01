@@ -22,28 +22,12 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 
 /**
- * Xaero 路径点流量的只读捕获器：验证「宿主的 StructureLabel / SearchLabel / FeatureLabel / EntityLog / Warps
- * 提交的点，能不能原样拿来做 conflux 的标记」。
+ * 通过反射替换 {@code XaeroHooks#minimap}，拦截宿主各模块（StructureLabel / SearchLabel /
+ * FeatureLabel / EntityLog / Warps）经 {@link IXWaypointFactory} 与 {@link IXWaypointAccess}
+ * 提交的路径点，为日志汇总、conflux 标记与路径点写入提供统一数据源，且无需修改宿主代码。
  *
- * <p><b>为什么是反射而不是 mixin</b>：这些模块都通过 {@link IXWaypointFactory} 出厂、
- * 经 {@link IXWaypointAccess} 挂到当前世界。只要把 {@code XaeroHooks#minimap} 换成一个
- * 「永远说自己启用、工厂返回我们自己的实现」的桩，宿主那一整套
- * {@code XaeroHelper.createWaypoint / submitWaypoint / updateWaypoint / removeWaypoint / removeSub}
- * 就会原封不动跑到我们这里 —— 宿主零改动，五类点源一次全覆盖。
- *
- * <p><b>只捕获、不渲染</b>：这一版只往日志里写数字与样本，用来回答三个问题：
- * 点有多少、长什么样（名字/坐标/颜色/是否临时）、什么时候被删。渲染是下一步的事，
- * 因为坐标尺度与颜色映射都还没实测过。
- *
- * <p><b>默认不动别人的数据</b>：捕获开关默认关，关掉即还原成原来的 hooks 实例；路径点模式只在
- * conflux 可用时才会装上它（那时点本来就该进 conflux）。开启期间 SFH 的临时点不再进 Xaero 的路径点集合
- * （被本探针接管），所以装 Xaero 的实例上会在日志里留一条 WARN —— 不改 Xaero 已有的任何路径点，
- * 关掉开关立刻恢复。
- *
- * <p><b>副作用（预期内）</b>：宿主 {@code XaeroHelper.onXaeroTempWaypointSync()} 会以为小地图在，
- * 于是「同步旅行目标」那条也会跑起来，把 {@code [SFH] Travel} 提交到这里。这不影响玩家看到的东西
- * （我们不渲染），但在统计里会多出一个 {@code XaeroHelper/Travel} 类别 —— 那正是它的用途：
- * 顺带确认这条链路也是通的。
+ * <p>停用时还原原 {@code XaeroHooks#minimap} 并清理宿主中属于本探针的绑定；开启期间若存在真 Xaero
+ * 小地图，临时路径点将由本探针接管并记录警告日志。
  */
 public final class WaypointCaptureProbe {
 
@@ -77,24 +61,20 @@ public final class WaypointCaptureProbe {
     private Object originalHooks;
 
     /**
-     * 把 {@code XaeroHooks#minimap} 换成捕获桩。
-     *
-     * <p>幂等：已经装上就直接返回。真 Xaero 小地图在场时照样接管 —— 捕获开关是验证期需要，
-     * 路径点模式（且 conflux 在场）则是「点本来就该改去 conflux」的正常路径；两种情况都会在日志里留
-     * WARN，因为代价是 SFH 的临时点不再进 Xaero。conflux 不在时上层不会调进来，避免白白接管。
-     * 失败只记一次，不按 tick 重试。
+     * 将 {@code XaeroHooks#minimap} 替换为捕获桩（幂等；反射失败时仅记录一次并停止重试）。
+     * 若真实 Xaero 小地图已启用，接管时记录警告日志。
      */
     public boolean install() {
         if (installed) {
             return true;
         }
         if (installFailed) {
-            // 每 tick 都会调到这里；失败一次就停手，否则反射被拒时日志会按 20 条/秒刷屏
+            // 失败一次后停止每 tick 重试，避免刷屏
             return false;
         }
         try {
             XaeroHooks hooks = XaeroHooks.getInstance();
-            // 必须在替换之前问：替换之后这个判断只会回答「我们自己在」
+            // 必须在替换前检查真实 Xaero 小地图是否已启用
             boolean realMinimap = hooks.isXaeroMiniMapEnable();
             Field field = XaeroHooks.class.getDeclaredField("minimap");
             field.setAccessible(true);
@@ -104,7 +84,6 @@ public final class WaypointCaptureProbe {
             this.originalHooks = original;
             this.installed = true;
             if (realMinimap) {
-                // 这是验证用的开关，默认关；打开时接管是有意的，但代价必须留在日志里
                 Debug.getLogger().warn("[ConfluxMapHelper] xaero waypoint probe took over a LIVE xaero minimap:"
                         + " while this flag is on, SFH's temporary waypoints go to the probe instead of xaero");
             }
@@ -117,9 +96,9 @@ public final class WaypointCaptureProbe {
         }
     }
 
-    /** 还原成装之前的 hooks 实例，并清空已捕获的点（避免关掉开关后还占着内存） */
+    /** 还原替换前的 hooks 实例并清空已捕获的点。 */
     public void uninstall() {
-        // 关掉开关视为「下次重试」，失败标记跟着开关走
+        // 关闭后重置失败标记，允许下次重新尝试安装
         installFailed = false;
         if (!installed) {
             return;
@@ -143,14 +122,9 @@ public final class WaypointCaptureProbe {
     }
 
     /**
-     * 把宿主 {@code XaeroHelper#submittedWaypoints} 里<b>属于本探针</b>的绑定摘掉。
-     *
-     * <p>不做这一步会崩：宿主每次 tick 都会 {@code syncWaypointAccess()}，一旦工厂换回真 Xaero，
-     * 它会把 {@code submittedWaypoints} 里的对象<b>原样</b> attach 回真集合，而
-     * {@code XaeroWaypointSetImpl} 的每个方法都走 {@code WaypointWrapper.unwrap(...)} 的强制转换 ——
-     * 我们那种「不是 WaypointWrapper」的对象进去就是 ClassCastException。
-     *
-     * <p>只摘自己造的：探针装上之前就存在的真 WaypointWrapper 必须留着，它们换回去之后还要继续用。
+     * 移除宿主 {@code XaeroHelper#submittedWaypoints}、{@code travelPoint} 与 {@code access} 中属于
+     * 本探针的对象，保留原有真 Xaero 绑定，避免还原后 {@code WaypointWrapper.unwrap} 抛出
+     * {@code ClassCastException}。
      */
     private void purgeHostBindings() {
         try {
@@ -189,12 +163,7 @@ public final class WaypointCaptureProbe {
         }
     }
 
-    /**
-     * 给渲染侧的一次性快照。
-     *
-     * <p>交出去的是「已经脱下 {@code IXWaypoint}」的值对象：conflux 的取样在自己节奏上跑，
-     * 不能让它拿着内部对象去做类型判断，也不该让它看见宿主接口。
-     */
+    /** 返回当前存活捕获点的不可变值快照，隔离宿主 {@link IXWaypoint} 接口与渲染侧。 */
     public List<CapturedPoint> capture() {
         synchronized (lock) {
             List<CapturedPoint> points = new ArrayList<>(order.size());
@@ -230,12 +199,7 @@ public final class WaypointCaptureProbe {
             boolean preScaled,
             double coordinateScale) {}
 
-    /**
-     * 每个客户端 tick 调一次。
-     *
-     * @param verbose 是否按节奏打汇总。控制台探针与「真正渲染」共用这套捕获，
-     *                渲染时不需要那六行样本，日志交给 {@code verbose} 决定
-     */
+    /** 每客户端 tick 调用；{@code verbose} 为 {@code true} 时按 {@value #LOG_INTERVAL_TICKS} tick 输出汇总日志。 */
     public void tick(boolean verbose) {
         if (!installed) {
             return;
@@ -280,15 +244,7 @@ public final class WaypointCaptureProbe {
         }
     }
 
-    /**
-     * 宿主侧状态，用来一眼判断链路断在哪一环。
-     *
-     * <p>{@code accessAttached=false}：宿主 {@code submitWaypoint} 只会往它自己的列表里塞，
-     * 永远到不了 {@link ProbeAccess}，此时 {@code hostBindings} 会涨而 {@code live} 不动。
-     *
-     * <p>{@code modules} 里 {@code absent} = 模块还没被创建（宿主按需建组），
-     * {@code false} = 模块存在但开关没开 —— 这两种情况下 {@code created=0} 是预期结果，不是接错了。
-     */
+    /** 采集宿主 {@code XaeroHelper} 与各点源模块的绑定及启用状态，用于汇总日志排查。 */
     private String hostState() {
         boolean helperPresent = false;
         boolean accessAttached = false;
@@ -363,14 +319,8 @@ public final class WaypointCaptureProbe {
     }
 
     /**
-     * 按名字前缀推断来源模块。
-     *
-     * <p>为什么靠名字而不是 owner：{@code IXWaypointAccess#add} 拿不到 owner ——
-     * owner 只存在于宿主的 {@code submittedWaypoints} 私有列表里，而本路径刻意不 mixin 宿主。
-     * 各模块的命名恰好互不重叠（{@code $} 前缀 / {@code [SFH] ...} / {@code Label:} / 结构名 / {@code Dungeon}），
-     * 所以这条推断在验证阶段足够准；等真渲染时再换成宿主侧的显式归属。
-     *
-     * <p>未知前缀统一记 {@code other}：出现了就说明有我们没预料到的点源，值得单独看一眼。
+     * 根据名称前缀推断点来源模块（{@link IXWaypointAccess#add} 不携带 owner 信息，故按命名约定分类；
+     * 未匹配前缀归为 {@code other}）。
      */
     static String classify(String name) {
         if (name == null) {
@@ -416,13 +366,8 @@ public final class WaypointCaptureProbe {
     }
 
     /**
-     * 这个来源提交前是否乘过 {@code coordinateScale}。
-     *
-     * <p>依据是各模块的现有写法：StructureLabel（{@code createWaypointSpec}）、SearchLabel
-     * （{@code createWaypoint}）、Warps（{@code addCurrentWaypoint}）都乘了
-     * {@code dimensionType().coordinateScale()}；EntityLog、XaeroHelper 的旅行点，
-     * 以及 FeatureLabel（{@code createWaypointSpec}，直接写方块坐标）都没有乘。
-     * 未知来源按「没乘」处理 —— 除错一次会同时错掉位置和后续的跨维度换算，宁可不除。
+     * 判断该来源提交坐标前是否已乘以 {@code dimensionType().coordinateScale()}。
+     * StructureLabel / SearchLabel / Warps 已预乘，EntityLog / FeatureLabel / Travel 及未知来源未预乘。
      */
     static boolean isPreScaled(String name) {
         String kind = classify(name);
@@ -523,12 +468,7 @@ public final class WaypointCaptureProbe {
         }
     }
 
-    /**
-     * 世界的路径点集合：宿主的 add / remove / update / requestRefresh 全部落在这里。
-     *
-     * <p>语义上它只是「一个会记账的列表」——不写任何文件、不进 conflux 的数据结构，
-     * 所以开关关掉就彻底消失，和 Xaero 的临时点一样不污染存档。
-     */
+    /** 内存态 {@link IXWaypointAccess} 实现，接收宿主对路径点的增删改与刷新通知。 */
     final class ProbeAccess implements IXWaypointAccess {
         final ProbeFactory factory = new ProbeFactory();
 
@@ -683,32 +623,13 @@ public final class WaypointCaptureProbe {
         }
     }
 
-    /** 宿主这边只读写不生成产物的临时点；字段就是 {@code IXWaypoint} 的全套形态 */
+    /** 内存态 {@link IXWaypoint} 实现。 */
     static final class ProbeWaypoint implements IXWaypoint {
-        /**
-         * 建点那一刻的维度。
-         *
-         * <p>宿主接口不发维度参数（Xaero 的路径点本身就属于「当前世界」），但 conflux 的标记是
-         * 带 {@code dimensionId} 的扁平列表，所以只能在这里按创建时机记下来；
-         * 跨维度残留由宿主自己的世界切换清理负责。
-         */
+        /** 创建时刻所在维度（{@link IXWaypoint} 不携带维度信息，需在创建时记录以供 conflux 过滤） */
         private final ResourceKey<Level> dimension;
-        /**
-         * 进程内唯一且终生不变的序号，用来做 conflux 标记的 {@code id}。
-         *
-         * <p>conflux 只要求 id 非空白，同维度同 id 会派生出同一个 UUID，但它<b>不去重</b>
-         * （两个点都画）；反过来同一个点每次取样必须给同一个 id。用自增序号两条都满足，
-         * 也不依赖名字/坐标的哈希（那两样都会在 {@code updateWaypoint} 里变）。
-         */
+        /** 进程内单调自增的稳定标识，用作 conflux 标记 id（不受后续改名或移动影响） */
         private final long uid;
-        /**
-         * 这个点在提交前有没有被宿主乘过 {@link #coordinateScale}。
-         *
-         * <p>宿主各来源口径不统一：StructureLabel / SearchLabel / Warps 会乘
-         * {@code dimensionType().coordinateScale()}（沿用 Xaero 的「主世界尺度」写法），
-         * EntityLog 与 XaeroHelper 的旅行点则是原始坐标。conflux 要的是**该维度的原始坐标**，
-         * 所以只有乘过的那批要在渲染前除回去 —— 判断在建点时就做掉，别等到渲染时猜。
-         */
+        /** 提交前是否已被宿主乘以 {@link #coordinateScale}，创建时判定以便渲染侧按需还原 */
         private final boolean preScaled;
         /** 建点时的 {@code coordinateScale}（主世界/末地 1.0，下界 8.0） */
         private final double coordinateScale;
@@ -837,7 +758,7 @@ public final class WaypointCaptureProbe {
             return dimension;
         }
 
-        /** 见字段注释：conflux 标记的 {@code id} 用它 */
+        /** 返回稳定标识（用作 conflux 标记 id）。 */
         long uid() {
             return uid;
         }

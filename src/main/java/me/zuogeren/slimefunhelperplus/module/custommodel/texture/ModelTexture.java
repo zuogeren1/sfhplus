@@ -19,10 +19,8 @@ import rip.ysm.imagestream.avif.AvifDecoder;
 import rip.ysm.imagestream.webp.WebpDecoder;
 
 /**
- * 把 YSM 模型里内嵌的贴图字节注册成游戏纹理。
- *
- * <p>{@link NativeImage} 只认 PNG/JPEG/BMP；WebP/AVIF 没有现成解码器（支持它们要引入第三方依赖），
- * 所以解不出来的贴图一律退回占位图 —— 贴图缺失不该让整个模型连几何都建不出来。
+ * 把 YSM 模型内嵌贴图字节注册为游戏纹理：裸 RGBA 与 PNG/JPEG/BMP 走 {@link NativeImage}，
+ * WebP/AVIF 走 ImageStream；解码失败时退回占位图以免阻断几何构建。
  */
 public final class ModelTexture {
 
@@ -31,13 +29,7 @@ public final class ModelTexture {
     /** 后台线程解好的贴图：像素已就绪，只差在渲染线程建 GPU 纹理。 */
     public record Prepared(String key, NativeImage image) {}
 
-    /**
-     * 卡片预览的模型贴图单独缓存。
-     *
-     * <p>不跟世界模型的 {@link #CACHE} 混：换模型会 {@link #releaseAll()} 掉世界那张，
-     * 卡片若共用同一份，每次切模型都得把一页十张重新解码上传 —— 那正是开页卡顿的来源。
-     * 卡片贴图只在选择页关闭时由 {@link #releaseCards()} 统一释放。
-     */
+    /** 卡片预览专用贴图缓存：与 {@link #CACHE} 隔离，避免换模型 {@link #releaseAll()} 时失效；关闭选择页时由 {@link #releaseCards()} 释放。 */
     private static final Map<String, Identifier> CARD_CACHE = new ConcurrentHashMap<>();
 
     /** 卡片贴图的 Identifier 前缀：与世界模型的 {@code custommodel/} 分开，两者才不会互相覆盖。 */
@@ -101,12 +93,7 @@ public final class ModelTexture {
         return key;
     }
 
-    /**
-     * 后台线程预解码：只解像素，不碰 GPU。
-     *
-     * <p>解码是纯 CPU 活（{@link NativeImage} 只是堆上的像素缓冲），可以离开渲染线程；
-     * 建 {@link DynamicTexture} 才需要 GL。选择页一屏十张，把解码摊到后台能省掉开页那一下的卡顿。
-     */
+    /** 后台线程纯 CPU 预解码为 {@link NativeImage}，留到渲染线程再上传 GPU 纹理。 */
     public static Prepared prepare(RawYsmModel.RawTexture texture) {
         if (texture == null) {
             return null;
@@ -116,11 +103,7 @@ public final class ModelTexture {
         return image == null ? null : new Prepared(key, image);
     }
 
-    /**
-     * 渲染线程：把预解码的像素上传成 GPU 纹理。
-     *
-     * <p>同一个 key 已经注册过时直接复用并释放这份像素 —— 卡片之间常共用同一张贴图。
-     */
+    /** 渲染线程上传预解码像素到卡片缓存；同 key 已存在时复用并关闭多余的 {@link NativeImage}。 */
     public static Identifier registerPrepared(Prepared prepared) {
         if (prepared == null || prepared.image() == null) {
             return null;
@@ -157,15 +140,7 @@ public final class ModelTexture {
         }
     }
 
-    /**
-     * 释放所有已注册的模型贴图。
-     *
-     * <p>{@link DynamicTexture} 持有 GPU 贴图，{@link Identifier} 被丢弃不会让
-     * {@code TextureManager} 回收它 —— 换模型时必须显式释放，否则每换一次模型就多占一张显存。
-     * 占位图是跨模型共享的常量，不随模型释放。
-     *
-     * <p>必须在渲染线程调用。
-     */
+    /** 在渲染线程释放全部已注册模型贴图（不含跨模型复用的占位图），避免换模型时显存泄漏。 */
     public static void releaseAll() {
         // 先拷一份 key：release 会从 CACHE 里删，边遍历边删会漏掉一部分贴图
         for (String key : new java.util.ArrayList<>(CACHE.keySet())) {
@@ -189,20 +164,13 @@ public final class ModelTexture {
         }
     }
 
-    /**
-     * 把模型内嵌的 GUI 底图/前景图注册成纹理。
-     *
-     * <p>与模型贴图分开缓存：底图是卡片装饰，换模型时不该跟着 {@link #releaseAll()} 一起释放
-     * （卡片翻页会反复用到同一批底图）。key 用「角色 + 名字」区分，避免底图与前景图撞车。
-     */
+    /** 注册模型内嵌的 GUI 底图/前景图；独立于 {@link #CACHE}，不随换模型释放，key 含 role 避免撞车。 */
     public static Identifier registerGuiImage(RawYsmModel.RawImage image, String role) {
         if (image == null || image.data == null || image.data.length == 0) {
             return null;
         }
         String key = "gui-" + role + "-" + (image.name == null ? "" : image.name)
                 + "-" + Integer.toHexString(Arrays.hashCode(image.data));
-        // 单独一张表：底图是卡片装饰，换模型时不该跟着 releaseAll 一起释放
-        // （翻页会反复用到同一批底图，释放了就得重新解码）。
         return GUI_CACHE.computeIfAbsent(key, ignored -> {
             NativeImage decoded = decodeImageBytes(image.data, image.width, image.height, image.format, key);
             return decoded == null ? null : registerImage(decoded, key);
@@ -233,11 +201,7 @@ public final class ModelTexture {
     }
 
     /**
-     * 注册一张纹理，{@code pathPrefix} 决定它在 {@code TextureManager} 里的位置。
-     *
-     * <p>卡片与世界模型必须用不同的前缀：同一个模型文件算出的 key 相同，共用 Identifier 时
-     * 后注册的会覆盖先注册的，而 {@link #releaseAll()} 又会把那个 Identifier 整个删掉 ——
-     * 卡片手里的引用随之失效，画出来就是紫黑棋盘格。
+     * 按 {@code pathPrefix} 注册纹理；卡片与世界模型使用不同前缀，防止同 key 相互覆盖或被 {@link #releaseAll()} 误删。
      */
     private static Identifier registerImage(NativeImage image, String key, String pathPrefix) {
         try {
@@ -263,18 +227,7 @@ public final class ModelTexture {
         }
     }
 
-    /**
-     * YSM 二进制里的贴图有两种存法：{@code imageFormat == -1} 是裸 RGBA 像素，
-     * 其余是编码字节（PNG/JPEG/BMP 由 {@link NativeImage#read(byte[])} 按文件头认）。
-     *
-     * <p>解不出来时返回占位图而不是 null：调用方拿到 null 会连几何一起放弃。
-     */
-    /**
-     * 解一张裸字节图（{@link RawYsmModel.RawImage} 用）。
-     *
-     * <p>与 {@link #decode} 同一套判定：{@code format == -1} 是裸 RGBA，其余按文件头认。
-     * 解不出来返回 {@code null}（底图缺失只是少一层装饰，不该用占位图糊上去）。
-     */
+    /** 解码 {@link RawYsmModel.RawImage}（{@code format == -1} 为裸 RGBA，其余按文件头识别）；失败返回 {@code null}。 */
     private static NativeImage decodeImageBytes(byte[] data, int width, int height, int format, String key) {
         if (data == null || data.length == 0) {
             return null;
@@ -305,6 +258,7 @@ public final class ModelTexture {
         }
     }
 
+    /** 解码模型贴图（{@code imageFormat == -1} 为裸 RGBA，其余按文件头分流）；失败回退占位图以保几何可渲染。 */
     private static NativeImage decode(RawYsmModel.RawTexture texture, String key) {
         if (texture.data == null || texture.data.length == 0) {
             CustomModelModule.logDebug("[SFH+] 贴图格式不支持，已用占位: format=" + texture.imageFormat
@@ -342,12 +296,7 @@ public final class ModelTexture {
         return placeholderImage();
     }
 
-    /**
-     * WebP/AVIF 解码：{@link NativeImage} 只认 PNG/JPEG/BMP，这两种要靠 ImageStream。
-     *
-     * <p>解码器返回 {@link BufferedImage}，这里逐像素搬进 {@link NativeImage}。
-     * 解不出来返回 {@code null}，由调用方退回占位图 —— 贴图缺失不该让整个模型建不出来。
-     */
+    /** 通过 ImageStream 解码 WebP/AVIF 并转入 {@link NativeImage}；失败返回 {@code null}。 */
     private static NativeImage decodeWithImageStream(byte[] data, String magic) {
         try {
             BufferedImage image = "webp".equals(magic)

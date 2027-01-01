@@ -10,15 +10,8 @@ import me.zuogeren.slimefunhelperplus.module.custommodel.format.ysm.RawYsmModel;
 import me.zuogeren.slimefunhelperplus.module.custommodel.format.ysm.YsmAnimationParsing;
 
 /**
- * 内置默认模型的动画表：自定义模型缺失某个片段时，由 {@code ModelRuntime#clip(String)} 退回这里。
- *
- * <p>取材是 YSM 自带 default 模型的 {@code main} + {@code arm} 两份 Bedrock 动画 JSON
- * （{@code assets/slimefunhelperplus/custommodel/default/}）—— YSM 的约定就是「模型没有动画文件，
- * 或只缺一部分动画时，用默认模型的同名动画补齐」。两份文件合成一个命名空间，
- * 后加载的覆盖先加载的，与 YSM 把 main/arm 塞进同一个命名空间的做法一致。
- *
- * <p>只读、只加载一次：模型重载会重建 {@link ModelRuntime}，但这份表是纯数据，没必要跟着重解析。
- * 读不到资源不算错误 —— 没有兜底也只是回到「模型自己有什么播什么」。
+ * 内置默认模型动画表（{@code main} 与 {@code arm} JSON 合并，后者覆盖前者）。
+ * 自定义模型缺失片段时由 {@code ModelRuntime#clip(String)} 回退至此；仅加载一次，资源缺失时返回空表。
  */
 final class DefaultAnimations {
 
@@ -53,7 +46,6 @@ final class DefaultAnimations {
             }
         }
         cache = Collections.unmodifiableMap(loaded);
-        // 一次性：实机只靠这一行确认兜底表到底有没有进包
         CustomModelModule.logDebug("[SFH+] defaultClips=" + cache.size() + " files=" + parsed);
         return cache;
     }

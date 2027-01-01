@@ -17,18 +17,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 第一人称手臂：模型自带 {@code mainEntity.armModel} 时用它替换原版皮肤手臂。
- *
- * <p>拦的是 {@code AvatarRenderer#renderRightHand/renderLeftHand} —— 26.2 的第一人称手臂与手持地图
- * 都走这两个方法；26.3 删掉了 {@code ItemInHandRenderer}，但这两个方法两个版本都在，签名一致。
- *
- * <p>这一层拿到的 {@code SubmitNodeCollector} 就是手部 pass 自己的收集器
- * （{@code GameRenderer#renderItemInHand} 里 flush），所以 {@code submitCustomGeometry} 在上面有效；
- * 原版自己的手持地图纸底也是这么画的。**渲染类型必须用 translucent** —— 手部 pass 只收进 translucent 分组，
- * {@code entityCutout} 提交上去会静默不画。
- *
- * <p>手上没有物品时原版才走这两个方法（有物品走的是「物品 + 手臂」那条），所以双手持物时这里是原版物品，
- * 模型手臂不参与。
+ * 第一人称空手手臂：模型自带 {@code mainEntity.armModel} 时拦截 {@code AvatarRenderer} 的左右手提交并替换为模型手臂。
+ * 手部 pass 仅收集 translucent 批次（{@code entityCutout} 会被静默丢弃），故必须使用 {@code entityTranslucent}；
+ * 手持有物品时走物品分支，不经过此处。
  */
 @Mixin(value = AvatarRenderer.class, priority = 900)
 public abstract class FirstPersonArmMixin {
@@ -77,8 +68,7 @@ public abstract class FirstPersonArmMixin {
         LocalPlayer player = Minecraft.getInstance().player;
         float ageSeconds = player == null ? 0.0F : player.tickCount / 20.0F;
         poseStack.pushPose();
-        // 手臂几何按 YSM 的模型空间烘出来（Y 向上、脚在原点），先平移到肩高再镜像到原版手臂的模型空间；
-        // 这两步与 SPM 的 HandItemRenderer 一致，实机确认位置正确。
+        // 手臂几何按 YSM 模型空间（Y 向上、脚在原点）烘焙，先平移到肩高再镜像到原版手臂空间
         poseStack.translate(offsetX, 1.8F, 0.0F);
         poseStack.scale(-1.0F, -1.0F, 1.0F);
         collector.submitCustomGeometry(poseStack, RenderTypes.entityTranslucent(arm.texture()),

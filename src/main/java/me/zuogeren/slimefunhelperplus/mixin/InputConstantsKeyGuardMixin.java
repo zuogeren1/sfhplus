@@ -12,13 +12,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import org.spongepowered.asm.mixin.Mixin;
 
 /**
- * 兜底拦截 26.3（SDL）下传入 {@code InputConstants#isKeyDown(int)} 的越界键码（如 {@code -1}）。
- *
- * <p>26.3 将未绑定键 {@code InputConstants.UNKNOWN} 从 GLFW 时代的 {@code -1} 改成了 {@code 0}，
- * {@code KeyMapping#shouldSetOnIngameFocus()} 只跳过 {@code 0}；若有模组仍用 {@code -1}（或旧键码）
- * 注册按键，{@code MouseHandler#grabMouse()} 调 {@code KeyMapping.setAll()} 时会在
- * {@code SDLKeyboard.SDL_GetKeyboardState().get(key)} 抛出 {@code IndexOutOfBoundsException}，
- * 导致鼠标无法捕获甚至直接崩溃。
+ * 兜底拦截 26.3+（SDL）下传入 {@code InputConstants#isKeyDown(int)} 的越界键码（如 {@code -1}）。
+ * SDL 下 {@code InputConstants.UNKNOWN} 为 {@code 0}，{@code KeyMapping#shouldSetOnIngameFocus()} 仅跳过 {@code 0}，
+ * 传入负键码或越界键码会导致 {@code SDLKeyboard.SDL_GetKeyboardState().get(key)} 抛出 {@code IndexOutOfBoundsException}。
  */
 @Mixin(InputConstants.class)
 public abstract class InputConstantsKeyGuardMixin {

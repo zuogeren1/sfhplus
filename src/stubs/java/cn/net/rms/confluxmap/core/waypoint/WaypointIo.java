@@ -4,11 +4,7 @@ import java.nio.file.Path;
 import org.apache.logging.log4j.Logger;
 
 /**
- * conflux 的路径点落盘入口（编译期桩，不参与打包）。
- *
- * <p>0.1.16 反编译：`public static void save(Path, WaypointStore.State, Logger)`，普通保存与
- * 退出时的 `saveOutgoingSnapshot` 都走它；另一个 `save(Path, List<Waypoint>, Logger)` 重载
- * 只是包一层 State。签名逐字来自 javap。
+ * conflux-map 路径点落盘工具类（编译期桩，不参与打包；0.1.16+）。
  */
 public final class WaypointIo {
 

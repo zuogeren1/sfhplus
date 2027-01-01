@@ -5,14 +5,9 @@ import java.util.Map;
 import me.zuogeren.slimefunhelperplus.module.custommodel.format.ysm.RawYsmModel;
 
 /**
- * 一个模型实例的音效游标表：层 + 片段名 → {@link ModelSoundCursor}。
- *
- * <p>键与 {@code ModelRuntime} 的 timeline 游标一致（{@code CursorKey(layer, clipName)}）：
- * 同一个片段可能同时被主层和控制器层播放，各层的时间基准不同，共用一条游标会让其中一层
- * 永远不触发音效。
- *
- * <p>本类只提供「按层推进」的入口，不持有任何渲染状态 —— 由 {@code ModelRuntime} 在它推进
- * timeline 的同一处调用，保证音效与动画用同一个片段内时间。
+ * 模型实例的音效游标表：{@code (layer, clipName) -> ModelSoundCursor}。
+ * 与 {@code ModelRuntime} 的 timeline 游标同键（同片段可在不同层以独立时间轴播放），
+ * 由 {@code ModelRuntime} 与 {@code runTimeline} 同步推进以保证音画对齐。
  */
 public final class ModelSoundCursorTable {
 
@@ -27,12 +22,7 @@ public final class ModelSoundCursorTable {
         this.sink = sound == null ? null : effectName -> sound.play(effectName, 1.0F);
     }
 
-    /**
-     * {@code sound} 为 null（没有模型可挂）时返回 null；否则一律建表。
-     *
-     * <p>不能按「有没有自带 ogg」来判空：音效关键帧里还有 {@code minecraft:} 开头的原版事件，
-     * 没有 ogg 的模型同样要靠这张表把它们放出去。
-     */
+    /** {@code sound == null} 时返回 null；无自带 ogg 的模型仍需建表以触发 {@code minecraft:} 原版事件。 */
     public static ModelSoundCursorTable build(ModelSound sound) {
         return sound == null ? null : new ModelSoundCursorTable(sound);
     }
@@ -41,12 +31,7 @@ public final class ModelSoundCursorTable {
         return sound;
     }
 
-    /**
-     * 把 {@code clip} 在 {@code layer} 这一层的音效推进到片段内时间 {@code time}。
-     *
-     * <p>{@code time} 必须与 {@code ModelRuntime#runTimeline} 收到的那个值相同 —— 两者用同一份
-     * 片段内时间，音效才会和动作对齐。
-     */
+    /** 推进 {@code layer} 上 {@code clip} 的音效到 {@code time}（须与 {@code ModelRuntime#runTimeline} 同时间基准）。 */
     public void advance(String layer, RawYsmModel.RawAnimation clip, float time) {
         if (sound == null || !sound.isActive() || clip == null) {
             return;

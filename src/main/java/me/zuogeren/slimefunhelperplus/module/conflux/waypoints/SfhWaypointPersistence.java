@@ -7,23 +7,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 保存期过滤：把 {@value ConfluxWaypointManager#GROUP} 组从**落盘快照**里摘掉。
- *
- * <p>语义上等价于 Xaero 的 `if (!w.isTemporary())`：内存里照常有这些点（列表、绘制、传送都正常），
- * 只是文件里一条都不写。下一次进世界从磁盘重建，它们自然不存在 —— 于是「临时」不再依赖清理，
- * 也就没有崩溃残留窗口。
- *
- * <p>只碰快照，不碰 store 本体：{@link WaypointStore.State} 是保存那一刻的拷贝。
+ * 路径点落盘过滤与内容指纹工具：在保存期从不可变 {@link WaypointStore.State} 快照中剔除
+ * {@value ConfluxWaypointManager#GROUP} 组，不修改内存中的路径点存储。
  */
 public final class SfhWaypointPersistence {
 
-    /**
-     * 是否真的摘掉 SFH 组。
-     *
-     * <p>由 {@code ConfluxMapHelper} 每个 tick 按「路径点模式 && 临时」同步过来：临时关掉时
-     * 这些点应当像普通路径点一样落盘，过滤必须让路，否则「关闭后一直保留」的说明就成了谎话。
-     * 默认 {@code false}：插件还没表态之前不要动别人的存档。
-     */
+    /** 是否在保存期过滤 {@code SFH} 组（仅在路径点模式且开启临时选项时启用）。 */
     private static volatile boolean filtering;
 
     private SfhWaypointPersistence() {}
@@ -62,13 +51,7 @@ public final class SfhWaypointPersistence {
         return new WaypointStore.State(keptSets, kept, state.persistenceWritable());
     }
 
-    /**
-     * 过滤后内容的指纹，用来跳过「只有 SFH 变了」的写盘。
-     *
-     * <p>看到 64 位 FNV-1a 而不是 {@code hashCode()}：后者 32 位，路径点多的时候撞一次
-     * 就是「该写的没写」。碰撞概率在这里可以接受（同一次会话内内容往返变化撞上的机会极低），
-     * 但没必要省这点。</br>
-     */
+    /** 计算过滤后快照的 64 位 FNV-1a 内容指纹，用于跳过仅 {@code SFH} 组变化引发的冗余写盘。 */
     public static long fingerprint(WaypointStore.State state) {
         WaypointStore.State filtered = filter(state);
         if (filtered == null) {

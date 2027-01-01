@@ -72,16 +72,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
 
 /**
- * 「全配置」页：把宿主每一份配置文件的可见设置摊成一张总表。
- *
- * <p>数据不是 {@code WrapperConfigRef}（那是模块的视角），而是 {@link Config#getVisiblePaths()}：
- * 一条可见路径就一定能通过 {@link Config#get(String...)} 解析回 {@link Ref}，
- * 和宿主 {@code ConfigMultiLevelList} 走的是同一条解析路。
- * 解析不出来的路径仍要列出来，只是画成只读行——总表的价值一半在"这里有什么"，不是"这里能改什么"。
- *
- * <p>可写的有四类：开关翻转、数值就地输入（± 只是步进）、枚举下拉、文本就地编辑；右键恢复默认。
- * 都走 {@link Ref} 自己的写入口，所以校验器、更新监听、脏标记全部沿用宿主那一套，
- * 不在这里复制一份配置语义。
+ * 「全配置」页：按 {@link Config#getVisiblePaths()} 展示宿主各配置文件的可见条目，
+ * 解析不出 {@link Ref} 的路径以只读行展示，保持全量清单完整。
+ * 所有可写控件均经由 {@link Ref} 写回，沿用宿主校验器、更新监听与脏标记。
  */
 public class ConfigPage extends GenericScreen {
     private static final int BAR_H = 22;
@@ -382,11 +375,8 @@ public class ConfigPage extends GenericScreen {
     }
 
     /**
-     * 搜索后的清单：路径按原样匹配，中文名交给宿主的 {@code FilterService#nameMatch}，
-     * 所以能用全拼与首字母搜（「pengyou」也能命中「朋友的酒」）。
-     *
-     * <p>结果按「配置文件 + 搜索词」缓存：拼音转换不便宜，全配置页有近千条，
-     * 每帧重算会把界面拖慢，只有换了配置文件或搜索词才重算。
+     * 按配置文件与搜索词过滤并缓存设置清单（中文名经 {@code FilterService#nameMatch} 支持拼音检索），
+     * 仅在切换配置文件或搜索词变化时重算。
      */
     private List<Item> shown() {
         List<Item> items = all();

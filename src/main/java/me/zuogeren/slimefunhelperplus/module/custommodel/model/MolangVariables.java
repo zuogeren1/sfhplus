@@ -29,16 +29,9 @@ import net.minecraft.world.level.LightLayer;
 import org.lwjgl.stb.STBPerlin;
 
 /**
- * YSM 的 ysm.* / query.* 查询量。
- *
- * <p>名字与语义对齐 SPM 的 YSMBinding / QueryBinding（MIT，同版本目标）；那两张表本身是 YSM 官方行为的
- * 忠实移植，比从 wiki 反推可靠。取值靠每帧绑定的上下文（{@link #bind}）。
- *
- * <p>没有实现的量返回 NaN：未知量按 NaN 走比较为假、通道落中性值，不会把条件误判成真。
- * {@code v.*} 局部变量是例外 —— 官方资源把它当加数到处用（{@code +v.hv}），NaN 会毒掉整条表达式，
- * 所以按 Molang 语义把未赋值的读成 0；写入侧是 {@link MolangExpression#statements} 的时间轴语句，
- * 变量表按模型实例绑定（{@link #bind}）。武器的动作子状态来自 SPM 的 WeaponActionBridge 子系统，
- * 尚未移植，保持 NaN。
+ * YSM 的 {@code ysm.*} / {@code query.*} 查询量与模型实例局部变量表，通过每帧 {@link #bind} 获取上下文。
+ * 未实现查询量返回 {@code NaN}（条件判假、通道走中性值）；{@code v.*} / {@code t.*} 局部变量未赋值时按
+ * Molang 语义读作 0，写入侧为 {@link MolangExpression#statements} 时间轴语句。
  */
 public final class MolangVariables {
 
@@ -48,20 +41,9 @@ public final class MolangVariables {
     private static long lastYawTick = Long.MIN_VALUE;
     private static float lastYaw;
     private static float lastYawSpeed;
-    /**
-     * 时间轴语句写入的 {@code v.*} 变量表；每个模型实例一份，渲染前绑定。
-     *
-     * <p>{@code t.*} / {@code temp.*} 也存在这张表里（键带 {@code t.} 前缀，与 {@code v.*} 的键不重叠）：
-     * SPM 的 temp 表挂在模型实例的 VariableStorage 上（{@code TempVariableRegistry}），与 {@code v.*}
-     * 同生命周期 —— 换模型实例即清空、同一实例内跨帧保留，共用一张表正好是这个语义。
-     */
+    /** 模型实例共享的 {@code v.*} / {@code t.*} 变量表（{@code temp.*} 归一至 {@code t.}），渲染前绑定。 */
     private static volatile Map<String, Float> variables;
-    /**
-     * 当前正在出图的模型实例：{@code ysm.bone_rot} 这类骨骼查询量要问它要姿态。
-     *
-     * <p>与 {@link #variables} 同时绑定、同生命周期 —— 骨骼姿态属于模型实例，不属于实体。
-     * {@code null} 表示不在渲染上下文里，骨骼查询一律按「找不到骨骼」返回 0。
-     */
+    /** 当前出图的模型实例，供 {@code ysm.bone_*} 查询骨骼姿态；未绑定时返回 0。 */
     private static volatile ModelRuntime runtime;
     /**
      * 主体态名字（YSM {@code ControlReadBuiltins#selectedControl} 的那串判定），给 {@code ctrl.idle}
@@ -91,12 +73,7 @@ public final class MolangVariables {
         player = localPlayer;
     }
 
-    /**
-     * 绑定本帧出图的模型实例，供 {@code ysm.bone_rot} / {@code bone_pivot_abs} / {@code bone_scale} 查姿态。
-     *
-     * <p>与 {@link #bind} 分开：骨骼查询只在模型出图时有意义，而 {@code bind} 也被不涉及骨骼的
-     * 上下文（第一人称手臂、纸娃娃）调用。不绑定即按「找不到骨骼」返回 0。
-     */
+    /** 绑定当前模型实例供 {@code ysm.bone_*} 查询（与 {@link #bind} 分离，便于无骨骼上下文独立调用）。 */
     public static void bindRuntime(ModelRuntime model) {
         runtime = model;
     }
@@ -106,12 +83,7 @@ public final class MolangVariables {
         control = name == null ? "" : name;
     }
 
-    /**
-     * 控制器求值前绑定「本状态里的动画是不是都播完了」，供 {@code query.all_animations_finished} 读。
-     *
-     * <p>YSM 的语义（{@code BedrockAnimationController#updateState}）：状态里没有生效动画时 all/any 都为真，
-     * 否则 all 要求每条都播完、any 只要有一条播完。
-     */
+    /** 绑定状态动画完成度供 {@code query.all_animations_finished}/{@code any_animation_finished} 读取。 */
     public static void bindControllerState(boolean allFinished, boolean anyFinished) {
         controllerAllFinished = allFinished ? 1.0F : 0.0F;
         controllerAnyFinished = anyFinished ? 1.0F : 0.0F;
@@ -129,12 +101,8 @@ public final class MolangVariables {
     public static final int CHECK_USE = 2;
 
     /**
-     * YSM {@code ControlBuiltins#itemCheck} 的移植：先按操作类型卡「正在挥 / 正在用」，再按
-     * {@code empty} / {@code $id} / {@code #tag} / {@code :分类} 匹配手持物。
-     *
-     * <p>与 {@link ItemClassifier} 的差别是语义：那里给的是「按优先级排好的候选后缀」，这里问的是
-     * 「这个选择器命中吗」，所以用单值分类而不是候选表。{@code :} 同时认内部分类与使用动画名
-     * （YSM 的原式就是两者取或）。
+     * {@code ctrl.hold/swing/use} 物品匹配：先校验操作状态，再按 {@code empty}/{@code $id}/{@code #tag}/
+     * {@code :内部分类或使用动画名} 匹配槽位物品。
      */
     public static float itemCheck(String slotName, String filter, int operation) {
         LocalPlayer p = player;
@@ -228,13 +196,7 @@ public final class MolangVariables {
         return all ? 1.0F : 0.0F;
     }
 
-    /**
-     * {@code query.is_item_name_any(slot, name...)}：槽位里的物品 id 命中任一名字即真
-     * （SPM {@code IsItemNameAny:17-37}、YSM {@code ControlBuiltins:116-136}）。
-     *
-     * <p>空槽返回假；名字解析不出来返回 NaN 而不是「不匹配」—— 写错 id 的模型该整条失效，
-     * 静默判假会让作者以为条件写对了。
-     */
+    /** {@code query.is_item_name_any(slot, name...)}：空槽判假，非法物品 ID 返回 {@code NaN}。 */
     public static float isItemNameAny(String slotName, List<String> names) {
         LocalPlayer p = player;
         if (p == null || names == null || names.isEmpty()) {
@@ -264,12 +226,7 @@ public final class MolangVariables {
         return 0.0F;
     }
 
-    /**
-     * {@code ysm.effect_level(id...)}：这些状态效果各自等级之和，没有的按 0 计（SPM {@code EffectLevel:24-59}）。
-     *
-     * <p>等级是 {@code amplifier + 1}（力量 I 的 amplifier 是 0）。SPM 对每个实参累加，
-     * 解析不出来的 id 直接跳过而不是整条作废；只有「非生物实体」才返回 null，而这里只有玩家上下文。
-     */
+    /** {@code ysm.effect_level(id...)}：累加状态效果等级（{@code amplifier + 1}），无效 ID 跳过。 */
     public static float effectLevel(List<String> ids) {
         LocalPlayer p = player;
         if (p == null || ids == null || ids.isEmpty()) {
@@ -292,13 +249,7 @@ public final class MolangVariables {
         return total;
     }
 
-    /**
-     * {@code ysm.perlin_noise(seed, x[, y[, z]])}：STB 的 3D Perlin 噪声，约 −1..1
-     * （SPM {@code PerlinNoise:11-24} 直接调 {@code stb_perlin_noise3_seed(x, y, z, 0, 0, 0, seed)}）。
-     *
-     * <p>缺省的 y/z 取 0，与 SPM 一致；种子按 {@code (int)} 截断（SPM 的 {@code getAsInt} 同样是截断）。
-     * 用 STB 而不是自己写一份：语料里的模型是按 STB 的输出调参的，换实现波形就对不上。
-     */
+    /** {@code ysm.perlin_noise(seed, x[, y[, z]])}：调用 STB 3D Perlin 噪声（约 −1..1），种子截断为 int。 */
     public static float perlinNoise(float seed, float x, float y, float z) {
         return STBPerlin.stb_perlin_noise3_seed(x, y, z, 0, 0, 0, (int) seed);
     }
@@ -341,9 +292,8 @@ public final class MolangVariables {
     }
 
     /**
-     * 竖直速度（格/秒）。站在地上时 {@code getDeltaMovement().y} 并不为 0（实测约 -0.078），
-     * 直接乘 20 会得到一个恒定的负速度，把依赖它的弹簧（发丝、裙摆）永久推偏。
-     * 所以照 SPM 的 {@code MovementQuery#getVerticalSpeed} 加一道 0.1 的门槛，低于它按 0 处理。
+     * 竖直速度（格/秒）；站立时重力会使 {@code getDeltaMovement().y} 保持微小负值，
+     * 低于 0.1 门槛时改用位置差分，避免持续推偏发丝/裙摆弹簧。
      */
     private static float verticalSpeed(LocalPlayer p) {
         double dy = p.getDeltaMovement().y;
@@ -363,14 +313,7 @@ public final class MolangVariables {
         return delta == null ? Float.NaN : delta[component];
     }
 
-    /**
-     * {@code query.position(axis)}：实体插值后的世界坐标（格），轴越界按 Molang 未定义返回 NaN
-     * （SPM {@code Position:15-24} 的 default 分支返回 null）。
-     *
-     * <p>与 {@link #positionDelta} 的帧间差分不同，这是绝对坐标：模型拿它做「世界锚定」的骨骼
-     * （语料里是无人机跟随物，{@code query.position(0) - ysm.second_order('DroneX', ...)}）。
-     * 插值端点用 {@code xo/yo/zo}，与 SPM 一致。
-     */
+    /** {@code query.position(axis)}：实体插值世界坐标（格，基于 {@code xo/yo/zo}），轴越界返回 {@code NaN}。 */
     public static float position(float axis) {
         LocalPlayer p = player;
         if (p == null) {
@@ -388,17 +331,11 @@ public final class MolangVariables {
         };
     }
 
-    /**
-     * 查询量的**文本值**，给 {@code ==} / {@code !=} 的字符串字面量比较用（SPM 的 EQ/NEQ 按值类型分流）。
-     *
-     * <p>只有 SPM 里绑成字符串的查询才有文本值。返回 {@code null} 表示「这个量没有文本值」，调用方按
-     * SPM 的 null 分支处理（EQ 假、NEQ 真）。数值量一律返回 null —— 它们该走数值比较。
-     */
+    /** 返回字符串查询量的文本值供 {@code ==}/{@code !=} 比较；数值量或未知量返回 {@code null}。 */
     public static String text(String name) {
         String query = name.startsWith("q.") ? "query." + name.substring(2) : name;
         return switch (query) {
-            // compat 查询：SPM 在对应 mod 未安装时注册成空串（ParcoolCompatImpl:39、SlashBladeCompatImpl:34），
-            // 语料里 {@code ctrl.parcool_state==''} 就是「没在跑酷」，按空串答才对得上
+            // 未安装对应联动 mod 时返回空串（对齐 SPM compat 查询语义）
             case "ctrl.parcool_state", "ctrl.slashblade_animation" -> "";
             default -> null;
         };
@@ -464,22 +401,15 @@ public final class MolangVariables {
                 //#endif
                 case "ysm.mainhand_charged_crossbow" -> p.getMainHandItem().is(Items.CROSSBOW) ? 1.0F : 0.0F;
                 case "ysm.offhand_charged_crossbow" -> p.getOffhandItem().is(Items.CROSSBOW) ? 1.0F : 0.0F;
-                // 挥动的那只手（0=主手，1=副手）。原来读的是「正在使用的手」，语义不对。
+                // 当前挥动的手（0=主手，1=副手）
                 //#if MC >= 260300
                 //$$ case "ysm.swinging_arm" -> avatar != null && avatar.currentSwing != null
                 //$$         && avatar.currentSwing.hand() == InteractionHand.OFF_HAND ? 1.0F : 0.0F;
                 //#else
                 case "ysm.swinging_arm" -> p.swingingArm == InteractionHand.OFF_HAND ? 1.0F : 0.0F;
                 //#endif
-                // 视线角度进表达式前先取负（YSM/SPM/OSM 的 AnimatableEntity 都是
-                // headPitch = -rawHeadPitch、netHeadYaw = -clamp(wrapDegrees(...), ±85)）：
-                // 模型按「负 = 俯视」写单侧夹取（math.max(ysm.head_pitch,-45) 之类），
-                // 少了这层负号俯视会一路顶上去而不被夹住。净头偏角同样夹在 ±85°。
-                // AvatarRenderState 的 xRot/yRot 正是这两条公式的输入（xRot = 俯视为正的俯仰角，
-                // yRot = wrapDegrees(头朝向 - 身体朝向)），与 {@link ModelRuntime} 的头部跟随层同一个量。
-                // query.head_x_rotation / head_y_rotation 是同一对量的别名（SPM QueryBinding:59-60 与
-                // YSMBinding:97-98 读的都是 netHeadYaw / headPitch）：x 轴旋转是偏航、y 轴旋转是俯仰，
-                // 别按字面把 x 当俯仰。
+                // 视线角度入表达式先取负（负=俯视、净头偏角夹在 ±85°），匹配模型单侧夹取习惯；
+                // query.head_x_rotation / head_y_rotation 分别对应 netHeadYaw / headPitch（与字面轴相反）。
                 case "ysm.head_yaw", "query.head_x_rotation" -> avatar == null ? Float.NaN
                         : -Math.clamp(Mth.wrapDegrees(avatar.yRot), -85.0F, 85.0F);
                 case "ysm.head_pitch", "query.head_y_rotation" -> avatar == null ? Float.NaN : -avatar.xRot;
@@ -488,9 +418,7 @@ public final class MolangVariables {
                 case "ysm.is_open_air" -> p.level().canSeeSky(p.blockPosition()) ? 1.0F : 0.0F;
                 case "ysm.rendering_in_paperdoll", "ysm.rendering_in_inventory" -> 0.0F;
                 case "ysm.person_view" -> Minecraft.getInstance().options.getCameraType().isFirstPerson() ? 0.0F : 1.0F;
-                // 第一人称下要播「把身体藏起来」的动作（语料里是 ysm.first_person_mod_hide?2 这种位移）。
-                // SPM FirstPersonModHide:15 判的是相机类型而不是渲染通道标志：全身第一人称模型也走
-                // 玩家渲染器，只有相机在第一人称才需要藏。
+                // 相机处于第一人称时隐藏模型主体（与 SPM FirstPersonModHide 一致）
                 case "ysm.first_person_mod_hide" ->
                         Minecraft.getInstance().options.getCameraType().isFirstPerson() ? 1.0F : 0.0F;
                 case "ysm.elytra_rot_z" -> elytraRotZ(p);
@@ -545,8 +473,7 @@ public final class MolangVariables {
                 // 26.2 没有 getDayTime，getDefaultClockTime 就是它的替代（维度默认时钟的总 tick）。
                 case "query.time_stamp" -> (float) p.level().getDefaultClockTime();
                 case "query.cape_flap_amount" -> capeFlapAmount(p);
-                // 武器族：只看「手里是什么 + 玩家在做什么」，不碰 trident/lance/mace 的动作子状态
-                // （那部分在 SPM 的 WeaponActionBridgeImpl 里是完整子系统，尚未移植，保持 NaN）
+                // 武器类型与基础状态查询
                 case "ysm.weapon_type" -> weaponType(p);
                 case "ysm.weapon_is_trident" -> p.getMainHandItem().is(Items.TRIDENT) ? 1.0F : 0.0F;
                 case "ysm.weapon_is_mace" -> p.getMainHandItem().is(Items.MACE) ? 1.0F : 0.0F;
@@ -610,14 +537,8 @@ public final class MolangVariables {
     }
 
     /**
-     * {@code ysm.bone_rot(name)}：骨骼姿态的欧拉角，**度**，X/Y 取负、Z 取正。
-     *
-     * <p>符号与 SPM 的 {@code BoneRotation:22-34} 一致 —— 骨骼空间本身是 X/Y 取负的（见
-     * {@code ModelRuntime#localOf} 的采样），这里再翻一次正好回到作者写动画时用的角度。
-     *
-     * <p>取的是**上一帧**的完整姿态：表达式在采样过程中求值，本帧 {@code poses} 只填了一部分，
-     * 读到哪根骨骼取决于层序；上一帧快照才是确定的，也与 SPM 的 PhysicsManager 一致。
-     * 骨骼不存在（或不在渲染上下文里）返回 0，照 SPM {@code BoneParamFunction:24-26} 的 null 分支。
+     * {@code ysm.bone_rot(name)}：上一帧骨骼姿态欧拉角（度，X/Y 取负、Z 取正以还原动画书写方向）；
+     * 读取上一帧完整快照以避免受层序影响，缺骨骼或无渲染上下文时返回 0。
      */
     public static float boneRotation(int axis, String name) {
         ModelRuntime model = runtime;
@@ -778,19 +699,8 @@ public final class MolangVariables {
     }
 
     /**
-     * {@code query.cape_flap_amount}：披风下摆角度归一化到 0..1（SPM {@code QueryBinding:238-257}）。
-     *
-     * <p>SPM 的算式是「原版披风 X 旋转 / 108 再夹到 0..1」：{@code (6 + capeLean/2 + capeFlap) / 108}，
-     * 其中 capeLean 是披风相对身体的水平位移在身体朝向法线上的投影、capeFlap 是竖直位移，
-     * 原版 {@code AvatarRenderer#extractCapeState} 就是这么算的。SPM 在 26.x 拿不到披风位置字段，
-     * 把披风位置写死成 0，于是「位移」退化成实体绝对坐标（{@code 0 - lerp(xo, x)}）——
-     * 离原点超过 1.5 格的玩家会直接顶到上限 1。26.2 的 {@code ClientAvatarState#getInterpolatedCloakX/Y/Z}
-     * 仍然提供插值披风位置，所以这里按原版算式取真实位移，只保留 SPM 的归一化与夹取。
-     *
-     * <p>走路摆动项（{@code sin(walkDist * 6) * 32 * bob}）照 SPM 保留：站着不动时它恒为 0，
-     * 走起来才让披风跟着步子抖。原版还会乘 {@code 1 - fallFlyingScale()}（滑翔时披风让位给鞘翅），
-     * SPM 没做，这里同样不做 —— 模型问的是「披风在飘多少」，滑翔时正是最大。
-     * 蹲下时竖直项 +25 是 SPM 保留的原版行为，照抄。
+     * {@code query.cape_flap_amount}：按 {@code ClientAvatarState} 插值披风相对位移计算原版下摆角，
+     * 含步幅摆动与潜行 +25 偏移，经 {@code /108} 归一并夹至 0..1（不做滑翔衰减）。
      */
     private static float capeFlapAmount(LocalPlayer p) {
         float partial = boatPartialTick();
@@ -812,7 +722,7 @@ public final class MolangVariables {
         return Math.clamp((6.0F + lean / 2.0F + flap) / 108.0F, 0.0F, 1.0F);
     }
 
-    /** {@code ysm.elytra_rot_z}：鞘翅下摆的 Z 旋转，**度**（SPM {@code YSMBinding:374-376} 对 {@code getRotZ} 取 toDegrees）。 */
+    /** {@code ysm.elytra_rot_z}：鞘翅下摆的 Z 旋转（度）。 */
     private static float elytraRotZ(LocalPlayer p) {
         return (float) Math.toDegrees(p.elytraAnimationState.getRotZ(boatPartialTick()));
     }
@@ -830,14 +740,7 @@ public final class MolangVariables {
         return name.startsWith("v.");
     }
 
-    /**
-     * 语句能写、表达式能读的变量名归一成表键；不是变量返回 {@code null}。
-     *
-     * <p>{@code v.*} 与 {@code t.*} / {@code temp.*} 在 SPM 里绑到同一个模型实例存储
-     * （{@code PrimaryBinding:40-45}：{@code v}/{@code variable} 是 ScopedVariableBinding，
-     * {@code t}/{@code temp} 是 TempVariableRegistry），生命周期一致，所以共用一张表、只按前缀区分名字。
-     * {@code t.} 与 {@code temp.} 是同一个 registry 的两个拼写，归一到 {@code t.} 才不会各存一份。
-     */
+    /** 将 {@code v.*} / {@code t.*} / {@code temp.*} 归一为共享表键（{@code temp.} 并入 {@code t.}）；非局部变量返回 {@code null}。 */
     private static String variableKey(String name) {
         // 先按前缀分流再小写：查询量（q.* / ysm.*）每帧要读上千次，不该为它们各造一个字符串
         if (isLocalVariable(name) || name.startsWith("t.")) {
@@ -863,11 +766,8 @@ public final class MolangVariables {
     }
 
     /**
-     * 转向角速度（度/秒）：**身体**朝向的逐 tick 差分 ×20。
-     *
-     * <p>量的是 body yaw（YSM {@code PlayerStateTracker:151-153}、SPM {@code PlayerEntityFrameState:91-97}
-     * 都是 {@code getYRot()}），不是渲染状态里的净头偏角 —— 后者是「头相对身体」的角度，站着不动只转视角
-     * 也会剧烈变化，喂进 {@code v.L3}/{@code v.L4} 这两条高增益链（乘完再乘 0.1）会让发丝和尾巴一直甩。
+     * 转向角速度（度/秒）：按身体朝向 {@code getYRot()} 逐 tick 差分 ×20
+     * （不用净头偏角，避免原地转视角剧烈拉扯发丝/尾巴弹簧）。
      */
     private static float yawSpeed(LocalPlayer entity) {
         long tick = entity.level().getGameTime();
@@ -922,12 +822,7 @@ public final class MolangVariables {
         return lastPositionDelta;
     }
 
-    /**
-     * 移动输入相对朝向的分解（YSM {@code PositionComponent#relativeMoveInput}）：把「本 tick 走的位移方向」
-     * 减去视线朝向，取余弦（前后）或正弦（左右），落在 −1..1。
-     *
-     * <p>用位移而不是按键状态：模型拿它判断「在往前走还是在倒退」，跳起、被推、坐船时都该跟着实际运动走。
-     */
+    /** 实际位移方向相对视线的分解（−1..1）：{@code vertical} 为前后余弦，否则为左右正弦。 */
     private static float moveInput(LocalPlayer entity, boolean vertical) {
         double dx = entity.getX() - entity.xOld;
         double dz = entity.getZ() - entity.zOld;

@@ -24,14 +24,8 @@ import net.minecraft.world.item.ItemStack;
 import org.joml.Vector2i;
 
 /**
- * 扩展快捷栏的状态机与换手控制器。
- *
- * <p>核心职责：
- * <ul>
- *     <li>维护「视觉栏位 → 当前实际背包物理行」的映射，保证滚轮切行后各格子视觉位置不乱跳；</li>
- *     <li>统一处理滚轮跨栏、1~9 快速跳回第 1 栏与切栏快捷键；</li>
- *     <li>带防抖延迟执行服务器背包交换，并在宿主幽灵手或玩家使用物品期间顺延，避免抢槽位。</li>
- * </ul>
+ * 扩展快捷栏的状态机与换手控制器：维护视觉栏位到背包物理行的映射，处理滚轮跨栏、1~9 选槽与切栏热键，
+ * 并带防抖延迟执行服务端背包交换（在宿主幽灵手或使用物品期间顺延）。
  */
 public final class HotbarController {
     private static final int SLOTS_PER_BAR = 9;

@@ -46,16 +46,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 用自定义模型替换本地玩家的原版模型：在 {@code LivingEntityRenderer#submit} 的 HEAD 取消，
- * 几何用 {@code SubmitNodeCollector#submitCustomGeometry} 提交；这样宿主抓面（ESP/掩膜）
- * 拿到的是同一个 collector，不需要额外适配。
- *
- * <p>取消 HEAD 会把原版的模型、装备层、手持物层一起去掉：装备由模型自带，手持物在这里按
- * {@code RightHandLocator/LeftHandLocator} 重新挂上（见 {@link ModelRuntime#handItemMatrix}）。
- * 影子由 {@code EntityRenderDispatcher} 单独提交，不受影响；本地玩家本来就不显示名牌。
- *
- * <p>优先级 900 必须早于默认 1000：插件自己的 {@code FriendWine} 也在 HEAD 压栈，
- * 它先压、我们再取消，它的 {@code popPose} 就永远不会执行。
+ * 在 {@code LivingEntityRenderer#submit} HEAD 取消原版提交，改由 {@code submitCustomGeometry}
+ * 输出本地玩家自定义模型，使宿主抓面（ESP/掩膜）共享同一 collector。
+ * 手持物、鞘翅与肩头鹦鹉通过模型定位组重新挂回；priority=900 早于 {@code FriendWine}（1000），
+ * 避免取消后漏掉其 {@code popPose}。
  */
 @Mixin(value = LivingEntityRenderer.class, priority = 900)
 public abstract class PlayerModelSubmitMixin {
@@ -134,13 +128,9 @@ public abstract class PlayerModelSubmitMixin {
         boolean glowing = avatar.appearsGlowing();
         int overlay = LivingEntityRenderer.getOverlayCoords(avatar, this.getWhiteOverlayProgress(avatar));
         int tint = translucent ? INVISIBLE_TINT : OPAQUE_TINT;
-        // 预览页的实体走 GUI 的 PiP 通道：GuiEntityRenderer 自己 new 一个 CameraRenderState，
-        // 从不经过 Camera#extractRenderState，initialized 恒为 false；世界里的实体拿的是
-        // GameRenderer 每帧填好的那份，initialized 为 true。世界玩家必须继续用世界实例，
-        // 否则面板背后的角色会跟着预览实例播动作。
-        //
-        // 不能用「预览页开着」这种全局标记：GUI 的实体出图是延迟的，paint 里只登记
-        // GuiEntityRenderState，真正出图在之后的 PiP 阶段，那时标记早已复位。
+        // PiP 预览由 GuiEntityRenderer 新建未初始化的 CameraRenderState（initialized == false），
+        // 世界渲染为 GameRenderer 填充好的实例（initialized == true）；因 GUI 实体延迟提交，
+        // 不能用全局标记，必须按 camera.initialized 区分，避免世界玩家跟着播预览动作。
         boolean previewRender = camera != null && !camera.initialized;
         ModelRuntime runtime = previewRender ? CustomModelManager.runtime() : CustomModelManager.worldRuntime();
         if (runtime != null) {
@@ -195,11 +185,7 @@ public abstract class PlayerModelSubmitMixin {
     }
 
     /**
-     * 卡片预览的出图：几何来自卡片自己的 runtime，姿态是它最近一次采样好的快照。
-     *
-     * <p>不复刻 {@link #applyEntityTransform}：卡片要的是「模型本身长什么样」，
-     * 实体姿态（睡觉、游泳、潜行）属于世界里的玩家，套到卡片上只会让十个模型摆出同一个姿势。
-     * 朝向由卡片在 PoseStack 上自己转。
+     * 卡片预览出图：直接渲染卡片已采样的姿态快照，不套用世界玩家的实体姿态（睡觉/游泳/潜行）。
      */
     @Unique
     private void submitCardModel(ModelRuntime runtime, AvatarRenderState avatar, PoseStack poseStack,
@@ -208,11 +194,7 @@ public abstract class PlayerModelSubmitMixin {
         // scale(-1,-1,1) 把 Y 向下的原版模型翻正；我们的几何在反序列化阶段已经是 Y 向上，
         // 再翻一次就是倒立。这里先翻回来抵消掉。
         poseStack.scale(-1.0F, -1.0F, 1.0F);
-        // 只补作者声明的整体缩放（YSM 默认 0.7），**不补** AvatarRenderer 的 0.9375。
-        //
-        // YSM 的选择界面走 {@code renderAnimatableEntity → IGeoRenderer.preRender}，
-        // 那里只有 {@code scale(widthScale, heightScale, widthScale)}，不经 {@code LivingEntityRenderer}，
-        // 所以没有 0.9375 这一层。卡片要跟 YSM 的观感对齐就不能多乘，否则小 6.25%。
+        // 仅施加模型自身缩放（YSM 默认 0.7），不乘 AvatarRenderer 的 0.9375，与 YSM 选择界面观感对齐
         poseStack.scale(avatar.scale, avatar.scale, avatar.scale);
         poseStack.scale(runtime.heightScale(), runtime.widthScale(), runtime.heightScale());
         RenderType mainType = runtime.hasTranslucentPixels()
@@ -227,17 +209,9 @@ public abstract class PlayerModelSubmitMixin {
     }
 
     /**
-     * 主趟的渲染类型，逐分支对齐 {@code LivingEntityRenderer#getRenderType}：
-     * 半透明档（隐形但队友可见）走 translucent，正常档走 cutout，只有轮廓时走 outline，
-     * 其余（隐形且看不见）返回 {@code null} 表示不提交。
-     *
-     * <p>原版正常档用的是 {@code model.renderType(texture)}，玩家模型就是 {@code entityCutout}；
-     * 半透明档原版用 {@code entityTranslucentCullItemTarget}，那是给物品实体目标缓冲用的，
-     * 自定义几何走主目标，所以这里用 {@code entityTranslucent}。
-     *
-     * <p>cutout 把 alpha 直接切掉，软边头发/纱/翅膀会被硬切。SPM 按贴图整体判
-     * （{@code GeoReplacedEntityRenderer:159} 的 {@code isTranslucentTexture}），
-     * 这里同样按整张贴图判（{@link ModelRuntime#hasTranslucentPixels}），因为 RenderType 是整趟的。
+     * 主趟渲染类型，对齐 {@code LivingEntityRenderer#getRenderType}：
+     * 半透明隐形走 {@code entityTranslucent}；可见时按贴图是否含半透明像素选 translucent/cutout；
+     * 不可见但发光走 {@code outline}；否则返回 {@code null}。
      */
     @Unique
     private static RenderType mainRenderType(ModelRuntime runtime, boolean bodyVisible, boolean translucent,
@@ -260,12 +234,8 @@ public abstract class PlayerModelSubmitMixin {
     }
 
     /**
-     * 复刻 {@code LivingEntityRenderer#submit} 出模型之前的实体系变换。
-     *
-     * <p>只取「姿势」那一段：鞘翅平飞、游泳、睡觉、倒立都写在这一段里，
-     * 模型自己再算一遍就会与实体姿态脱节（逐分支复刻见 {@link #applyPose}）。
-     * 后面的 {@code scale(-1,-1,1)} 与 {@code translate(0,-1.501,0)} 不复刻 ——
-     * 反序列化阶段已经把 YSM 的坐标烘成「Y 向上、脚在原点」，再翻一次会把模型倒过来。
+     * 复刻 {@code LivingEntityRenderer#submit} 的实体系姿势变换。
+     * 不施加原版的 {@code scale(-1,-1,1)} 与 {@code translate(0,-1.501,0)}，因 YSM 几何已烘焙为 Y 向上且脚在原点。
      */
     @Unique
     private void applyEntityTransform(AvatarRenderState state, PoseStack poseStack, ModelRuntime runtime) {
@@ -282,22 +252,13 @@ public abstract class PlayerModelSubmitMixin {
         // 玩家尺寸缩放（AvatarRenderer 覆写成 0.9375）：vanilla 在 setupRotations 之后做这一步，
         // 少了模型整体会大 6.25%
         this.scale(state, poseStack);
-        // 模型作者在 properties 里声明的整体缩放（YSM 默认 0.7）。
-        // 两个轴是**交叉**用的（X/Z 取 heightScale、Y 取 widthScale），照 SPM 的 IGeoRenderer#renderEarly 原样搬；
-        // 宽高相同的模型看不出差别，但宽高不同的模型必须这样才对得上。
+        // 作者声明的整体缩放（默认 0.7）：X/Z 用 heightScale、Y 用 widthScale（对齐 SPM IGeoRenderer#renderEarly）
         poseStack.scale(runtime.heightScale(), runtime.widthScale(), runtime.heightScale());
-        // 平飞俯仰在 applyPose 里就没有施加（见上一段注释），这里不需要再抵消。
-        // runtime.handlesElytraPitch() 保留给将来的「跟随原版姿态」开关：那时在这里加回俯仰即可。
     }
 
     /**
-     * 复刻 {@code AvatarRenderer#setupRotations} 最终交给 {@code LivingEntityRenderer#setupRotations} 的那一层。
-     *
-     * <p>不能直接调 {@code this.setupRotations}：死亡翻滚与激流自旋会再叠一层实体级旋转，而这两个动作
-     * 模型动画自己会做（YSM 是在调 super 之前把 {@code deathTime}/{@code isAutoSpinAttack} 临时清零）。
-     * {@code state} 是与其它图层共享的渲染状态，不能照抄那套改写-还原，只能在复刻时摘掉这两条分支；
-     * 摘掉之后这两个状态会落到睡觉、倒立分支上，与 YSM 清零后走到的位置一致。
-     * 睡觉、倒立、{@code isShaking} 抖动、平飞俯仰与朝向、游泳前倾都照原样保留。
+     * 复刻 {@code LivingEntityRenderer#setupRotations}（睡觉、倒立、抖动与身体朝向）。
+     * 省略死亡翻滚、激流自旋、平飞俯仰与游泳前倾（均由 YSM 模型动画自身驱动），且不改写共享的 {@code state}。
      */
     @Unique
     private void applyPose(AvatarRenderState state, PoseStack poseStack) {
@@ -318,12 +279,7 @@ public abstract class PlayerModelSubmitMixin {
             poseStack.translate(0.0F, (state.boundingBoxHeight + 0.1F) / state.scale, 0.0F);
             rotateDegrees(poseStack, Axis.ZP, 180.0F);
         }
-        // 平飞俯仰与「按移动方向扭转」这里都不加：YSM 的渲染器直接继承 LivingEntityRenderer，
-        // 它调到的 setupRotations 根本没有平飞分支（那是 AvatarRenderer 才有的），所以 YSM 模型
-        // 在平飞时身体既不前倾也不随移动方向转 —— 姿态全部由 elytra_fly 片段自己摆。
-        // 游泳倾斜这里也不加，理由和上一段一样：原版把 swimAmount 的分支写在 AvatarRenderer 里，
-        // 而 YSM 的渲染器继承的是 LivingEntityRenderer（全库对 swimAmount 零引用）。YSM 模型的游泳姿态
-        // 由 swim / swim_stand 片段自己摆，多这一层会把身体压成原版那种水平前扑。
+        // 平飞俯仰与游泳前倾不叠加：YSM 直接继承 LivingEntityRenderer，二者均由 elytra_fly / swim 动画驱动
     }
 
     /**
@@ -353,20 +309,8 @@ public abstract class PlayerModelSubmitMixin {
 
 
     /**
-     * 原版 {@code AvatarRenderer} 的四个图层：鞘翅、肩头鹦鹉、头顶物、披风。
-     *
-     * <p>HEAD 取消把 {@code LivingEntityRenderer#submit} 的图层循环一起砍掉了，这几层要在这里补回来，
-     * 否则滑翔没翅膀、肩上鹦鹉消失。挂点用模型自己的定位组
-     * （{@code PlayerLocator} 的 {@code ElytraLocator} / {@code *ShoulderLocator}），
-     * 与 YSM 的 {@code CustomPlayerElytraLayer} / {@code CustomParrotOnShoulderLayer} 同形；
-     * 模型没有对应定位组时退回原版的固定偏移。
-     *
-     * <p>顺序照 {@code AvatarRenderer} 构造器：装备层之后是手持物，再是箭矢/耳朵/披风/翅膀/鹦鹉。
-     * 这里只补自定义模型会遮住的两层，箭矢与耳朵由模型自己表现。
-     *
-     * <p><b>不画头顶方块/头颅</b>：YSM 的 {@code CustomPlayerHeadLayer} 会挂，但自定义模型的头部
-     * 通常自带发型/帽子，再叠一个南瓜或头颅会穿模；玩家戴南瓜的意图是「看不见脸」，
-     * 而自定义模型本来就不显示原版脸，所以这里直接不画。
+     * 补齐被 HEAD 取消的附加图层（鞘翅、肩头鹦鹉），优先挂在模型定位组上。
+     * 不渲染头顶方块/头颅，避免与自定义模型的发型/帽子穿模。
      */
     @Unique
     private static void renderLayers(ModelRuntime runtime, AvatarRenderState avatar, LocalPlayer player,
@@ -380,19 +324,7 @@ public abstract class PlayerModelSubmitMixin {
     }
 
     /**
-     * 鞘翅：{@code WingsLayer} 的等价物。
-     *
-     * <p>原版把翅膀挂在 {@code translate(0, 0, 0.125)} 之后，YSM 挂在 {@code ElytraLocator} 上并额外
-     * {@code translate(0, 1.5, 0) · rotZ(180°) · scale(2)}。
-     *
-     * <p><b>没有 {@code ElytraLocator} 就不画</b>：YSM 的 {@code CustomPlayerElytraLayer} 走的是
-     * {@code visitLocatorGroup}（不是 {@code OrDefault}），空组时回调根本不触发。退回原版偏移会把
-     * 一对倒着的原版翅膀糊在模型背后 —— 模型作者没摆过挂点，那个位置本来就没有翅膀。
-     *
-     * <p><b>要抵消模型的整体缩放</b>：YSM 的图层跑在 {@code setupRotations} 之后、
-     * {@code IGeoRenderer#renderEarly} 之前（{@code GeoReplacedEntityRenderer:168-176}），
-     * 那时 pose 上还没有 {@code widthScale}；我们这里排在 {@link #applyEntityTransform} 之后，
-     * 已经乘过 0.7 之类的整体缩放，不除回去翅膀会比 YSM 大一圈。
+     * 鞘翅图层：挂在 {@code ElytraLocator} 上，无该定位组时不绘制（避免倒挂的原版翅膀穿模）。
      */
     @Unique
     private static void renderElytra(ModelRuntime runtime, AvatarRenderState avatar, LocalPlayer player,
@@ -415,14 +347,9 @@ public abstract class PlayerModelSubmitMixin {
             }
             poseStack.pushPose();
             poseStack.mulPose(locator);
-            // 与 SPM 的 CustomPlayerElytraLayer:50-58 逐行一致：locator 矩阵之后直接
-            // translate(0,1.5,0) · rotZ(180) · scale(2)，**不做 widthScale 补偿**。
-            // SPM 的图层同样跑在模型整体缩放之后，它没补偿就是对的 —— 补偿反而把翅膀推偏。
+            // 紧跟 locator 做 translate(0, 1.5, 0) · rotZ(180°)，不做 widthScale 补偿；缩放固定取 1.0
             poseStack.translate(0.0F, 1.5F, 0.0F);
             rotateDegrees(poseStack, Axis.ZP, 180.0F);
-            // 1.0 是实机调出来的：2.0 明显偏大、0.5 明显偏小，取中间。
-            // 按模型高度自适应的公式不可靠 —— 语料里骨骼 pivot 的 Y 跨度含大量离群骨
-            // （ysmGlow/特效骨能到 ±90 格），算出来的身高与实际渲染尺寸对不上。
             poseStack.scale(1.0F, 1.0F, 1.0F);
             submitModel(collector, model, avatar, poseStack, texture, light);
             poseStack.popPose();
@@ -444,12 +371,7 @@ public abstract class PlayerModelSubmitMixin {
         return ELYTRA_TEXTURE;
     }
 
-    /**
-     * 肩头鹦鹉：{@code ParrotOnShoulderLayer} 的等价物。
-     *
-     * <p>原版按 {@code translate(±0.4, -1.5, 0)} 挂在身体上；YSM 挂在 {@code *ShoulderLocator} 上，
-     * 只额外 {@code translate(0, 1.5, 0) · rotZ(180°)}。有定位组时用后者。
-     */
+    /** 肩头鹦鹉图层：优先挂在 {@code *ShoulderLocator}，缺省退回原版身体偏移。 */
     @Unique
     private static void renderParrots(ModelRuntime runtime, AvatarRenderState avatar, PoseStack poseStack,
             SubmitNodeCollector collector, int light, EntityModelSet models) {
@@ -488,7 +410,7 @@ public abstract class PlayerModelSubmitMixin {
             poseStack.mulPose(locatorPose);
             poseStack.translate(0.0F, 1.5F, 0.0F);
             rotateDegrees(poseStack, Axis.ZP, 180.0F);
-            // 同鞘翅：抵消 applyEntityTransform 已经乘上的模型整体缩放
+            // 抵消 applyEntityTransform 已施加的模型整体缩放
             poseStack.scale(1.0F / runtime.heightScale(), 1.0F / runtime.widthScale(),
                     1.0F / runtime.heightScale());
             model.setupAnim(state);
@@ -511,12 +433,7 @@ public abstract class PlayerModelSubmitMixin {
         return state;
     }
 
-    /**
-     * 提交一个原版模型：26.2 的 {@code submitModel} 末尾多一个 {@code CrumblingOverlay} 参数，26.3 去掉了。
-     *
-     * <p>两个版本都收 {@code (Model, S, PoseStack, Identifier, int light, int overlay, int tint)} 这一段，
-     * 只有尾部不同，所以只在这一处拆版本。
-     */
+    /** 提交原版模型；26.2 末尾多 {@code CrumblingOverlay} 参数，26.3+ 移除。 */
     @Unique
     private static <S> void submitModel(SubmitNodeCollector collector, net.minecraft.client.model.Model<? super S> model,
             S state, PoseStack poseStack, Identifier texture, int light) {
@@ -629,12 +546,8 @@ public abstract class PlayerModelSubmitMixin {
     }
 
     /**
-     * 只改颜色与 overlay 两个通道的转发器。
-     *
-     * <p>几何由 {@link ModelRuntime#render} 出图，它逐顶点写死 {@code setColor(255,255,255,255)} 与
-     * {@code setOverlay(NO_OVERLAY)}；而受击红闪、隐形 alpha、发光轮廓的颜色都只有渲染状态
-     * （{@code AvatarRenderState}）知道。在提交这一层套一层转发器，就不用把渲染状态塞进
-     * {@code ModelRuntime} 的出图签名，也不用改它的顶点代码。
+     * 覆写颜色与 overlay 的顶点转发器，用于把受击红闪、隐形 alpha 与发光轮廓色叠加到
+     * {@link ModelRuntime#render} 输出的几何上。
      */
     private static final class TintedVertexConsumer implements VertexConsumer {
         private final VertexConsumer delegate;

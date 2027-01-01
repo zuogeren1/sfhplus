@@ -28,14 +28,8 @@ import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 本界面风格的自定义控件工厂。
- *
- * <p>模块的 {@code addCustomWidgets} 只认 {@link ElementFactory}：标题、标签、按钮、输入框
- * 都交给工厂去造。宿主默认给的是 {@code CustomElementFactory}，画出来是宿主那套配色与圆角，
- * 混在自绘的配置页里一眼就能看出是两套东西。
- *
- * <p>这里只换外观，不换能力：控件仍是宿主那几个元素类（输入框、滑动输入、选择背景），
- * 所以输入法、光标、拖动、校验这些行为一个都不用重写；配色与几何改从 {@link EfCanvas.Palette} 取。
+ * 终末地风格的 {@link ElementFactory} 实现，供模块 {@code addCustomWidgets} 复用。
+ * 保留宿主控件本身的交互与输入校验能力，仅将外观配色与几何切换为 {@link EfCanvas.Palette}。
  */
 public final class EndfieldElementFactory implements ElementFactory {
     /** 开关本体宽：与配置页行尾那个小开关同一个尺寸。 */
@@ -291,14 +285,8 @@ public final class EndfieldElementFactory implements ElementFactory {
     }
 
     /**
-     * 开关控件：把控件本身挪到画出来的那个位置。
-     *
-     * <p>宿主给值区开关的宽度只有行高那么宽（{@code createToggleButton(..., dy, dy)}），
-     * 而开关画在行尾；控件不跟着挪过去的话，画出来的位置与能点的位置就是两处。
-     *
-     * <p>两种形态分开处理：值区开关（宽度不超过行高）只占行尾那一格，与配置页自己的
-     * {@code right - 24 .. right} 一致；带行名的整行开关（宽度大于行高）铺满到行尾，
-     * 行名照旧画在左边。
+     * 构造开关控件并同步其碰撞区域：值区开关（宽不大于行高）对齐至行尾，
+     * 带行名的整行开关铺满到行尾，使可点击区域与绘制位置一致。
      */
     private DrawableWidget toggleWidget(int x, int y, int dx, int dy, ElementHandler handler) {
         int nx = x;
@@ -379,11 +367,8 @@ public final class EndfieldElementFactory implements ElementFactory {
     }
 
     /**
-     * 列表入口：切角块里写「N 项 ▾」，与配置页自己的名单行同一套外观。
-     *
-     * <p>宿主造这个按钮时直接用了写死的绿色精灵图（{@code WidgetUtils} 里 {@code IconElement.fixedGui}），
-     * 工厂连插手的机会都没有；所以由本界面在挂载前把那个图标换掉，见
-     * {@code EndfieldModuleConfigScreen#restyleCustomWidgets}。
+     * 列表入口按钮渲染：用于替换宿主 {@code WidgetUtils} 硬编码的绿色精灵图，
+     * 在 {@code EndfieldModuleConfigScreen#restyleCustomWidgets} 中挂载。
      */
     public ElementHandler createListButton(ButtonAction action) {
         ElementHandler element = new BoxElement(action) {

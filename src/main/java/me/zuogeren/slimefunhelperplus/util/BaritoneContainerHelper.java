@@ -400,9 +400,8 @@ public final class BaritoneContainerHelper {
     }
 
     /**
-     * 为箱子墙/高处容器构造 Baritone 地面站位目标集合：
-     * 避免把 {@code GoalNear(chestPos, 2.0)} 直接挂在高处方块上导致曼哈顿距离无地面解而寻路失败，
-     * 改为枚举周围 4.2 格交互半径内所有可站立的地面格位作为 {@link GoalList}（{@code GoalComposite}）。
+     * 为箱子墙/高处容器构造 Baritone 地面站位目标集合：枚举周围 4.2 格交互半径内所有可站立的地面格位
+     * 组成 {@link GoalList}（{@code GoalComposite}），避免对高处容器直接使用 {@code GoalNear} 时因无地面解而寻路失败。
      */
     public static IPathGoal buildContainerApproachGoal(
             @Nullable Level level, BlockPos primary, @Nullable BlockPos secondary) {

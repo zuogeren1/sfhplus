@@ -6,18 +6,8 @@ import me.zuogeren.slimefunhelperplus.module.custommodel.format.ysm.RawYsmModel;
 import net.minecraft.resources.Identifier;
 
 /**
- * 一个模型自带的音效表：{@code soundFiles} 里的 ogg 字节 + 名字解析。
- *
- * <p>数据形态（离线核对 37 个语料模型）：{@code soundFiles} 是「名字 → ogg 字节」，
- * 433 条全部是 Ogg Vorbis（{@code OggS} + {@code vorbis} 头），不是 hash 引用 ——
- * {@code RawDataFile#hash} 只是内容摘要，字节本身就在包里。所以播放不需要再回读文件。
- *
- * <p>音效关键帧的 {@code effectName} 有两种写法：命中 {@code soundFiles} 的键就是模型自带音频；
- * 带命名空间冒号的（{@code minecraft:entity.player.attack.knockback}）是原版声音事件。
- * 两者都不命中的（语料里 15 个，多为作者漏打包）静默丢弃。
- *
- * <p>字节数组直接引用 {@link RawYsmModel} 里的那一份，不复制：语料里单个模型最多 64MB，
- * 复制一份等于把模型常驻内存翻倍。
+ * 模型自带音效表：{@code soundFiles} 直接存 Ogg Vorbis 字节（直接引用 {@link RawYsmModel} 数组不复制）。
+ * 音效关键帧先查 {@code soundFiles}，未命中时仅对带命名空间冒号的 ID 按原版声音事件播放，其余静默丢弃。
  */
 public final class ModelSound {
 
@@ -32,11 +22,8 @@ public final class ModelSound {
     }
 
     /**
-     * 从反序列化结果里取音效表。
-     *
-     * <p>没有自带 ogg 的模型也必须返回实例：音效关键帧里还有 {@code minecraft:} 开头的原版事件，
-     * 返回 null 会让调用方把整条音效路径（含原版事件）一起跳过。只有 {@code model} 为 null
-     * （没有模型可挂）时才返回 null。
+     * 从反序列化结果构建音效表；无自带 ogg 时仍返回实例以支持 {@code minecraft:} 原版事件，
+     * 仅 {@code model == null} 时返回 {@code null}。
      */
     public static ModelSound build(RawYsmModel model) {
         if (model == null) {
@@ -69,12 +56,7 @@ public final class ModelSound {
         return files.size();
     }
 
-    /**
-     * 播一条音效关键帧。
-     *
-     * <p>{@code volume} 是作者侧的音量（当前恒为 1.0，YSM 的音效关键帧不带音量字段）；
-     * 玩家音量在 {@link ModelSoundPlayer} 里乘。
-     */
+    /** 播放音效关键帧；{@code volume} 为资源侧音量（当前固定 1.0），玩家音量在 {@link ModelSoundPlayer} 中相乘。 */
     public void play(String effectName, float volume) {
         if (!active || effectName == null || effectName.isEmpty()) {
             return;

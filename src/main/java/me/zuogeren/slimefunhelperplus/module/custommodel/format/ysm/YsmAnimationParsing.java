@@ -16,14 +16,8 @@ import java.util.Map;
 
 /**
  * Bedrock 动画 JSON（{@code format_version 1.8.0}）→ {@link RawYsmModel.RawAnimationFile}。
- *
- * <p>量纲必须与二进制反序列化对齐：JSON 的 {@code animation_length} 与关键帧键名本来就是秒，
- * 而 {@code YSMBinaryDeserializer#parseAnimations} 拿到的是 tick、{@code /20} 之后才写进
- * {@code RawAnimation.length}，所以这里不再除。
- *
- * <p>关键帧通道一律摊成 3 元 {@code Object[3]}（数字 = 常量，字符串 = Molang 表达式），
- * 与 {@code YSMBinaryDeserializer#parseChannel} 的填充方式逐位对应 —— 采样侧
- * （{@code ModelRuntime#valuesOf}）只认这两种类型。
+ * JSON 时间本就是秒（与二进制侧 {@code /20} 后对齐）；关键帧通道统一摊成 3 元 {@code Object[3]}
+ * （数字常量或 Molang 字符串），供 {@code ModelRuntime#valuesOf} 读取。
  */
 public final class YsmAnimationParsing {
 

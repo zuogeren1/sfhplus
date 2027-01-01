@@ -19,18 +19,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundSource;
 
 /**
- * 模型音效的输出端：自定义 ogg 解成 PCM 直接写 {@link SourceDataLine}，原版声音事件走 {@code SoundManager}。
- *
- * <p>自定义 ogg 不走 {@code SoundManager} 的原因：26.2 的 {@code SoundInstance} 没有
- * {@code getStream} 钩子，{@code SoundEngine#play} 固定用
- * {@code SoundBufferLibrary#getStream(sound.getPath(), ...)} 从资源包读 ogg，而
- * {@code SoundBufferLibrary} 的 {@code ResourceProvider} 是 {@code SoundManager} 在 reload 时
- * 按 {@code sounds} 目录快照出来的私有 map —— 模型自带的 ogg 既不在资源包里，也没法在不加
- * mixin / 资源包的前提下塞进去。解码器仍用原版自带的 {@link JOrbisAudioStream}（jorbis，纯 Java），
- * 与 {@code FriendWineMusicPlayer} 同一条路。
- *
- * <p>音量跟随 {@code SoundSource.PLAYERS}：模型音效属于玩家音效，玩家把「玩家」音量拖到 0
- * 时这里也静音。不做距离衰减 —— 自定义模型只渲染本地玩家自己，声源与听者恒在同一位置。
+ * 模型音效输出端：自带 ogg 用 {@link JOrbisAudioStream} 解成 PCM 写入 {@link SourceDataLine}，
+ * 原版事件走 {@code SoundManager}。26.2+ 的 {@code SoundEngine} 仅从资源包快照加载 ogg，
+ * 故自定义音频不经由 {@code SoundManager}；音量跟随 {@code SoundSource.PLAYERS} 且不做距离衰减。
  */
 public final class ModelSoundPlayer {
 
@@ -59,12 +50,7 @@ public final class ModelSoundPlayer {
         return INSTANCE;
     }
 
-    /**
-     * 播一条模型自带的 ogg。
-     *
-     * <p>{@code owner} 只用来判断「模型还在不在」：{@link ModelSound#release()} 之后
-     * 正在跑的播放会在下一个 chunk 边界退出，不需要逐条持有播放句柄。
-     */
+    /** 播放模型自带 ogg；解码循环按 chunk 检查 {@code owner.isActive()}，卸载时自动退出。 */
     public void playCustom(ModelSound owner, byte[] ogg, float volume) {
         if (owner == null || ogg == null || ogg.length == 0 || volume <= 0.0F) {
             return;
@@ -88,7 +74,7 @@ public final class ModelSoundPlayer {
         }
     }
 
-    /** 播一条原版声音事件（语料里 {@code minecraft:entity.player.attack.knockback} 这类引用）。 */
+    /** 播放原版声音事件（如 {@code minecraft:entity.player.attack.knockback}）。 */
     public void playVanilla(Identifier location, float volume) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null || location == null || volume <= 0.0F) {

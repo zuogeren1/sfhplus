@@ -6,11 +6,8 @@ import me.matl114.plugins.api.PluginHosts;
 import net.fabricmc.loader.api.FabricLoader;
 
 /**
- * 插件的**唯一**配置 {@code config/slimefunhelper-plus/config.yml}。
- *
- * <p>Conflux 与定位栏共用这一份：宿主「全配置」页里只出现一个 {@code SlimeFunHelper+}，
- * 里面按顶层段分成「Conflux 地图扩展」和「定位栏反推」两块，不再拆成两个分类。
- * 配置名 {@code sfhelperplus} 必须是 ASCII（中文会让 {@code Identifier} 抛异常）。
+ * 插件统一配置 {@code config/slimefunhelper-plus/config.yml}。
+ * 配置名 {@code sfhelperplus} 须为 ASCII，避免构造 {@code Identifier} 时抛异常。
  */
 public final class PluginConfig {
     public static final String PLUGIN_ID = "slimefunhelper-plus";

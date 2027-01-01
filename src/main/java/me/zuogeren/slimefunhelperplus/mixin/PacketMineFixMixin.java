@@ -25,14 +25,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 修正宿主 {@link PacketMine} 与双挖协作时的状态串扰：
- * <ol>
- *   <li>开启「单击仅挖一次」且前一个目标已被锁定后，切到新方块前先失效旧主挖掘位，
- *       避免放回旧方块后点击新方块时把旧位置误交给双挖并吞掉新方块点击；</li>
- *   <li>左键空挥或点到空气时保留 {@code lastMinePos}，避免已锁定位置在空挥后被重新发包破坏；</li>
- *   <li>在每刻推进主挖掘前派发双挖顺延到下一刻的 {@code START}，且主目标被单次锁定阻断时
- *       仍继续驱动 {@code autoToolDoubleBreak} 完成备用双挖位。</li>
- * </ol>
+ * 隔离宿主 {@link PacketMine} 与双挖协作时的状态串扰：单次锁定后切目标前先失效旧主挖掘位、
+ * 空挥时保留 {@code lastMinePos}；每刻先派发顺延双挖 {@code START}，并在主目标被锁定时继续驱动
+ * {@code autoToolDoubleBreak} 完成备用位。
  */
 @Mixin(value = PacketMine.class, remap = false)
 public abstract class PacketMineFixMixin {

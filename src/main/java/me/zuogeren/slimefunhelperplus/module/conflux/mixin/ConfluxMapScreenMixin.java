@@ -36,78 +36,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * 把 Xaero 世界地图那套“右键自定义指令”等价地搬到 conflux-map 的全屏地图右键位置菜单上。
+ * 将右键位置菜单自定义条目并入 conflux 全屏地图位置菜单。
  *
- * <p>本轮（用户反馈：条目另起一块、有缝）改成<b>真正并入他们的列表</b>：
- * <ul>
- *   <li>{@code locationMenuButtonSpecs(...)} 的 {@code RETURN} 上，把我们的条目作为额外的
- *       {@code ButtonSpec} 追加进<b>他们返回的那个 List</b>。他们随后在
- *       {@code addLocationMenuButtons()} 里遍历这个列表造原版 {@code Button}，
- *       于是我们这几行拿到的是与他们完全相同的控件、间距（{@code buttonY(i) = y + 3 + 22*i}）
- *       与热键提示（conflux 的 {@code drawHotkeyHints} 按列表下标画数字）。
- *       label 是交给他们的 {@code labelKey}（{@code Texts.translatable(labelKey)} → 未知 key
- *       回落成字面量），<b>文字由原生按钮自己居中画</b>，所以我们只负责在追加时按像素截断
- *       （{@link ConfluxMenuOverlay#labelMaxWidth}）；tooltipKey 给的是我们自己的语言 key
- *       （{@code hoveredLocationActionTooltip()} 会对这个值直接 {@code Texts.translatable}，
- *       传 null 会在渲染悬浮提示时炸）；</li>
- *   <li>面板矩形由他们的 {@code FullscreenMapLocationMenu.place(...)} 按<b>原生</b>条目数算出来，
- *       我们只是把这块面板往下补齐到能装下多的行（{@code renderContents} 的 RETURN，
- *       在原版控件之前），见 {@link ConfluxMenuOverlay#drawPanelExtension}；</li>
- *   <li>数字提示（<b>只有数字</b>）画在 {@code renderAfterWidgets} 的 RETURN —— 必须在原版控件
- *       <b>之后</b>，否则会被他们按钮的背景盖住；文字不在这里画（原生按钮画过了，再画就是重影）。
- *       conflux 的 {@code drawHotkeyHints} 会自己给列表下标 < 5 的槽位画数字，所以那几行必须让给他们
- *       （判据 {@link ConfluxMenuOverlay#shouldDrawHotkeyDigit}，槽位数由反射探测一次后缓存）；</li>
- *   <li>点击与数字键仍然由 {@code mouseClicked} / {@code keyPressed} 的 HEAD 注入先手接管，
- *       拦下就 {@code setReturnValue(true)}；嵌入模式还多一道
- *       {@code embeddedMenuHotkeyPressed} 的 HEAD 注入（嵌入模式走的是这条捷径），
- *       三处都拦下之后原生按钮的 onPress 才会带着我们的占位 {@code Action} 落到
- *       {@code runLocationAction}（见 {@link #slimefunhelper$placeholderAction}）。</li>
- *   <li><b>命中我们那一行时连菜单一起收掉</b>：三处注入都走
- *       {@link #slimefunhelper$dismissLocationMenuThenRunAction(int)}，内部顺序与他们
- *       {@code performPendingLocationAction()} 一致 —— 先 {@code dismissLocationMenu()}，
- *       再跑我们的动作，最后不留下可命中的过期状态。<b>只有</b>“我们补出来的面板区域”
- *       （行间缝隙 / 内边距）继续保持只吞不关，与原生面板内边距的行为一致。</li>
- * </ul>
+ * <p>分工：由 {@code ConfluxMenuControllerMixin} 在 {@code locationMenuButtonSpecs} 返回时追加
+ * 额外 {@code ButtonSpec}；本类负责扩展面板背景（{@code renderContents} RETURN）、补绘超出
+ * conflux 热键槽位上限的数字提示（{@code renderAfterWidgets} RETURN），并在 {@code mouseClicked}、
+ * {@code keyPressed}、{@code embeddedMenuHotkeyPressed} 的 HEAD 拦截点击与热键。
  *
- * <p>为什么不“@Shadow 包级私有成员再自己造按钮”：真类里的 {@code FullscreenMapLocationMenu}
- * 及其嵌套 {@code Bounds} / {@code ButtonSpec} 都是<b>包级私有</b>的，javac 连类型名都不让引用
- * （实测：拿真 jar 做 classpath，该类型的局部变量直接用不了）。Mixin 只能把代码合并进目标类，
- * 不能让我们的普通类进到那个包里，所以凡是“包级私有类型”的<b>实例</b>都只能用反射经手，
- * 而 {@code Bounds.buttonX()/buttonY(int)/buttonWidth()} 这类成员则是按字节码公式在
- * {@link ConfluxMenuOverlay} 里重算 —— conflux 0.1.16 与 0.1.18 里这些方法体（以及
- * {@code place(...)} 的面板高公式）逐条一致，差异只在参数表与热键槽位数。
- *
- * <p>所有注入体内部一律 {@code try/catch (Throwable)}：我们出问题最多不显示这几行，
- * 绝不允许影响到他们的地图界面。
- */
-/*
- * 隐式契约（动这块之前先读完，别再往包外搬）：
- * 本 mixin 里对 FullscreenMapLocationMenu 及其包级私有嵌套类型 Bounds / Target 的**任何**调用，
- * 都只能留在这个文件内。javap 实测（conflux 0.1.16 与 0.1.18 一致）：
- *   final class FullscreenMapLocationMenu$Bounds extends java.lang.Record   // 包级私有
- *   final class FullscreenMapLocationMenu$Target extends java.lang.Record   // 包级私有
- *   Bounds: public x()/y()/width()/height()，包私有 buttonX()/buttonY(int)/buttonWidth()/contains(double,double)
- *   Target: public blockX()/blockZ()，包私有 blockY()（返回 OptionalInt）
- * 只有本 mixin 被合并进目标类（cn.net.rms.confluxmap.mc.ui.screen.FullscreenMapScreen）之后，
- * 我们才以「同包」身份拿到这些包级私有类型/成员的访问权；一旦把这段逻辑抽到 me.matl114.* 的普通类里，
- * 字节码里就出现跨包访问包级私有类型/成员，运行期立刻 IllegalAccessError（验收方已用包外探针实测复现）。
- * 需要复用时只能往外传 ConfluxMenuTarget 这种脱敏后的自有类型。
+ * <p>包级私有访问约束：{@code FullscreenMapLocationMenu} 及其嵌套类型 {@code Bounds} / {@code Target}
+ * 均为包级私有，仅在本 Mixin 合并进 {@code FullscreenMapScreen} 后享有同包访问权；禁止将这些类型
+ * 泄漏至跨包普通类（否则运行期抛出 {@code IllegalAccessError}），对外统一传递 {@link ConfluxMenuTarget}。
  */
 @Pseudo
 @Environment(EnvType.CLIENT)
 @Mixin(FullscreenMapScreen.class)
 public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
     /**
-     * 位置菜单的面板矩形（{@code FullscreenMapLocationMenu$Bounds}），菜单没开时为 {@code null}。
-     *
-     * <p>0.1.16 起这块状态挂在屏幕的 {@code locationMenu}（{@code MapLocationMenuController}）上，
-     * 更早的版本挂在屏幕自己身上 —— 两种布局的字段名一样，统一由
-     * {@link ConfluxStateAccess#bounds(Object)} 定位。这里拿到 {@code Object} 之后转成桩类型：
-     * 转换与后续的成员调用都发生在<b>被合并进 {@code FullscreenMapScreen} 的这个类</b>里，
-     * 所以对包级私有类型 / 成员是按「同包」访问的，运行期不会 IllegalAccessError。
-     *
-     * <p>不使用 {@code @Shadow} 的原因见 {@link ConfluxStateAccess} 的类注释：成员搬家之后
-     * shadow 找不到就是 apply 阶段失败（整局起不来），而我们的硬约束是「结构不认识就整块不生效」。
+     * 当前位置菜单面板矩形（未打开时为 {@code null}）。
+     * 经 {@link ConfluxStateAccess#bounds(Object)} 反射读取以兼容控制器布局差异，避免 {@code @Shadow} 导致应用失败。
      */
     @Unique
     private FullscreenMapLocationMenu.Bounds slimefunhelper$bounds() {
@@ -115,27 +61,18 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         return value instanceof FullscreenMapLocationMenu.Bounds bounds ? bounds : null;
     }
 
-    /** 当前位置菜单指向的目标（{@code FullscreenMapLocationMenu$Target}），菜单没开时为 {@code null} */
+    /** 当前位置菜单指向的目标（{@code FullscreenMapLocationMenu$Target}），未打开时为 {@code null}。 */
     @Unique
     private FullscreenMapLocationMenu.Target slimefunhelper$target() {
         Object value = ConfluxStateAccess.target(this);
         return value instanceof FullscreenMapLocationMenu.Target target ? target : null;
     }
 
-    /**
-     * 注入没跑到（列表为空提前返回）时的兜底：位置菜单最常见的四条目。
-     *
-     * <p>0.1.18 起真正会画出来的行数可能更多：命中结构点时多一行 {@code LOOT}（4 → 5），
-     * 若同时还停在已保存的路径点上就是 6。所以这个常量只在「量不到原生行数」时兜底，
-     * 正常路径一律用 {@code locationMenuButtonSpecs} 返回列表的长度现量。
-     *
-     * <p>面板补齐与命中判定都以「原生条目数」为基准，量不到时不能塌成 0，否则我们的行会画到
-     * 面板标题上、点击判定也会整体上移。
-     */
+    /** 未捕获到 {@code locationMenuButtonSpecs} 返回列表大小时的原生条目数兜底值，避免面板与命中判定偏移。 */
     @Unique
     private static final int slimefunhelper$FALLBACK_NATIVE_COUNT = 4;
 
-    /** 当前视口的会话（{@code SessionGuard$Session}），拿不到返回 {@code null} */
+    /** 当前视口的会话（{@code SessionGuard$Session}），获取失败返回 {@code null}。 */
     @Unique
     private SessionGuard.Session slimefunhelper$viewSession() {
         Object value = ConfluxStateAccess.viewSession(this);
@@ -143,11 +80,8 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
     }
 
     /**
-     * 我们自己的运行态：条目、面板补齐后的延伸块、面板当前指向的目标。
-     *
-     * <p>注意：这些 @Unique 实例字段<b>不能</b>依赖声明处初始化器 —— 验收实测中它曾经是 null，
-     * reset() 里第一次 clear() 就是 NPE（26.2 渲染期直接崩地图界面、面板也永远不显示）。
-     * 所以这里不写初始化器，所有读写统一走下面的懒初始化访问器。
+     * 当前位置菜单条目缓存。Mixin {@code @Unique} 实例字段不可依赖声明处初始化器，
+     * 须统一通过 {@link #slimefunhelper$locationMenuOptions()} 懒初始化。
      */
     @Unique
     private List<ConfluxMenuContext> slimefunhelper$locationMenuOptions;
@@ -155,41 +89,34 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
     @Unique
     private ConfluxMenuTarget slimefunhelper$locationMenuClickTarget;
 
-    /** 这一帧我们那几行的行数（面板补齐、命中判定都要用；0 表示不显示） */
+    /** 当前显示的插件菜单行数（0 表示不显示） */
     @Unique
     private int slimefunhelper$extraRowsShown;
 
-    /** conflux 自己的条目数。在 {@code locationMenuButtonSpecs} 返回处（追加我们之前）量到 */
+    /** 在 {@code locationMenuButtonSpecs} 返回处记录的原生条目数 */
     @Unique
     private int slimefunhelper$nativeSpecCount;
 
-    /** Target#blockY 的缓存（反射，跨包不可直接调用） */
+    /** {@code Target#blockY} 反射句柄缓存 */
     @Unique
     private static Method slimefunhelper$BLOCK_Y;
 
-    /** 占位 Action 常量的缓存（枚举是闭集，只借一个已有的值） */
+    /** 占位 {@code Action} 枚举类缓存 */
     @Unique
     private static Class<?> slimefunhelper$ACTION_CLASS;
 
-    /** 探测 hotkeyLabel(int) 时最多试到第几个下标（0.1.16 = 5 个、0.1.18 = 6 个） */
+    /** 探测 {@code hotkeyLabel(int)} 时的最大下标上限 */
     @Unique
     private static final int slimefunhelper$HOTKEY_PROBE_LIMIT = 16;
 
     /**
-     * 是否已经探测过 conflux 的热键槽位数。
-     *
-     * <p>故意用 boolean 而不是「哨兵值」：boolean 的默认值 {@code false} 正好就是「还没探测」，
-     * 所以就算 mixin 没能把 {@code @Unique} 静态字段的初始化器并进目标类的 {@code <clinit>}，
-     * 这里也会老老实实去探测一次，而不是把默认的 0 当成「conflux 没有热键提示」。
+     * 是否已探测 conflux 热键槽位数；使用 boolean（默认 {@code false}）而非哨兵 int，
+     * 避免静态 {@code @Unique} 字段未合并初始化器时误判为 0 槽位。
      */
     @Unique
     private static boolean slimefunhelper$hotkeySlotsProbed;
 
-    /**
-     * conflux 自己会画数字提示的槽位数（探测一次后缓存）：等于 {@code HOTKEY_KEYS.length}
-     * （0.1.16 = 5、0.1.18 = 6），没有这套提示的老版本 = 0。
-     * 我们的行落在这些槽位里时数字由他们画，之外才由我们补。
-     */
+    /** conflux 自绘热键数字的槽位数（0.1.16 为 5，0.1.18 为 6，无热键提示版本为 0）。 */
     @Unique
     private static volatile int slimefunhelper$confluxHotkeySlotCount;
 
@@ -205,23 +132,13 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
     }
 
     /**
-     * 把我们的条目并进 conflux 自己的按钮列表（由 {@code ConfluxMenuControllerMixin} 调用）。
-     *
-     * <p>时序：{@code openLocationMenu()} → {@code captureLocationMenu()}（用原生条目数算面板高）→
-     * {@code rebuildWaypointControls()} → {@code addLocationMenuButtons()}（遍历
-     * <b>控制器自己的</b> {@code locationMenuButtonSpecs(...)} 返回值造按钮）。
-     * 0.1.16 里屏幕上的同名方法只是转发，所以追加发生在控制器那一次调用之后，
-     * 通过 {@link ConfluxMenuRowHost} 回到这里 —— 此刻 {@code locationMenuBounds} 已经就位，
-     * 标签按面板宽度截断才有据可依。
-     *
-     * <p>追加进去之后，行位置、按钮背景与热键数字都按「他们列表的一部分」自动处理，
-     * 不需要我们再补画。
+     * 将插件条目作为额外 {@code ButtonSpec} 追加进 conflux 按钮列表（由 {@code ConfluxMenuControllerMixin} 回调）。
+     * 文本须在此处按面板宽度预截断，且 {@code tooltipKey} 不可为 {@code null}。
      */
     @SuppressWarnings({"rawtypes", "unchecked"})
     @Override
     public void slimefunhelper$appendMenuRows(List<?> specs, int nativeCount) {
         try {
-            // 返回 null 或空列表说明不是我们盯的那个调用点，不要动
             if (specs == null || specs.isEmpty()) {
                 return;
             }
@@ -229,23 +146,20 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
             if (options.isEmpty()) {
                 return;
             }
-            // 从他们已经造好的第一条上借出两个类型：ButtonSpec 本体 与 Action 枚举（都是包级私有）
+            // 从已有原生条目反射获取包级私有 ButtonSpec 类型与占位 Action 枚举
             Object sample = specs.getFirst();
             Object action = slimefunhelper$placeholderAction(sample);
             if (sample == null || action == null) {
                 return;
             }
-            // 原生条目数决定面板几何、命中判定与日志口径，先记下来
+            // 记录追加前的原生条目数用于面板几何与命中判定
             this.slimefunhelper$nativeSpecCount = nativeCount;
             int lines = Math.min(options.size(), ConfluxMenuOverlay.MAX_ENTRIES);
             Font font = slimefunhelper$menuFont();
             List raw = specs;
             for (int i = 0; i < lines; ++i) {
                 ConfluxMenuContext option = options.get(i);
-                // label 是交给他们的 labelKey：原生按钮会用 Texts.translatable(labelKey) 自己把文字
-                // 居中画出来，所以交出去的必须是**已经截断到装得下**的文本；
-                // tooltipKey 绝不能是 null —— hoveredLocationActionTooltip() 会直接
-                // Texts.translatable(我们放进去的值)，null 会在渲染悬浮提示时炸。
+                // labelKey 由原生按钮经 Texts.translatable 直接居中绘制，须预截断；tooltipKey 不可为 null
                 Object spec = ConfluxMenuButtonSpec.create(
                         sample.getClass(),
                         action,
@@ -262,20 +176,12 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    /**
-     * 我们那几行的悬浮提示 key（原生条目用的是 conflux 自己的
-     * {@code confluxmap.map.location_menu.*.tooltip}）。
-     *
-     * <p>他们造的按钮会把这个 key 原样塞进 {@code locationActionTooltips}，悬浮时由
-     * {@code hoveredLocationActionTooltip()} 走 {@code Texts.translatable(key)} 渲染 ——
-     * 传 null 的话那句 translatable 会在渲染时炸（{@code TranslatableContents.decompose()} 会拿
-     * null 去跑格式匹配），所以这里必须是真 key。
-     */
+    /** 插件菜单项悬浮提示语言 key（不可为 {@code null}，供原生 {@code hoveredLocationActionTooltip} 翻译）。 */
     @Unique
     private static final String slimefunhelper$LOCATION_MENU_TOOLTIP_KEY =
             "message.module.conflux-map-helper.location-menu.tooltip";
 
-    /** 地图界面的字体；拿不到就返回 null（调用方退化成“不截断”） */
+    /** 地图界面的字体；拿不到时返回 {@code null}（不截断） */
     @Unique
     private static Font slimefunhelper$menuFont() {
         try {
@@ -286,25 +192,13 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    /**
-     * 交给原生按钮当 {@code labelKey} 的文本：超宽时先按像素截断。
-     *
-     * <p>为什么必须在<b>追加 spec 的时候</b>就截断：文字是他们的 {@code Widgets.button(...)} 用
-     * {@code Texts.translatable(labelKey)} 渲染的（未知 key 直接回落成字面量），居中画在按钮里；
-     * 超出按钮宽度之后由原版那套“滚动 / 裁切”接管 —— 那一刻我们既看不到也改不了，
-     * 只能保证交出去的文字本身就装得下（可用宽度见 {@link ConfluxMenuOverlay#labelMaxWidth}）。
-     *
-     * @param label       条目文本（{@code ConfluxMenuContext#label()}，收集阶段已经是纯文本）
-     * @param nativeCount 原生条目数（决定这一行的热键数字，从而决定要给数字留多少位置）
-     * @param index       我们这一行的下标
-     */
+    /** 按面板可用宽度预截断按钮文本，避免原生按钮居中渲染时溢出滚动。 */
     @Unique
     private String slimefunhelper$buttonLabel(String label, int nativeCount, int index, Font font) {
         String text = label == null ? "" : label;
         FullscreenMapLocationMenu.Bounds bounds = slimefunhelper$bounds();
         if (bounds == null) {
-            // 没有面板几何就算不出可用宽度；这时他们的 addLocationMenuButtons 本来就取不到
-            // buttonX()，这一行根本画不出来，原样交出去即可
+            // 面板几何尚未就绪时原样返回
             return text;
         }
         int maxWidth = ConfluxMenuOverlay.labelMaxWidth(bounds.x(), bounds.width(), nativeCount, index, font);
@@ -312,17 +206,8 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
     }
 
     /**
-     * 第一段绘制：在他们 {@code drawLocationMenu(draw)} 之后（{@code renderContents} 的 RETURN）
-     * 把面板向下补齐到能装下我们那几行。
-     *
-     * <p>顺序依据（{@code ConfluxScreen#extractRenderState} 的字节码，0.1.16）：
-     * <pre>
-     *   renderContents(draw, ...)        // 他们的 drawLocationMenu(draw) 在里面，画面板背景
-     *   Screen.extractRenderState(...)   // 原版控件：他们造的按钮在这里画
-     *   renderAfterWidgets(draw, ...)    // 他们的热键提示在这里画
-     * </pre>
-     * 所以补背景必须放在第一段（放在后面会盖住已经画好的按钮），数字提示反而必须放到第三段
-     * （放在第一段会被按钮的背景覆盖）。
+     * 渲染顺序：{@code renderContents}（地图与面板背景）→ 原生按钮控件 → {@code renderAfterWidgets}（热键数字）。
+     * HEAD 建立已完成结构查询上下文，RETURN 向下扩展面板背景以免遮挡按钮。
      */
     @Inject(method = "renderContents(Lcn/net/rms/confluxmap/mc/ui/GuiDraw;IIF)V", at = @At("HEAD"), require = 0)
     private void slimefunhelper$onRenderContentsHead(
@@ -386,14 +271,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    /**
-     * 第二段绘制：与原版控件同一批画完之后，补上 conflux <b>没画</b>的那几行数字提示。
-     *
-     * <p>文字<b>不在这里画</b>：原生按钮已经按我们传进去的 {@code labelKey} 居中画过一遍了，
-     * 这里再画一遍就是用户看到的重影。conflux 的 {@code drawHotkeyHints} 会自己给列表下标 < 5 的槽位
-     * 画绿色数字（他们画在前面），所以我们只补他们画不到的那些槽位；没有那套提示的版本
-     * （探测出的 {@code confluxHotkeySlots} = 0）里所有数字都由我们画。
-     */
+    /** 在原生控件绘制完成后，仅补绘超出 conflux 自绘槽位上限的插件行热键数字。 */
     @Inject(method = "renderAfterWidgets", at = @At("RETURN"), require = 1)
     private void slimefunhelper$onRenderAfterWidgets(GuiDraw draw, int mouseX, int mouseY, float tickDelta, CallbackInfo ci) {
         try {
@@ -428,19 +306,12 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
             }
             int index = slimefunhelper$locationMenuIndexAt(event.x(), event.y());
             if (index >= 0) {
-                // 命中了我们的一行：先 dismissLocationMenu() 再跑动作（对齐他们的 performPendingLocationAction），
-                // 中间由 slimefunhelper$dismissLocationMenuThenRunAction 负责把我们的运行态也清掉。
-                // 判据要在 dismiss 之前算完：dismiss 会把 locationMenuBounds 置 null。
+                // 先关闭菜单再执行动作（对齐原生顺序），随后吞掉事件避免原生逻辑按面板外点击处理
                 slimefunhelper$dismissLocationMenuThenRunAction(index);
-                // 必须在这里拦下：他们下一句就是“点在面板外就 dismiss”，而我们的行在面板外。
-                // 我们已经在上面 dismiss 过了，这里只是把事件吞掉，别让他们的分支再走一遍。
                 cir.setReturnValue(true);
                 return;
             }
-            // 点在补出来的面板区域（行间缝隙 / 内边距）里：不能当成“点外面”把菜单关掉。
-            // 这里<b>只吞不关</b>，与原生一致 —— 他们自己的面板内边距（buttonY 之间的那几像素）
-            // 落进 locationMenuBounds.contains() 之后走的是“super.mouseClicked -> 没人接 ->
-            // pendingAction 仍为 null -> performPendingLocationAction() 什么都不做”，菜单同样留着。
+            // 点击在扩展面板内边距/行间隙上时仅吞掉事件、不关闭菜单，与原生面板内边距一致
             if (slimefunhelper$isOverExtraRows(event.x(), event.y())) {
                 cir.setReturnValue(true);
             }
@@ -460,12 +331,8 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
             if (index < 0 || index >= slimefunhelper$extraRowsShown) {
                 return;
             }
-            // 数字键命中：同样先 dismissLocationMenu() 再跑动作 —— 他们的 embeddedMenuHotkeyPressed
-            // 也是 pendingLocationAction -> performPendingLocationAction() -> dismiss 再 run；
-            // 他们的 keyPressed 走的是同一条 performPendingLocationAction，所以这里对齐同一条顺序。
+            // 命中插件热键槽位：先关闭菜单再执行动作，并在 HEAD 拦截以免落入原生热键处理
             slimefunhelper$dismissLocationMenuThenRunAction(index);
-            // 必须在 HEAD 拦下：他们的 keyPressed 会先问 embeddedMenuHotkeyPressed（0.1.9 的热键槽位）。
-            // 我们的行在他们的列表里，占的正好是他们第 nativeCount+index+1 个槽位，与显示的数字一致。
             cir.setReturnValue(true);
         } catch (Throwable e) {
             slimefunhelper$clearLocationMenuState();
@@ -474,17 +341,8 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
     }
 
     /**
-     * 第三道保险：嵌入模式（小地图 / 分屏里那块地图）由 {@code ConfluxScreen.keyPressed}
-     * 直接调 {@code embeddedMenuHotkeyPressed(keyCode)}，是条不完全经过
-     * {@code FullscreenMapScreen.keyPressed} 的捷径；万一将来多出别的调用点绕过上面那个 HEAD 注入，
-     * 这里再拦一次，让我们的行在任何路径下都跑我们自己的动作。
-     *
-     * <p>必须 {@code require = 0}：这个方法是较新的 conflux 才有的，（javap 实测老版本没有；将来改签名也一样），
-     * require = 1 会让整个 mixin 在这些版本上 apply 失败，连带地图界面一起坏掉。
-     *
-     * <p>命中我们的槽位就 {@code setReturnValue(true)}，并走与另外两处完全相同的
-     * {@code slimefunhelper$dismissLocationMenuThenRunAction(index)}（先 dismiss 再跑动作）；
-     * 不是我们的键一律放行，交给他们的 {@code actionForHotkey} 处理他们自己那几行。
+     * 拦截嵌入模式下的热键捷径（{@code require = 0}，旧版 conflux 无此方法）。
+     * 命中插件槽位时同样先关闭菜单再执行动作，非插件热键放行给原生处理。
      */
     @Inject(method = "embeddedMenuHotkeyPressed", at = @At("HEAD"), cancellable = true, require = 0)
     private void slimefunhelper$onEmbeddedMenuHotkeyPressed(int keyCode, CallbackInfoReturnable<Boolean> cir) {
@@ -496,8 +354,6 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
             if (index < 0 || index >= this.slimefunhelper$extraRowsShown) {
                 return;
             }
-            // conflux 原生这条捷径同样是 pendingLocationAction -> performPendingLocationAction()（dismiss 再 run），
-            // 我们的行并进他们列表之后也吃同一套语义：先关菜单，再跑我们的动作。
             slimefunhelper$dismissLocationMenuThenRunAction(index);
             cir.setReturnValue(true);
         } catch (Throwable e) {
@@ -506,12 +362,12 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    /** 收集条目（他们的事件广播），并脱下 conflux 的类型 */
+    /** 广播菜单收集事件，获取本插件附加条目。 */
     @Unique
     private List<ConfluxMenuContext> slimefunhelper$collectLocationMenuOptions() {
         ArrayList<ConfluxMenuContext> options = new ArrayList<>();
         if (!ConfluxMapHooks.getInstance().isEnabled()) {
-            // conflux 没装、或版本结构与适配目标不符：整块不产出条目（覆盖层那边同样有门禁）
+            // conflux 未启用或结构不兼容时不产出条目
             return options;
         }
         try {
@@ -523,7 +379,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         return options;
     }
 
-    /** 把 conflux 侧的类型全部收在这个方法里，外面只见我们自己的类型 */
+    /** 将 conflux 当前目标与结构点转换为插件自有 {@link ConfluxMenuTarget}。 */
     @Unique
     private ConfluxMenuTarget slimefunhelper$currentLocationTarget() {
         FullscreenMapLocationMenu.Target target = slimefunhelper$target();
@@ -566,7 +422,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         return ConfluxCompletedStructures.buildWorldKey(session.world().serverId(), session.world().worldId());
     }
 
-    /** 目标 Y = 地面 + 1；拿不到就用玩家当前 Y，再不行退回他们面板的 y */
+    /** 目标 Y 优先取地面高度，否则回落到玩家当前 Y 或面板 Y。 */
     @Unique
     private int slimefunhelper$resolveTargetY(FullscreenMapLocationMenu.Target target) {
         try {
@@ -587,10 +443,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         return bounds == null ? 0 : bounds.y();
     }
 
-    /**
-     * {@code Target.blockY()} 是包私有方法，而 Target 本身也是包级私有类型，
-     * 跨包不能直接调用；这里用反射读。0.1.16 里它在（语义：地面 + 1，未知则 empty）。
-     */
+    /** 通过反射调用包级私有 {@code Target#blockY()}（返回地面高度，未知时为 empty）。 */
     @Unique
     private static OptionalInt slimefunhelper$invokeBlockY(Object target) throws Exception {
         Method method = slimefunhelper$blockYMethod(target.getClass());
@@ -610,15 +463,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         return found;
     }
 
-    /**
-     * conflux 自己会画数字提示的槽位数；整个进程只探测一次，之后走缓存。
-     *
-     * <p>较新的 conflux 有 {@code drawHotkeyHints} + {@code hotkeyLabel(int)} + {@code HOTKEY_KEYS}；
-     * 没有这套提示的老版本里槽位数 = 0，我们那几行的数字全部由我们画。
-     *
-     * <p>全部走反射：{@code FullscreenMapLocationMenu} 及其成员是包级私有 / private 的，
-     * 而且老版本上压根没有这些成员 —— 任何 {@code @Shadow} 或 require = 1 的注入都会直接挂。
-     */
+    /** 探测并缓存 conflux 自绘热键提示的槽位数（无热键提示的版本返回 0）。 */
     @Unique
     private static int slimefunhelper$confluxHotkeySlots() {
         if (slimefunhelper$hotkeySlotsProbed) {
@@ -630,15 +475,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         return slots;
     }
 
-    /**
-     * 主判据是 {@code hotkeyLabel(i)} 的<b>实际返回值</b>：他们的绘制循环就是
-     * {@code String label = hotkeyLabel(index); if (label == null) return;}，
-     * 所以「前几个下标拿得到标签」与他们「会画哪几行」本来就是同一件事 ——
-     * 既不依赖 {@code HOTKEY_KEYS} 这个私有字段，也不受 {@code drawHotkeyHints} 的签名变化影响。
-     *
-     * <p>只有 {@code hotkeyLabel} 在、却调不动时（例如将来改成实例方法）才退回读
-     * {@code HOTKEY_KEYS.length}；两样都拿不到就按 0 处理（= 所有数字都由我们画）。
-     */
+    /** 优先通过 {@code hotkeyLabel(int)} 返回值判定槽位数，失败时回落读取 {@code HOTKEY_KEYS.length}。 */
     @Unique
     private static int slimefunhelper$probeConfluxHotkeySlots() {
         Class<?> menu = FullscreenMapLocationMenu.class;
@@ -668,31 +505,10 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
     }
 
     /**
-     * 取一个**已存在**的 {@code Action} 常量给我们的 ButtonSpec 占位。
-     *
-     * <p>枚举是闭集，不能新增值（用户硬约束），所以只能借一个现成的。选 {@code CLEAR_HIGHLIGHT}：
-     * <ul>
-     *   <li><b>副作用最小</b>：{@code runLocationAction} 里它只做
-     *       {@code waypointHighlightState.clear()}，而那个 clear 就是 {@code this.target = null} ——
-     *       只影响客户端那个「已高亮的位置 / 路径点」标记，不发包、不换界面、不传送、不删数据；</li>
-     *   <li><b>不碰他们的按钮字段</b>：{@code addLocationMenuButtons()} 末尾的 switch 只给
-     *       {@code SET_WAYPOINT / EDIT_WAYPOINT / SHARE_LOCATION / TELEPORT} 赋值
-     *       （{@code setWaypointLocationButton / editWaypointLocationButton / shareLocationButton /
-     *       teleportLocationButton}），{@code CLEAR_HIGHLIGHT} 落在那个空的 fall-through 分支里。
-     *       之前借的 {@code TELEPORT} 会把他们那个 {@code teleportLocationButton} 覆盖成我们最后一行，
-     *       连「传送目标不可用」的提示分支都会被带偏；</li>
-     *   <li><b>0.1.16 / 0.1.18 都有</b>：javap 实测两版的 {@code Action} 都含
-     *       {@code CLEAR_HIGHLIGHT}（0.1.18 只是在末尾多了一个 {@code LOOT}，
-     *       而 {@code LOOT} 与它一样落在 switch 的空分支里）。</li>
-     * </ul>
-     *
-     * <p><b>为什么还得这么小心</b>：正常路径上我们的行走不到 {@code runLocationAction} ——
-     * {@code mouseClicked} / {@code keyPressed} / {@code embeddedMenuHotkeyPressed} 三处 HEAD 注入都会
-     * 先手拦下并 {@code setReturnValue(true)}。但运行态（{@code extraRowsShown}）可能因为异常或时序
-     * 被清成 0 而按钮还在，那一刻原版控件自己的 onPress 仍会把 {@code pendingLocationAction}
-     * 设成这个占位常量、进而 {@code performPendingLocationAction()} → {@code runLocationAction}。
-     * <b>最坏情况：用户当前高亮的位置标记被清掉</b>（再点一次「高亮」即可恢复）。
-     * 换成 {@code TELEPORT} 的话，同一条路径会真的把人传送过去 —— 代价完全不对等。
+     * 为插件 {@code ButtonSpec} 借用已存在的 {@code Action.CLEAR_HIGHLIGHT} 常量作为占位值。
+     * 该常量在 {@code addLocationMenuButtons} 的 switch 中落入空分支（不会覆盖
+     * {@code teleportLocationButton} 等按钮引用），且即便误触发 {@code runLocationAction}
+     * 也仅清除客户端高亮，无传送或发包副作用。
      */
     @Unique
     private static Object slimefunhelper$placeholderAction(Object sample) {
@@ -719,20 +535,14 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    /**
-     * conflux 自己的条目数。
-     *
-     * <p>来源是 {@code locationMenuButtonSpecs} 返回处量到的 {@link #slimefunhelper$nativeSpecCount}：
-     * 那是他们**当次真的会画出来的**条目数（含被禁用的），比别处推算更准。
-     * 注入没跑到（例如列表为空提前返回）时用兜底值，保证几何不塌。
-     */
+    /** 返回当次菜单的原生条目数；未记录时使用兜底值 {@link #slimefunhelper$FALLBACK_NATIVE_COUNT}。 */
     @Unique
     private int slimefunhelper$nativeButtonCount() {
         int count = this.slimefunhelper$nativeSpecCount;
         return count > 0 ? count : slimefunhelper$FALLBACK_NATIVE_COUNT;
     }
 
-    /** 条目表的懒初始化访问器：初始化器不可依赖（见字段注释），所有读写都必须过这里 */
+    /** 懒初始化访问器（避免依赖 Mixin {@code @Unique} 字段声明初始化器）。 */
     @Unique
     private List<ConfluxMenuContext> slimefunhelper$locationMenuOptions() {
         if (this.slimefunhelper$locationMenuOptions == null) {
@@ -780,36 +590,13 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
 
 
     /**
-     * 跑我们的动作，并<b>对齐原生</b>地收起位置菜单。
-     *
-     * <p>为什么必须收：我们的行已经并进他们的列表，点它 == 点他们面板里的一行。
-     * 原生顺序是（{@code MapLocationMenuController#performPendingLocationAction()}，0.1.16 反编译）：
-     * <pre>
-     *   ConfluxStateAccess.dismiss(this);                                   // 1876-1885
-     *   this.runLocationAction(action, target, waypoint, playerId, this);
-     * </pre>
-     * 先关菜单再执行 —— 因为动作里可能打开聊天界面 / 别的 Screen（例如他们的 SHARE_LOCATION），
-     * 反过来做就会先开界面、再被 dismiss 的 {@code rebuildWaypointControls()} 在已换掉的界面上做文章。
-     * 所以这里同样先 {@code dismissLocationMenu()}，再跑我们的动作。
-     *
-     * <p>dismiss 之后我们的动作仍然跑得动：它读的是<b>我们自己的</b>运行态
-     * （{@code slimefunhelper$locationMenuOptions} / {@code slimefunhelper$locationMenuClickTarget}），
-     * 而 {@code dismissLocationMenu()} 只清他们自己的字段，碰不到我们这两个。
-     *
-     * <p>{@code clearLocationMenuState()} 紧跟在 dismiss 后面、动作之前：这一步不能省，
-     * 否则同一帧 / 下一帧还可能用同一批过期条目再命中一次。它同时把我们的行数归零，
-     * 于是 {@code embeddedMenuHotkeyPressed}（嵌入模式的捷径）也拦不下任何东西了。
-     *
-     * <p>dismiss 抛异常时仍然执行动作并清掉我们自己的状态（用户已经点了，功能不该跟着陪葬），
-     * 但绝不在“菜单还开着”的前提下留下可命中的状态 —— 否则下一次点击会再跑一遍同一个动作。
-     * 这里用 {@code Exception} 而不是 {@code Throwable}：{@code Error} 该原样上报；
-     * 日志走 {@code Debug.getLogger().warn} 并打了去重闸，不会每次点击都刷一条。
+     * 先关闭位置菜单并清空插件运行态，再执行对应动作。
+     * 顺序与原生 {@code performPendingLocationAction} 一致，避免动作打开其他界面后被 dismiss 干扰；
+     * 即使 dismiss 失败仍继续清理并执行动作，防止过期条目被重复触发。
      */
     @Unique
     private void slimefunhelper$dismissLocationMenuThenRunAction(int index) {
-        // 条目与目标必须在 dismiss/clear **之前**抓下来：clearLocationMenuState() 会清空
-        // slimefunhelper$locationMenuOptions() 这个活列表，也会把 locationMenuClickTarget 置 null，
-        // 放到后面再读就是永远读不到东西（点击「菜单照关、动作不执行」的成因）。
+        // 必须在 dismiss 与 clearLocationMenuState 之前捕获条目与目标，清空后无法再读取
         List<ConfluxMenuContext> options = slimefunhelper$locationMenuOptions();
         ConfluxMenuContext option = index >= 0 && index < options.size() ? options.get(index) : null;
         ConfluxMenuTarget target = this.slimefunhelper$locationMenuClickTarget;
@@ -841,7 +628,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    /** 面板没了 / 出异常：只清我们的运行态，不碰他们的任何字段 */
+    /** 仅清理本插件菜单运行态，不修改 conflux 字段。 */
     @Unique
     private void slimefunhelper$clearLocationMenuState() {
         this.slimefunhelper$extraRowsShown = 0;
@@ -849,9 +636,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         slimefunhelper$locationMenuOptions().clear();
     }
 
-    /**
-     * 实机可验证信号：把「并进列表」的几何打一次日志（只在数字变化时），验收方按行数/坐标即可判断。
-     */
+    /** 行数或热键槽位数变化时记录一次合并菜单几何信息。 */
     @Unique
     private void slimefunhelper$logMerge(
             int nativeCount, int rows, int boundsX, int boundsY, int width, int height, boolean extended) {

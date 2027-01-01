@@ -4,10 +4,7 @@ import me.zuogeren.slimefunhelperplus.module.conflux.probe.WaypointCaptureProbe.
 import net.minecraft.client.player.LocalPlayer;
 
 /**
- * 捕获点 → conflux 视觉/坐标的共用转换。
- *
- * <p>标记（{@code MarkerApi}）与路径点（{@code WaypointApi}）两条路都要同一套规则 ——
- * 名字压平、颜色序号转 ARGB、预乘的坐标除回去。放在一个地方，避免两边各写一份之后慢慢漂移。
+ * 捕获点到 conflux 标记/路径点的共用转换规则（标签压平、颜色映射、维度坐标换算与距离计算）。
  */
 public final class SfPointStyle {
 
@@ -17,13 +14,7 @@ public final class SfPointStyle {
     /** conflux 对空 label 画的是问号；我们也用同一个兜底 */
     private static final String UNKNOWN_LABEL = "?";
 
-    /**
-     * Xaero {@code WaypointColor} 的十六进制值，按枚举序号排列。
-     *
-     * <p>顺序即宿主传入的 {@code color} 语义（{@code WaypointColor.ordinal()}），
-     * 16 个值取自 xaerominimap 26.5.1 的 {@code WaypointColor#<clinit>}（javap 逐条核过，
-     * 含 {@code sipush} 与 {@code iconst_m1} 的那几个）。
-     */
+    /** 按 Xaero {@code WaypointColor#ordinal()} 顺序排列的 ARGB 颜色表。 */
     private static final int[] XAERO_COLORS = {
         -16777216, -16777046, -16733696, -16733526,
         -5636096, -5635926, -22016, -5592406,
@@ -36,12 +27,7 @@ public final class SfPointStyle {
 
     private SfPointStyle() {}
 
-    /**
-     * 把宿主的点名字压成一条能直接画出来的标签。
-     *
-     * <p>SearchLabel 的名字是多行的（{@code Label:\nBlock:…}），而 conflux 的方框只取首字符、
-     * 全屏又把整条单行画出来 —— 不压平的话方框里会出现换行符那个怪字形。
-     */
+    /** 将点名称压平为单行可渲染标签，去除换行、控制字符与样式码并截断长度。 */
     public static String label(CapturedPoint point) {
         String raw = point.name();
         if (raw == null || raw.isEmpty()) {
@@ -66,11 +52,8 @@ public final class SfPointStyle {
     }
 
     /**
-     * 宿主口径 → conflux 口径的除数。
-     *
-     * <p>conflux 存的是「该维度的原始方块坐标」。宿主里 StructureLabel / SearchLabel / Warps
-     * 在提交前乘过 {@code coordinateScale}（下界 ×8），EntityLog 与旅行点没乘 ——
-     * 所以只对乘过的那批除回去。
+     * 返回将宿主坐标还原为当前维度原始方块坐标的除数。
+     * 仅对提交前已乘 {@code coordinateScale} 的来源（StructureLabel / SearchLabel / Warps）执行除法。
      */
     public static double coordinateScale(CapturedPoint point) {
         return point.preScaled() && point.coordinateScale() > 0 ? point.coordinateScale() : 1.0;

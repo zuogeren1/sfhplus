@@ -36,19 +36,10 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * 自绘 ClickGui 主屏。
+ * 自绘 ClickGui 主屏，仅依赖 {@link Ef} 提供的调色板与几何常量，复用宿主止于 {@link GenericScreen}。
  *
- * <p>只依赖 {@link Ef} 给出的调色板与几何常量，不写死任何具体色值；
- * 换外观时改 {@code Ef} 那层即可。
- *
- * <p>版式：顶部深色命令栏（两套主题都是深色）、左侧分组列、中间模块记录行、右侧模块详情、底部状态条。
- * 全部自绘，复用宿主只到 {@link GenericScreen} 为止。
- *
- * <p>不碰宿主的 {@code ClickGuiMetaData}：面板位置不复用旧界面那套，也就不存在两套布局互相覆盖。
- * 每个分组各记一个滚动位置，切分组不会跳回顶部。
- *
- * <p>坐标约定：宿主先把矩阵平移到元素原点再回调，所以画的时候一律用局部坐标；
- * 鼠标给的是屏幕坐标，判定前必须先减去元素自身的 {@code x()/y()}。
+ * <p>布局包含顶部深色命令栏、左侧分组列、中间模块列表、右侧详情与底部状态条；不读写宿主
+ * {@code ClickGuiMetaData}，各分组独立保存滚动位置。绘制回调使用局部坐标，鼠标判定需先扣除元素原点偏移。
  */
 public class EndfieldClickGuiScreen extends GenericScreen {
     /** 伪分组：把宿主所有分组里的模块摊平成一张表，只给顶部「ALL」分类用。 */
@@ -89,14 +80,14 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     private int btnY;
     private int btnW;
     private int btnH;
-    /** 窗口矩形：界面不再铺满屏幕，只占中间一块。 */
+    /** 居中窗口矩形。 */
     private int winX;
     private int winY;
     private int winW;
     private int winH;
     /** 命令栏的实际高度：分类换行时变高。 */
     private int barH = BAR_H;
-    /** 顶部命令栏：主屏与各分类页共用一条，切分类不再开新屏。 */
+    /** 顶部命令栏：主屏与各分类页共用，在同一窗口内切换分类。 */
     private EndfieldTabBar tabBar = new EndfieldTabBar();
     private boolean hoverDetail;
     private long hoverDetailStart;
@@ -479,7 +470,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
 
         // 搜索框交给原版 EditBox：输入法、退格、粘贴都由 MC 自己处理
         int searchWidth = searchWidth(mainW);
-        // 前缀 `//` 也占位：输入框起点按实测宽度让开，字不会压到前缀上
+        // 输入框起点让开前缀 "//" 的渲染宽度，避免文字重叠
         int prefixW = Ef.trackedWidth("//", 1) + 4;
         EditBox box = HostControls.editBox(
                 winX + railW + searchX(mainW) + 4 + prefixW,

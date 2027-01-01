@@ -93,16 +93,10 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EntityType;
 
 /**
- * 模块配置页：把 {@code getEditableConfig()} 里的条目按真实配置前缀分组，画成一张表单。
+ * 模块配置页：将 {@code getEditableConfig()} 按配置路径前缀分节展示。
  *
- * <p>整页只有**一个**绘制控件、铺满屏幕，所有绘制与命中都用屏幕绝对坐标。
- * 之前按窗口切成几个子控件时，坐标系一层套一层（控件偏移 + 局部 + 裁剪），
- * 每加一个特性就要重算一遍，这里直接去掉那一层。
- *
- * <p>控件分两类：开关 / 整数步进 / 比例滑杆 / 枚举下拉 / 键位绑定 / 颜色各走专用控件；
- * 其余类型（列表、引用、格式化文本等）统一走「对象 → 文本 → 对象」——
- * 文本由 ref 自己的 {@code AttrKeyValue} 负责转换，和原配置界面同一套 stringify 工厂，
- * 所以这里不再有「不支持」的分支。
+ * <p>整页使用单个铺满屏幕的绘制控件，绘制与命中统一采用屏幕绝对坐标。
+ * 开关、数值、枚举、键位、颜色、名单与文本等类型使用专用自绘控件，其余复杂类型交由只读展示或专用编辑页处理。
  */
 public class EndfieldModuleConfigScreen extends GenericScreen {
     private static final int BAR_H = 22;
@@ -125,7 +119,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     private static final int FIELD_TOP = FieldEditor.FIELD_TOP;
     /** 值框右侧箭头占的宽度：点这一段开候选列表，点其余位置开编辑。 */
     private static final int ARROW_W = 14;
-    /** GUI 设置行的入口块文案：这一格点开的是宿主那一整套编辑屏。 */
+    /** GUI 设置行的入口块文案。 */
     private static final String GUI_SETTING_CHIP = "编辑   ▾";
 
     /** 文本值为空串时的显示：空是合法取值（例如音乐路径空 = 不播），画成一个字免得像坏掉的控件。 */
@@ -502,13 +496,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     }
 
     /**
-     * 把模块自定义控件挂到屏幕上，只挂视口内的那些。
-     *
-     * <p>与输入框同一条规矩：增删控件不能发生在点击/渲染的遍历里，所以统一在 tick 做。
-     *
-     * <p>必须按视口裁剪：字体列表这类模块一次塞几百个按钮，全挂上去每帧都要走一遍渲染与命中，
-     * 屏幕外那些既看不见又白花时间。挂上去的集合只在滚动跨过一行时才变，
-     * 所以这里按对象身份比对，没变就只更新位置。
+     * 在 tick 阶段同步视口内的模块自定义控件，避免在点击/渲染遍历期间增删屏幕子控件，
+     * 并按视口裁剪减少大量按钮的每帧开销；集合未变化时仅更新位置。
      */
     private void syncCustomWidgets() {
         int top = bodyTop();
@@ -621,15 +610,12 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             }
             startListSearch(panelBox);
         }
-        // 宿主控件不再嵌进本屏：没有专用控件的类型由 paintReadOnly 画成只读文本
+        // 无专用控件的类型由 paintReadOnly 以只读文本展示
     }
 
     /**
-     * 本屏自己画的控件：开关 / 数值 / 枚举 / 键位 / 颜色 / 名单 / 文本，以及"一条记录里几个 double"（例如 {@code Vec2}）。
-     * 后者也必须在列，否则行里画的是自己的滑杆、点击却让给宿主控件，两头都没接上。
-     *
-     * <p>不在列的类型一律画成只读文本（{@link #paintReadOnly}）：宿主那套编辑器是另一套外观，
-     * 混进同一张表里比暂时不可编辑更难看。
+     * 判断配置项是否由本屏专用控件渲染（包含数值型记录，使绘制与点击归属一致）；
+     * 其余类型由 {@link #paintReadOnly} 以只读文本展示。
      */
     private boolean nativeControl(WrapperConfigRef<?> ref) {
         Ref<?> value = ref.ref();
@@ -864,15 +850,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     }
 
     /**
-     * 把宿主自己造的图标按钮换成本界面的画法。
-     *
-     * <p>模块的 {@code addCustomWidgets} 里，输入框、开关都走工厂，但列表入口是宿主
-     * {@code WidgetUtils.createOpenListModifyScreenButton} 直接造的：它把写死的绿色精灵图
-     * 塞进 {@code IconElement}，工厂连插手的机会都没有。所以只能在这一层换掉——
-     * 控件本身（点击、说明框）原样保留，只换渲染。
-     *
-     * <p>只认「图标 + 点击」这一种形态：别的图标按钮（文件树、颜色编辑器…）各有各的语义，
-     * 一律不动，免得把不相干的按钮也画成列表入口。
+     * 替换宿主 {@code WidgetUtils.createOpenListModifyScreenButton} 硬编码的绿色图标按钮渲染，
+     * 保留原点击与提示行为；仅匹配纯图标点击按钮，不影响文件树、颜色编辑器等其他图标按钮。
      */
     private void restyleCustomWidgets() {
         EndfieldElementFactory factory = new EndfieldElementFactory(light());
@@ -1249,18 +1228,12 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
             paintLabelVec(ctx, p, y, ref, label3.xLabel(), label3.yLabel(), label3.zLabel(),
                     label3.data().x(), label3.data().y(), label3.data().z(), mouseX, mouseY);
         } else {
-            // 没有专用控件的类型：按值形态画成只读文本，不再退回宿主控件。
-            // 一半自绘一半宿主会让同一张表里出现两种外观，宁可这一格暂时不可编辑。
+            // 无专用控件的类型统一以只读文本展示，保持界面外观一致
             paintReadOnly(ctx, p, y, right, raw);
         }
     }
 
-    /**
-     * 没有专用控件的类型画成只读文本：右对齐、次要色、悬停出完整值。
-     *
-     * <p>这些类型（物品模板、音效、GUI 设置、列表映射…）宿主各有自己的编辑器，但那是另一套外观；
-     * 同一张表里混两种控件比暂时不可编辑更难看，所以这里只显示、不接点击。
-     */
+    /** 将无专用控件的类型以右对齐次要色只读文本展示，截断时由悬停提示补全。 */
     private void paintReadOnly(VDrawContext ctx, EfCanvas.Palette p, int y, int right, Object raw) {
         String text = readOnlyText(raw);
         int maxW = Math.max(60, contentWidth / 2);
@@ -1486,14 +1459,7 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         Ef.text(ctx, entrySetChipText(set), chip.x() + 5, chip.y() + 2, open ? p.paper() : p.ink());
     }
 
-    /**
-     * GUI 设置：一个入口块，点开宿主那一整套编辑屏。
-     *
-     * <p>它由十来个分量组成（文本、背景、标题、按钮、输入框、滑条、选择项），
-     * 还带「当前风格用不用自定义配色」「滑条关掉时后两项不出现」这类联动；
-     * 自绘一份等于把宿主的编辑器重写一遍，两边的默认值还会各自漂移。
-     * 所以这里只摆入口，编辑能力借宿主的——与键值表、列表同一个思路。
-     */
+    /** GUI 设置入口块，点击进入 {@code GuiSettingPage} 详细页。 */
     private void paintGuiSetting(VDrawContext ctx, EfCanvas.Palette p, int y) {
         Box chip = guiSettingChip(y);
         Ef.cutFill(ctx, chip.x(), chip.y(), chip.w(), chip.h(), p.chip(), Ef.CUT);
@@ -1548,22 +1514,13 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         return new Box(controlRight() - width, rowY + 3, width, 12);
     }
 
-    /**
-     * 列表类配置的计数块：与名单同一套外观，但点开的是宿主的列表编辑器。
-     *
-     * <p>元素带 {@code NBTType}，增删行要按元素类型重建，自绘一份等于重写宿主的列表编辑器；
-     * 这里只把「有几项」摆出来，点开交给宿主——外观上仍是一个切角块，不会露出宿主控件。
-     */
+    /** 集合/映射类配置的计数入口块，点击打开对应宿主编辑屏。 */
     private void paintCountChip(VDrawContext ctx, EfCanvas.Palette p, int y, WrapperConfigRef<?> ref, String text) {
         EndfieldWidgets.paintCountChip(ctx, p, y, controlRight(), text, Ef.CUT, listPanel == ref);
     }
 
     /**
-     * 把宿主的列表编辑器作为浮层开到这一行下方。
-     *
-     * <p>列表元素带 {@code NBTType}，增删行要按元素类型重建，自绘一份等于重写宿主的编辑器；
-     * 所以这里只借它的编辑能力，浮层位置与关闭时机仍由本屏控制——行里那个切角块才是入口，
-     * 不会出现「一半自绘一半宿主」的割裂。
+     * 打开宿主的列表或映射编辑屏（集合元素带 {@code NBTType}，借宿主编辑器处理增删与类型重建）。
      */
     private void openHostEditor(WrapperConfigRef<?> wrapper, int rowY) {
         Object raw = wrapper.ref().getValue();
@@ -1770,11 +1727,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     }
 
     /**
-     * 打开实体类型集合的编辑屏。
-     *
-     * <p>这一项不是 {@code EntrySet}：它由「生成组 + 追加 + 排除」三段拼出来，
-     * 宿主的注册表选择屏只认一个扁平集合，套上去会把三段结构压平。
-     * 所以借它自己的编辑屏，写回时整份替换。
+     * 打开实体类型集合编辑屏：该配置包含「生成组 + 追加 + 排除」三段结构，
+     * 需使用宿主专用编辑屏整份替换，不能套用扁平的注册表选择屏。
      */
     private void openEntityTypeSet(WrapperConfigRef<?> wrapper, EntityTypeEntrySet set) {
         HostEditors.openEntityTypeSet(
@@ -2029,11 +1983,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
     }
 
     /**
-     * 这一屏要列哪些候选：id 与显示名各筛一遍；显示名交给宿主的 {@code FilterService#nameMatch}，
-     * 于是中文名可以用全拼与首字母搜（「lieyanren」/「lyr」都能命中「烈焰人」），和宿主自己的列表一致。
-     *
-     * <p>结果按「注册表 + 搜索词」缓存：拼音转换不便宜，每帧对几百个候选重算会拖慢界面，
-     * 只有搜索词变了才重算一次。
+     * 按注册表与搜索词过滤候选 id（显示名经宿主 {@code FilterService#nameMatch} 支持全拼与首字母），
+     * 结果按搜索词缓存以避免每帧重复做拼音匹配。
      */
     private List<Identifier> listShown(EntrySet<?> set) {
         List<Identifier> ids = sortedIds(set);

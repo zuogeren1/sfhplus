@@ -8,18 +8,10 @@ import java.util.Set;
 import me.zuogeren.slimefunhelperplus.module.custommodel.format.ysm.RawYsmModel;
 
 /**
- * YSM 的动画控制器状态机：一个控制器管一个槽（{@code player.parallel_0}、{@code player.new} …）。
- *
- * <p>语义对齐 YSM 的 {@code ParallelControllerDiscovery} + {@code BedrockAnimationController}：
- * 从 {@code initialState} 开始，每帧按当前状态的 {@code transitions} 顺序找第一条成立的跳转
- * （跳到没有动画的空状态时继续往下试，防止中间态卡一帧），再按新状态的 {@code animations}
- * 顺序把所有成立的动画交给调用方当覆盖层播 —— <b>不是</b>取第一条，一个状态本来就允许同时播多条。
- *
- * <p>{@code onEntry} / {@code onExit} 里的语句照 YSM 在跳转瞬间执行，模型靠它维护
- * {@code v.swing_sword} 这类连击游标；{@code onExit} 拿到的是旧状态已经走了多久，
- * 与 YSM 的 {@code AnimationPlayer} 时间一致。
- *
- * <p>条件求值复用 {@link MolangExpression}，未知量按 NaN → 比较为假，不会误判成真。
+ * YSM 动画控制器状态机（对应 {@code player.parallel_0} / {@code player.new} 等槽位）。
+ * 每帧按 {@code transitions} 顺序取首条成立跳转（跳过无动画的中间空态），输出新状态中所有成立的
+ * {@code animations} 并行播放；跳转时依次执行 {@code onExit}/{@code onEntry}，条件求值复用
+ * {@link MolangExpression}（未知量按 NaN 判假）。
  */
 public final class ModelController {
 
@@ -30,21 +22,9 @@ public final class ModelController {
     public record Transition(String target, MolangExpression.Expr condition) {}
 
     /**
-     * 进入一个状态时的过渡混合数据，对应 YSM 的 {@code blend_transition} 与 {@code blend_via_shortest_path}。
-     *
-     * <p>SPM 把这两项挂在**目标状态**上：{@code AnimationControllerRuntime#transitionToEntry} 用
-     * {@code nextState.getBlendTransition()} 设插值器、用 {@code nextState.isBlendViaShortestPath()}
-     * 选旋转混合模式，所以这里也按目标状态存，与「从哪个状态来」无关。
-     *
-     * <p>{@code seconds} 是总时长（秒）：YSM 的 {@code blend_transition} 数值就是秒，SPM 的
-     * {@code TicksInterpolator} 内部乘 20 换成 tick。{@code times}/{@code progress} 是分段线性的
-     * 权重曲线，只有 {@code blend_transition} 写成对象时才有，空数组表示按 {@code seconds} 线性。
-     * {@code progress} 是「新姿态占多少」：0 = 旧姿态、1 = 新姿态（SPM 的
-     * {@code LinearKeyframeInterpolator} 存的是 1 - 该值）。
-     *
-     * <p>{@code declared} 表示模型确实给了过渡数据（曲线，或非 0 的标量）。标量 0 与「没写」在
-     * 二进制里同形（{@code RawControllerState} 没保留「标量还是曲线」那个标志位），都算未声明，
-     * 由调用方决定兜底时长。
+     * 目标状态的过渡混合数据（{@code blend_transition} / {@code blend_via_shortest_path}）。
+     * {@code seconds} 单位为秒；对象曲线展开到 {@code times}/{@code progress}（新姿态占比 0..1）；
+     * 标量 0 与未声明在二进制中同形，均置 {@code declared = false}。
      */
     public record Blend(float seconds, boolean shortestPath, float[] times, float[] progress,
             boolean declared) {
@@ -86,16 +66,8 @@ public final class ModelController {
     }
 
     /**
-     * 由代码侧直接驱动的槽：主体态 {@code main} 与手部三层 {@code hold_*} / {@code swing} / {@code use}。
-     *
-     * <p>YSM 给这几个槽注册的是 {@code PlayerMainPredicate} / {@code MainhandPredicate} /
-     * {@code OffhandPredicate} / {@code SwingPredicate} / {@code UsePredicate} 这类**代码控制器**，
-     * 我们已经按 {@link ItemClassifier} 的优先级在 {@code ModelRuntime} 里实现了同一套判定。
-     * 模型若把默认状态机整份抄进 {@code controller.json}，再求值一次等于把同一段动画叠两遍。
-     *
-     * <p>{@code pre_*} / {@code post_*} 八个槽不在这里：YSM 用 {@code multi(...)} + {@code EmptyPredicate}
-     * 注册它们（{@code PlayerControllerCollection:39-60}），没有代码侧对应物，纯靠模型自己的状态机驱动，
-     * 丢掉就等于这些槽永远不播。
+     * 由 {@code ModelRuntime} 代码侧直接驱动的槽位；模型内嵌同名默认状态机时整条忽略以免重复叠加。
+     * {@code pre_*} / {@code post_*} 由模型控制器自行驱动，不在此集合内。
      */
     private static final Set<String> CODE_SLOTS = Set.of(
             "main", "hold_mainhand", "hold_offhand", "swing", "use");
@@ -203,19 +175,8 @@ public final class ModelController {
     }
 
     /**
-     * 解析一个状态的 {@code blend_transition} / {@code blend_via_shortest_path}。
-     *
-     * <p>数值单位是**秒**：SPM 的 {@code TicksInterpolator} 构造时乘 20 换成 tick，求值时再除回去，
-     * 所以对外按秒给、由调用方自己换算成 tick 或帧。
-     *
-     * <p>写成对象时是「时间(秒) → 权重」的分段线性曲线；SPM 的 {@code LinearKeyframeInterpolator}
-     * 存的是 {@code 1 - 权重}（0 表示旧姿态），这里换成「新姿态占比」，语义与 {@link Blend#weight} 一致。
-     *
-     * <p>{@code declared} 只能靠「标量非 0」判断：二进制里本来有一个「标量还是曲线」的标志位，
-     * 但 {@link RawYsmModel.RawControllerState} 没保留它，显式写 0 与不写在这里无法区分。
-     *
-     * <p>控制器级的 {@code transitionLengthTicks} 不在这里：它是「控制器没声明过渡时用多久」的
-     * 兜底，由调用方（{@code ModelRuntime}）持有，见 {@link #transitionSeconds}。
+     * 解析目标状态的 {@code blend_transition}（秒或分段曲线，转换为新姿态占比 0..1）与 {@code blend_via_shortest_path}。
+     * 二进制未区分显式 0 与未写，仅曲线或非零标量置 {@code declared = true}；兜底时长由调用方传入。
      */
     private static Blend blend(RawYsmModel.RawControllerState state) {
         boolean shortest = state.blendViaShortestPath;
@@ -265,43 +226,19 @@ public final class ModelController {
         return current;
     }
 
-    /**
-     * 进入 {@code state} 时的过渡混合数据；状态不存在时返回 {@link Blend#NONE}。
-     *
-     * <p>过渡挂在**目标状态**上（SPM {@code AnimationControllerRuntime:337,367} 取的是
-     * {@code nextState} 的 blendTransition / blendViaShortestPath），所以 {@code fromState}
-     * 只用于「从哪来」的日志与将来的按来源分叉，不参与取值。
-     */
+    /** 返回进入目标 {@code state} 的过渡数据（挂在目标状态上）；状态不存在时返回 {@link Blend#NONE}。 */
     public Blend blendInto(String fromState, String state) {
         State target = stateOf(state);
         return target == null ? Blend.NONE : target.blend();
     }
 
-    /**
-     * 从 {@code fromState} 切到 {@code toState} 的过渡时长（秒）。
-     *
-     * <p>模型没声明 {@code blend_transition} 时用 {@code fallbackSeconds}，由调用方决定传什么：
-     * 控制器级的 {@code transitionLengthTicks / 20}（SPM 的 {@code AnimationControllerInstance}
-     * 构造参数，玩家槽位是 0.0f 或 0.1f，见 {@code PlayerAnimationController:44-67}），
-     * 或者 0.0F 表示硬切。
-     *
-     * <p>注意 SPM 的模型状态路径其实**不**回落到控制器级时长：{@code transitionToEntry} 一律用
-     * {@code nextState.getBlendTransition()} 覆盖槽位插值器，没声明就是 {@code TicksInterpolator(0)}
-     * （硬切）；{@code transitionLengthTicks} 只用于槽位初始插值器和代码侧控制器。要与 SPM 逐帧
-     * 一致就传 0.0F。
-     */
+    /** 返回切入 {@code toState} 的过渡时长（秒）；未声明时使用 {@code fallbackSeconds}（与 SPM 一致传 0.0F 硬切）。 */
     public float transitionSeconds(String fromState, String toState, float fallbackSeconds) {
         Blend blend = blendInto(fromState, toState);
         return blend.declared() ? blend.seconds() : fallbackSeconds;
     }
 
-    /**
-     * 同 {@link #transitionSeconds(String, String, float)}，未声明时取 0（硬切）。
-     *
-     * <p>模型控制器只跑在非代码驱动的槽上，其中 SPM 注册过的 {@code parallel*} / {@code pre_parallel*}
-     * 的 {@code transitionLengthTicks} 都是 0.0f（{@code PlayerAnimationController:40,66}）；
-     * {@code new} 这类 YSM 独有槽在 SPM 里没有对应注册，同样按 0 处理。
-     */
+    /** 同 {@link #transitionSeconds(String, String, float)}，未声明时取 0（硬切）。 */
     public float transitionSeconds(String fromState, String toState) {
         return transitionSeconds(fromState, toState, 0.0F);
     }
@@ -311,12 +248,7 @@ public final class ModelController {
         return blendInto(fromState, toState).shortestPath();
     }
 
-    /**
-     * 最近一次跳转的来源状态；首帧进入（或还没 tick 过）为 {@code null}。
-     *
-     * <p>{@link #tick} 内部完成跳转，调用方拿不到 from/to，所以这里把「刚发生的那次跳转」记下来：
-     * 每帧 tick 之后用本方法与 {@link #lastTo()} 取 {@link #blendInto} 即可。
-     */
+    /** 最近一次 {@link #tick} 跳转的来源状态；首帧进入或尚未 tick 时为 {@code null}。 */
     public String lastFrom() {
         return lastFrom;
     }
@@ -331,11 +263,7 @@ public final class ModelController {
         return lastFrom == null ? Blend.NONE : blendInto(lastFrom, lastTo);
     }
 
-    /**
-     * 推进一帧，返回本帧该播的动画名（可能多条，也可能为空）。
-     *
-     * <p>调用方按 {@link #stateStart()} 算时间：同一状态里的动画共用一个起点，各自按自己的循环模式取模。
-     */
+    /** 推进一帧并返回本帧应播的动画列表（同一状态内共用 {@link #stateStart()} 起点）。 */
     public List<String> tick(float ageSeconds, Lengths lengths) {
         State state = stateOf(current);
         boolean missing = state == null;
@@ -422,11 +350,7 @@ public final class ModelController {
     }
 
     /**
-     * 把「本状态里正在播的动画是否都播完」写进 Molang 上下文。
-     *
-     * <p>与 YSM {@code BedrockAnimationController#updateState} 同口径：没有生效动画时两边都为真；
-     * 否则 all 要求全部播完、any 只要一条播完。循环动画播过一轮就算播完（GeckoLib 的
-     * {@code currentAnimFinished} 在回卷后保持为真）。
+     * 将本状态动画完成度写入 Molang 上下文：无生效动画时 all/any 均真；循环动画播完一轮后视为完成。
      */
     private void bindFinished(float ageSeconds, Lengths lengths) {
         if (playing.isEmpty()) {

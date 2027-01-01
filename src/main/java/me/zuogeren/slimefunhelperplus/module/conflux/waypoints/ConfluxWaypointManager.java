@@ -24,29 +24,17 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.level.Level;
 
 /**
- * 把捕获到的点写成 conflux 的**真路径点**，并且全部归在 {@value #GROUP} 这一个组里。
- *
- * <p>为什么要「组」：conflux 没有「临时路径点」这个概念（{@code WaypointApi} 的写入一律落盘），
- * 所以 Xaero 那种 {@code temp=true} 的语义只能靠清理策略模拟。组就是清理边界 ——
- * 「临时」打开时，离开世界 / 关开关 / 下次启动都只需要把这一组删干净，玩家自己的路径点一个都不碰。
- *
- * <p>写盘代价：每次 {@code add/update/remove} 都会落到 mod 自己的路径点文件。所以这里的量级
- * 按 {@value #MAX_POINTS} 封顶、按距离取近的，并且只在坐标/名字/颜色真的变了才 update。
+ * 将捕获的宿主点写入 conflux 路径点存储，统一归入 {@value #GROUP} 组作为清理边界。
+ * 同步受 {@value #MAX_POINTS} 上限与内容签名约束，仅在坐标、名称或颜色变化时触发更新以减少写盘开销。
  */
 public final class ConfluxWaypointManager {
 
-    /** 我们独占的路径点组名；清理、启动清扫都以它为边界 */
+    /** 独占路径点组名；清理与启动清扫均以此为边界 */
     public static final String GROUP = "SFH";
 
     /**
-     * 一次最多写多少个真路径点。
-     *
-     * <p>conflux 的每次 mutation 都是**整文件重写**（Gson 全量 → .tmp → 原子移动，串行在一个
-     * IO 线程上），实测单次约 3~5 ms 且与条目数弱相关。所以「点多」的代价是「次数多」：
-     * 百来个点几乎无感，上千个点会排成十几秒的写盘队列。
-     *
-     * <p>这个上限同时对齐渲染侧：小地图对越界点只做边缘夹取，几百个点会糊成一圈。
-     * 标记层给 400 是因为它不落盘、一次性整批返回；这里写盘更贵，收紧到 100。
+     * 单次同步上限：conflux 每次路径点变更都会触发整文件重写，且小地图边缘夹取在点数过多时会拥挤，
+     * 故按距离取最近 100 个。
      */
     private static final int MAX_POINTS = 100;
 
@@ -94,12 +82,7 @@ public final class ConfluxWaypointManager {
         return new ConfluxWaypointManager(waypoints, probe);
     }
 
-    /**
-     * 等 store 就绪的最长等待：20 tick（1 秒），过了就认为这个会话本来就没有可清的残留。
-     *
-     * <p>落盘已经被 {@code ConfluxWaypointSaveMixin} 过滤掉 SFH 组，所以这个清扫现在只处理
-     * **老版本留下的残留**；窗口不必再留那么长，否则每次进世界都要晚一秒才看到点。
-     */
+    /** 等待 store 加载就绪的最长 tick 数（1 秒），用于启动清扫可能存在的磁盘残留；超时视为无残留。 */
     private static final int SWEEP_WAIT_TICKS = 20;
 
     /**
@@ -224,7 +207,7 @@ public final class ConfluxWaypointManager {
         try {
             List<ApiWaypoint> existing = waypoints.list();
             if (existing == null || existing.isEmpty()) {
-                // 空表可能只是「还没读进来」，也可能是真的没有 —— 给 5 秒窗口再看
+                // 空表可能表示尚未读盘或确实无残留，最多等待 SWEEP_WAIT_TICKS tick
                 return ++sweepWaitTicks >= SWEEP_WAIT_TICKS && markSwept();
             }
             clearGroup();
@@ -240,11 +223,7 @@ public final class ConfluxWaypointManager {
         return true;
     }
 
-    /**
-     * 把整组删干净（临时语义的落点）。
-     *
-     * <p>失败不重试：离开世界/关模块的瞬间本来就可能已经没有会话，下一次进游戏还有启动清扫兜着。
-     */
+    /** 清空 {@value #GROUP} 组内全部路径点；无会话时不重试，由下次进入世界时的启动清扫兜底。 */
     public void clearGroup() {
         owned.clear();
         signatures.clear();
@@ -261,7 +240,6 @@ public final class ConfluxWaypointManager {
                 }
             }
             if (removed > 0) {
-                // 这一行就是「临时」的可见证据：启动清扫/离开世界时把上一轮整组抹掉
                 Debug.getLogger().info("[ConfluxMapHelper] conflux waypoints: cleared {} leftovers in group {}", removed, GROUP);
             }
         } catch (Throwable e) {

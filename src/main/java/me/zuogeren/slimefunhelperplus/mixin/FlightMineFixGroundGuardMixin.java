@@ -19,14 +19,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * 按 {@link HostPatchesModule#flightMineFixMaxGroundDistance} 限制宿主 {@link Flight}
- * 的「飞行挖掘修复」（{@code onGroundWhenMine}）的最大离地高度。
- *
- * <p>当配置值 &gt; 0 且玩家脚底到下方最近碰撞地面的距离超过该阈值（含下方悬空/虚空）时：
- * <ul>
- *   <li>跳过本次挖掘着地伪装（不把 {@code onGround} 改成 {@code true}）；</li>
- *   <li>同时清零宿主残留的 {@code mineTick} 延续计数，避免离开低空或挖掉脚下方块后仍继续发包着地；</li>
- *   <li>完整保留宿主原本的发包防踢逻辑（{@code dispatchAntiKickPacket}）。</li>
- * </ul>
+ * 飞行挖掘着地伪装（{@code onGroundWhenMine}）的最大离地高度。
+ * 超出阈值或下方悬空时跳过着地伪装并清零残留 {@code mineTick}，同时保留发包防踢逻辑。
  */
 @Mixin(value = Flight.class, remap = false)
 public abstract class FlightMineFixGroundGuardMixin {

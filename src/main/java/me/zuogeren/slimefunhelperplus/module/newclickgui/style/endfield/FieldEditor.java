@@ -8,14 +8,11 @@ import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import net.minecraft.client.gui.components.EditBox;
 
 /**
- * 一格里"点一下就开始改"的公共输入框。
+ * 行内就地输入框：点击时仅登记目标与几何，原版 {@link EditBox} 延迟到 {@link #tick()} 中增删，
+ * 避免在点击/渲染遍历期间修改屏幕控件列表，并防止程序赋值触发 responder。
  *
- * <p>分类页与全配置页原先只能加减或轮换，改不了大跨度数值；这里把模块配置页验证过的那套做法抽出来：
- * 点击只记下目标，原版 {@link EditBox} 一律等到 {@link #tick()} 里增删——
- * 点击与渲染期间往屏幕上加控件会撞进遍历，而程序改值又会触发 responder。
- *
- * <p>两种提交方式：{@code live} 每敲一个字就交出去（数值，解析不了的半截输入由页面自己忽略）；
- * 非 {@code live} 只在 Enter 或点到别处时交一次（文本，避免每敲一个字就写一次配置）。
+ * <p>{@code live} 模式按输入实时回调（供数值解析，半截输入由调用方忽略）；
+ * 非 {@code live} 模式仅在 Enter 或失焦时提交一次（供文本编辑）。
  */
 public final class FieldEditor {
     public static final int FIELD_H = 16;

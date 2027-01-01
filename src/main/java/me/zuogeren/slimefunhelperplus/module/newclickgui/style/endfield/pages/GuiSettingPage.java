@@ -32,15 +32,8 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import net.minecraft.resources.Identifier;
 
 /**
- * GUI 设置的详细页：把 {@link GuiSetting} 的十来个分量摊成一行一项。
- *
- * <p>宿主把这一整份设置塞进一个私有编辑屏，外观是它自己那套；这里不重写编辑器，
- * 而是把每个分量包成一只读当前值、写回整份记录的 {@code Ref}，
- * 于是开关、滑杆、颜色、下拉全都沿用本界面已有的控件——外观与别的配置页一致，
- * 命中与写回也走同一条链路。
- *
- * <p>颜色分量拆成两行：色值走颜色控件，不透明度走 0–255 的数值控件。
- * 合成一个复合控件要另算一套几何与命中，而这两件事各自都已经有测过的实现。
+ * GUI 设置详细页：将 {@link GuiSetting} 各分量封装为读写整份记录的 {@link Ref} 逐行展示，
+ * 复用本界面已有控件（颜色分量拆为色值行与 0–255 不透明度数值行）。
  */
 public class GuiSettingPage extends EndfieldModuleConfigScreen {
     /** 行名沿用宿主的翻译键，本页只补分节标题与不透明度那几行。 */

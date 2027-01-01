@@ -4,17 +4,9 @@ import java.util.List;
 import me.zuogeren.slimefunhelperplus.module.custommodel.format.ysm.RawYsmModel;
 
 /**
- * 一条片段的音效游标：按片段内时间把「已经越过」的音效关键帧放出去。
- *
- * <p>与 {@code ModelRuntime} 的 timeline 游标同构（{@code runTimeline}）：逐帧增量推进，
- * 只触发游标之后、时间戳 {@code <= time} 的那几条；片段循环回卷（{@code time} 比上一帧小）时
- * 先把上一轮剩下的补完再把游标归零。差别只在「触发」这一步 —— timeline 跑 Molang 语句，
- * 这里放声音。
- *
- * <p>首帧没有上一轮可补，直接从片段开头算（{@code time} 为 NaN 的分支），否则从中间接上的
- * 片段会把开头那几条音效一次性全放出来。
- *
- * <p>游标按「层 + 片段名」各持一份，由 {@link ModelSoundCursorTable} 管理；本类只管一条。
+ * 单条片段的音效游标：与 {@code ModelRuntime#runTimeline} 同构，逐帧触发游标后 {@code <= time} 的关键帧。
+ * 循环回卷（{@code time} 变小）时先补发上一轮剩余条目再归零；首帧（{@code NaN}）直接从 0 开始不补发。
+ * 按「层 + 片段名」由 {@link ModelSoundCursorTable} 分别维护。
  */
 public final class ModelSoundCursor {
 
@@ -32,12 +24,7 @@ public final class ModelSoundCursor {
         return keyframes == null || keyframes.isEmpty();
     }
 
-    /**
-     * 推进到片段内时间 {@code time}，把越过的关键帧交给 {@code sink}。
-     *
-     * <p>{@code sink} 为 null 时只推进游标不出声 —— 用于「模型没在渲染但时间还在走」的场合，
-     * 避免切回视野时把积压的音效一次性放出来。
-     */
+    /** 推进到片段内时间 {@code time}；{@code sink} 为 null 时仅静默推进，避免模型不可见期间积压音效。 */
     public void advance(float time, SoundSink sink) {
         if (isEmpty()) {
             return;

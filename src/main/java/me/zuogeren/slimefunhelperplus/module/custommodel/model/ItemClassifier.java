@@ -16,34 +16,10 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ThrowablePotionItem;
 
 /**
- * 把「手上拿着什么」翻译成 YSM 手部条件动画的后缀，调用方拼上 {@code hold_mainhand} / {@code swing} /
- * {@code use_mainhand} 后按返回顺序取第一个在模型里存在的片段。
- *
- * <p><b>优先级</b>（以 YSM 源码为准，wiki 与源码一致）：
- * <ol>
- *   <li>{@code :charged_crossbow} —— 主副手都有，{@code MainhandPredicate:43-45} /
- *       {@code OffhandPredicate:32-34}，条件是 {@code Items.CROSSBOW} 且 {@code CrossbowItem.isCharged}；</li>
- *   <li>{@code :fishing} —— <b>仅主手</b>，{@code MainhandPredicate:46-49}；</li>
- *   <li>{@code :empty} —— 空手，{@code ConditionalHold:73-75}，命中后不再往下走；</li>
- *   <li>{@code $<物品 id>} —— {@code ConditionalHold:76-84} 分派到 {@code :87-100}；</li>
- *   <li>{@code #<标签 id>} —— {@code ConditionalHold:102-113}；</li>
- *   <li>{@code :<内部分类>} —— {@code ConditionalHold:115-128} 先试 {@code InnerClassify}（铲子另有历史别名 {@code spade}，排在正名之后）；</li>
- *   <li>{@code :<使用动画名>} —— 同一段代码在内部分类之后才试 {@code ItemStack#getUseAnimation}。</li>
- * </ol>
- * 挥动与使用走的是同一套分派（{@code ConditionalSwing:69-82} / {@code ConditionalUse:69-82}），
- * 只是空手时返回空串而不是 {@code :empty}，所以 {@code :empty} 只对 hold 有意义。
- *
- * <p><b>26.2 的 API 现实</b>：{@code ItemUseAnimation} 的枚举值是 NONE / EAT / DRINK / BLOCK / BOW /
- * TRIDENT / CROSSBOW / SPYGLASS / TOOT_HORN / BRUSH / BUNDLE / SPEAR —— <b>没有 LANCE</b>，三叉戟归
- * {@code spear}；26.2 新增的原版长矛（{@code minecraft:*_spear}）走 {@code ItemTags.SPEARS} 归 {@code lance}，
- * 与 SPM 的 26.x 适配一致（{@code InnerClassify:46-57,72-90}）。物品标签用 {@code ItemStack#tags()}
- * （{@code TypedInstance} 的默认方法，转发到 {@code Holder#tags()}）。
- *
- * <p><b>照抄自 SPM</b>：内部分类的判定顺序与「一律用标签、不用 {@code instanceof}」来自
- * {@code InnerClassify.java:100-139}；{@code :charged_crossbow} 与 {@code :fishing} 的位置来自
- * {@code MainHandHoldPredicate.java:64-70}；抛竿判据（必须手持鱼竿）来自同文件 {@code :43-46}。
- * 26.2 已经没有 {@code SwordItem} / {@code PickaxeItem}（物品改成纯 {@code Item} + 组件），
- * 所以 YSM 那套 {@code instanceof} 分支在这里无法照搬。
+ * 将手持物品映射为 YSM 手部条件动画后缀列表（供 {@code hold_mainhand}/{@code swing}/{@code use_mainhand} 依次匹配）。
+ * 优先级：已装填弩（{@code :charged_crossbow}）→ 主手垂钓（{@code :fishing}）→ 空手（{@code :empty}，仅 hold）→
+ * 物品 ID（{@code $id}）→ 物品标签（{@code #tag}）→ 内部分类（含铲子别名 {@code spade}）→ {@code ItemUseAnimation}。
+ * 26.2+ 物品无工具子类区分，内部分类统一走 {@code ItemTags}（三叉戟归 {@code spear}，长矛归 {@code lance}）。
  */
 public final class ItemClassifier {
 
@@ -155,13 +131,7 @@ public final class ItemClassifier {
         return "shovel".equals(inner) ? "spade" : "";
     }
 
-    /**
-     * 手持物的握持类别，决定挂点上的微调偏移（SPM {@code InnerClassify#getWeaponKind:72-90}）。
-     *
-     * <p>与 {@link #classify} 分开：那个是给动画片段名用的（三叉戟归 {@code spear}、原版长矛归
-     * {@code lance}），这里是给挂点矩阵用的 —— 三叉戟/长矛/锤的模型重心与剑不同，
-     * 用同一套偏移会让它们插进手里或者悬空。
-     */
+    /** 手持物握持类别，决定挂点矩阵微调偏移（独立于动画命名用的 {@link #classify}）。 */
     public enum Grip {
         /** 剑、斧、镐、工具、空手：默认偏移。 */
         DEFAULT,

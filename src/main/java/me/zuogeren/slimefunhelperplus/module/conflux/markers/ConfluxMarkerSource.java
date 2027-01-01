@@ -17,47 +17,24 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.level.Level;
 
 /**
- * 把捕获到的 Xaero 临时点喂给 conflux 的「自定义标记」。
+ * 将捕获的宿主临时点以拉取式自定义标记（{@link MarkerApi.CustomMarkerProvider}）提供给 conflux 渲染。
  *
- * <p>形态是<b>拉取式</b>：conflux 每 10 tick（0.5 秒）调一次 {@link #markers()}，我们只回答
- * 「这一刻要画什么」，不维护增删、也不写任何持久数据 —— 与宿主那批 {@code temp=true} 的临时点
- * 语义完全一致（关开关/换世界就消失）。
- *
- * <h2>为什么每个字段都要小心</h2>
- * 这些约束都是从 conflux 0.1.16 的渲染代码里读出来的（{@code CustomMarkerService} →
- * {@code WaypointRenderEntry} → {@code WaypointMarkerRenderer}），逐条对应下面的实现：
- * <ul>
- *   <li>{@code dimensionId} 按<b>字符串全等</b>匹配 {@code DimensionId#toString()}，所以必须写
- *       {@code minecraft:the_nether} 这种完整写法 —— 写成 {@code the_nether} 会被静默丢掉；</li>
- *   <li>方框里只画 {@code label} 的<b>第一个非空白码点</b>，换行不会被处理（会画成怪字形），
- *       所以这里把多行压平、控制字符与 {@code §} 去掉并截断；全屏在缩小到 2.0 以下时把整条
- *       label 单行画在方块右侧、不截断，所以上限取 {@code MAX_LABEL_LENGTH} 字；</li>
- *   <li>{@code iconItemId} 传 {@code null}：conflux 会兜底成空串并直接返回空图标，既不解析
- *       Identifier 也不查注册表 —— 这是唯一不给每个点每帧制造一次 {@code new ItemStack} 的写法；</li>
- *   <li>{@code colorArgb} 只取 RGB（alpha 被强制成不透明），所以直接用 ARGB 值即可；</li>
- *   <li>conflux 在 {@code renderEntries} 里<b>不做任何裁剪</b>，裁剪只发生在画家那一步，
- *       而每个点每帧仍要算一次图标与 UUID —— 所以这里自己按距离截断到
- *       {@value #MAX_MARKERS} 个。</li>
- * </ul>
+ * <p>约束：{@code dimensionId} 须使用完整 {@code namespace:path} 以匹配 conflux 维度过滤；
+ * {@code iconItemId} 传 {@code null} 以避免每帧查找物品或构造 {@code ItemStack}；
+ * 单次取样按距离截断为最多 {@value #MAX_MARKERS} 个并按远到近排序。
  */
 public final class ConfluxMarkerSource implements MarkerApi.CustomMarkerProvider {
 
-    /** 登记用的 ownerId：只进日志与排重，不影响渲染 */
+    /** 登记用的 ownerId，仅用于日志与去重 */
     private static final String OWNER_ID = "slimefunhelper-plus/markers";
 
-    /**
-     * 一次取样最多交出去多少个点。
-     *
-     * <p>不是随口定的：conflux 的画家对每个点每帧都要 {@code UUID.nameUUIDFromBytes} + 图标查询，
-     * 而 SearchLabel 是按区块建点的（一个存档里上千很正常）。400 已经能铺满一屏还能看清，
-     * 再多只是拖帧率。
-     */
+    /** 单次取样上限，避免大量区块标记在渲染期产生过多 UUID 与图标查询开销 */
     private static final int MAX_MARKERS = 400;
 
     private final WaypointCaptureProbe probe;
     private final EventRegistration registration;
     private volatile boolean warned;
-    /** 第一次真的产出过标记时打一行数字：这是唯一能从日志确认「渲染侧确实拿到点」的信号 */
+    /** 首次成功产出标记时记录一次条数日志 */
     private boolean reportedCount;
 
     private ConfluxMarkerSource(MarkerApi markerApi, WaypointCaptureProbe probe) {
@@ -65,11 +42,7 @@ public final class ConfluxMarkerSource implements MarkerApi.CustomMarkerProvider
         this.registration = markerApi.registerProvider(OWNER_ID, this);
     }
 
-    /**
-     * 探测通过之后才能调：类一加载就会解析 {@link MarkerApi}，conflux 不在时会 NoClassDefFoundError。
-     *
-     * <p>所以调用方必须先确认 {@code ConfluxMapApi} 能加载（与旅行点那条共用同一个判定）。
-     */
+    /** 创建并注册标记取样源；调用前须确认 {@code ConfluxMapApi} 可用，否则类加载会抛出 {@code NoClassDefFoundError}。 */
     public static ConfluxMarkerSource create(WaypointCaptureProbe probe) throws Exception {
         Class<?> entry = Class.forName("cn.net.rms.confluxmap.api.ConfluxMapApi");
         Optional<?> instance = (Optional<?>) entry.getMethod("instance").invoke(null);
@@ -92,8 +65,7 @@ public final class ConfluxMarkerSource implements MarkerApi.CustomMarkerProvider
         try {
             return build();
         } catch (Throwable e) {
-            // conflux 自己会 catch(Throwable) 并打日志；这里再兜一层是为了不让同一个异常
-            // 在我们的代码里被重复抛出、把「为什么没画」变成只能看 conflux 的日志。
+            // 捕获异常并去重记录，避免在 conflux 取样回调中反复抛出
             warnOnce(e);
             return List.of();
         }

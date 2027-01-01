@@ -4,10 +4,7 @@ import cn.net.rms.confluxmap.core.model.DimensionId;
 import java.util.UUID;
 
 /**
- * conflux 内部路径点（编译期桩，不参与打包）。
- *
- * <p>字段名逐字照 0.1.16 反编译（`public final UUID id; public String name; ...`）——
- * 保存过滤要按 {@code group} 判断，指纹要读其余字段。真类在 common jar 里。
+ * conflux-map 内部路径点模型（编译期桩，不参与打包；0.1.16+），仅声明落盘过滤与指纹计算所需字段。
  */
 public final class Waypoint {
     public final UUID id = null;
@@ -26,10 +23,7 @@ public final class Waypoint {
     public String markerLabel = "";
     public final long createdAtEpochMs = 0L;
 
-    /**
-     * 真类是 `Waypoint$Type`：0.1.16 只有 NORMAL / DEATH，0.1.18 末尾追加了 TEMPORARY
-     * （那类临时点在他们自己构造保存快照时就被丢掉了；api 层的 WaypointType 仍只有前两个值）。
-     */
+    /** 路径点类型枚举（0.1.18+ 追加 {@code TEMPORARY}）。 */
     public enum Type {
         NORMAL,
         DEATH,

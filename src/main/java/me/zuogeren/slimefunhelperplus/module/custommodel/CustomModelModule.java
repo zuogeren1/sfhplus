@@ -21,12 +21,8 @@ import me.zuogeren.slimefunhelperplus.module.custommodel.ui.ModelRouletteScreen;
 import net.minecraft.client.Minecraft;
 
 /**
- * 本地玩家的自定义模型（YSM 类功能）。
- *
- * <p>只替换本地玩家自己的外观，不改服务端、不同步他人；模型文件放在
- * {@code config/slimefunhelper-plus/models}，选择与重载全部在本模块的配置页内完成。
- *
- * <p>默认关闭：开关只建立配置项与模块入口，模型加载与渲染替换在后续阶段接入。
+ * 本地玩家自定义模型（YSM）模块：仅替换客户端本地玩家外观，模型文件位于
+ * {@code config/slimefunhelper-plus/models}。
  */
 public class CustomModelModule extends BaseModule {
 
@@ -38,50 +34,28 @@ public class CustomModelModule extends BaseModule {
 
     public final FlagRef enable = flagBuilder(root.addEnable()).defaultValue(false).build();
 
-    /**
-     * 开关热键，同时把模块登记进宿主的模块条目表。
-     *
-     * <p>{@code /sfh toggle <名字>} 与它的补全都只认 {@code getModuleEntries()}，
-     * 而那张表只由 {@code moduleEntry(...)} 填；只 {@code bindFlag} 的模块在命令里不存在。
-     */
+    /** 开关热键；通过 {@code moduleEntry} 注册进宿主模块条目表，使 {@code /sfh toggle} 与补全可见。 */
     public final KeyBindRef hotkey = moduleEntry(root.addHotkey(), new MultiKeyBind(), root.addEnable())
             .build();
 
     /**
-     * 模型文件名（相对 {@code config/slimefun-plus/models}）。
-     *
-     * <p>宿主 ClickGui 对 {@code StringRef} 一律画文本框，只有 {@code EnumAttrKeyValue} 走下拉；
-     * 而配置项必须经 {@code builder(...)} 才会登记进界面，那条路固定产出 {@code StringRef}。
-     * 所以宿主侧保持文本框，下拉只在 newclickgui / 候选表里提供（见 {@code StringChoicesRegistry}）。
+     * 模型文件名（相对 {@code config/slimefunhelper-plus/models}）；
+     * 宿主 ClickGui 显示为文本框，下拉候选由 {@code StringChoicesRegistry} 提供给插件侧界面。
      */
     public final StringRef model = builder(root.add("model"), String.class)
             .defaultValue("")
             .updateListener(this::onModelChanged)
             .build();
 
-    /**
-     * 第一人称用模型自带的手臂替换原版皮肤手臂。
-     *
-     * <p>默认开：模型没带 armModel 时 mixin 会原样放行，「看不到手」不会发生，
-     * 所以开着比关着更符合「选了自定义模型就该看到它」的预期。
-     */
+    /** 第一人称用模型自带手臂替换原版皮肤手臂；模型无 {@code armModel} 时自动回退原版。 */
     public final FlagRef hideFirstPersonArm = flagBuilder(root.add("hide-first-person-arm"))
             .defaultValue(true)
             .build();
 
-    /**
-     * 诊断日志开关。
-     *
-     * <p>默认关：模型加载、贴图注册、动画采样这些路径每次都会打一行，正常游玩时只是噪音。
-     * 排查「模型没出来 / 贴图不对 / 动作不播」时打开。
-     */
+    /** 诊断日志开关，默认关闭以免常规游玩刷屏，排查加载/贴图/动作异常时开启。 */
     public final FlagRef debug = flagBuilder(root.add("debug")).defaultValue(false).build();
 
-    /**
-     * 模块内的诊断输出统一走这里。
-     *
-     * <p>开关关着时直接丢弃；调用点都是加载/注册这类冷路径，字符串拼接的开销可以忽略。
-     */
+    /** 模块内统一的诊断日志输出，{@link #debug} 关闭时静默丢弃。 */
     public static void logDebug(String message) {
         CustomModelModule module = INSTANCE;
         // 构造期 INSTANCE 已由 BaseModule 反射写入，但字段初始化还没跑完，debug 可能仍是 null
@@ -183,10 +157,7 @@ public class CustomModelModule extends BaseModule {
         }
     }
 
-    /**
-     * 模型选择页：不要求模型已加载 —— 这一页本来就是用来挑模型的，
-     * 一个都没加载时正好从列表里选第一个。
-     */
+    /** 打开模型选择页；不要求当前已加载模型。 */
     public void openModelPicker() {
         if (!isActive()) {
             return;

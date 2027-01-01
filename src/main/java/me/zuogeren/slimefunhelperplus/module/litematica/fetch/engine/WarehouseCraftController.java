@@ -731,7 +731,7 @@ final class WarehouseCraftController {
             finishExtractCycle();
             return;
         }
-        // 放地提取挖回后盒子可能落入任意空槽，不按旧槽位号拉黑，改用零进展重试上限防止死循环
+        // 放地提取挖回后潜影盒可能落入任意空槽，故不按槽位号拉黑，通过零进展重试上限防止死循环
         if (!extractReturnToPack) {
             if (extractMovedCount > 0) {
                 extractZeroMoveRetriesForStep = 0;

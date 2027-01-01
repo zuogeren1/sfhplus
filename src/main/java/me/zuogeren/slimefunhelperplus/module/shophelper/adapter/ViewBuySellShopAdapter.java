@@ -17,15 +17,9 @@ import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 「查看 | 购买 / 出售」风格 54 格翻页商店与二级交易窗适配器。
- *
- * <p>典型布局：
- * <ul>
- *   <li>商店列表页：54 格箱子，{@code 0..44} 为商品，底栏 {@code 47}=上一页、{@code 51}=下一页；</li>
- *   <li>二级交易窗（如 {@code 查看 | 购买 / 出售}）：54 格箱子，首行 {@code 0..8} 全空，
- *       第 2..4 行中列（{@code 13/22/31}）为数量示例，左列（{@code 12/21/30}）绿玻璃为购买，
- *       右列（{@code 14/23/32}）红玻璃为出售，底栏 {@code 46/52} 屏障为返回。</li>
- * </ul>
+ * 「查看 | 购买 / 出售」风格 54 格商店与二级交易窗适配器。
+ * 列表页 {@code 0..44} 为商品、{@code 47/51} 翻页；二级交易窗首行留空，
+ * {@code 13/22/31} 为数量示例、{@code 12/21/30} 绿玻璃购买、{@code 14/23/32} 红玻璃出售、{@code 46/52} 屏障返回。
  */
 public class ViewBuySellShopAdapter implements ShopAdapter {
     public static final ViewBuySellShopAdapter INSTANCE = new ViewBuySellShopAdapter();

@@ -3,10 +3,8 @@ package me.zuogeren.slimefunhelperplus.module.custommodel.ui;
 import me.zuogeren.slimefunhelperplus.ui.SlateUi;
 
 /**
- * 动画轮盘版式与极简石板工作台配色：一页 8 个矢量扇环围成一圈，槽间留 2° 缝隙，悬停向外鼓出一圈。
- *
- * <p>比例照 YSM 客户端轮盘取（内圈 26 / 外圈 106 / 文字半径 66）：中间留空不挡角色，
- * 整体按设计尺寸等比缩到当前窗口，字号不随窗口缩小以保证可读性。
+ * 动画轮盘版式与配色常量：8 扇环 + 2° 缝隙，比例对齐 YSM（内 26 / 外 106 / 字 66），
+ * 窗口偏小时按设计框等比缩放并保持字号不变。
  */
 public final class RouletteTheme {
 

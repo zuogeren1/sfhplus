@@ -10,33 +10,22 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * conflux 地图上那两层覆盖（<b>已加载区块边界</b> 与 <b>旅行目标临时标记</b>）的绘制入口。
+ * conflux 全屏地图与 HUD 小地图的覆盖层绘制入口（已加载区块边界与旅行目标临时标记）。
  *
- * <p>全屏与 HUD 小地图共用同一份数据（{@link ConfluxMapHelper#loadedChunkEdges()}）与同一个颜色配置，
- * 只有视口几何不同：全屏用屏幕中心的 {@code centerX / centerZ / scale}，小地图用玩家位置 +
- * {@code BLOCKS_PER_PIXEL}、可旋转、圆形时按圆盘裁剪。几何与裁剪全部在
- * {@link ConfluxMapOverlay#viewport} / {@link ConfluxMapOverlay#minimapViewport} 里算，本类只负责
- * 「取运行态 → 调绘制 → 打一行状态日志」。
- *
- * <p>本类在 conflux 的包之外，所以只碰 conflux 的 <b>public</b> 类型（{@code GuiDraw} /
- * {@code PlayerView}）；包级私有的菜单类型一律不出现在这里（它们只在对应 mixin 里经手）。
- *
- * <p>每个入口整段 {@code try/catch(Throwable)} 并只 warn 一次：我们出问题最多这两层不显示，
- * 绝不允许影响 conflux 自己的渲染。
+ * <p>本类位于 conflux 包外，仅引用其 public 类型（{@code GuiDraw} / {@code PlayerView}），
+ * 几何与裁剪委托给 {@link ConfluxMapOverlay}。各入口捕获全部 {@link Throwable} 并限流告警，
+ * 避免影响 conflux 自身渲染。
  */
 public final class ConfluxMapOverlayRenderer {
     private ConfluxMapOverlayRenderer() {}
 
     /**
-     * 全屏地图上的两层覆盖。
+     * 绘制全屏地图覆盖层。
      *
-     * <p>调用点在 conflux 的 {@code drawLocationMenu} 的 HEAD（0.1.16 起这个方法在
-     * {@code MapLocationMenuController} 上）：那一刻地图内容已经画完、他们的面板 / 按钮 / 热键提示
-     * 都还没画，我们的线落在地图上、一定被他们的面板与控件盖住。
+     * <p>在 {@code drawLocationMenu} HEAD 调用：此时地图内容已绘完、菜单面板与控件尚未绘制，
+     * 覆盖层自然位于地图之上、UI 之下。
      *
-     * @param screen 全屏地图界面本身（由调用方的 mixin 提供，见 {@code ConfluxStateAccess#screenOf}）——
-     *               视口几何与「是否实时会话」都从它身上反射读，避免依赖各版本不同的
-     *               {@code Minecraft} 取当前界面的入口
+     * @param screen 全屏地图界面实例，视口几何与会话状态均通过 {@link ConfluxStateAccess} 反射读取
      */
     public static void drawFullscreenOverlay(Object screen, GuiDraw draw) {
         try {
@@ -83,7 +72,7 @@ public final class ConfluxMapOverlayRenderer {
             }
             boolean drawnMarker = false;
             boolean markerSuppressed = false;
-            // API 可用且路径点已建好时不再画我们自己那份（同一个目标只能出现一份）
+            // 已由 conflux 原生路径点承载时不再重复绘制覆盖层标记
             if (travelGoal && module.shouldDrawTravelMarker()) {
                 Vec3 target = module.currentTravelTarget();
                 if (target != null) {
@@ -114,17 +103,15 @@ public final class ConfluxMapOverlayRenderer {
     }
 
     /**
-     * HUD 小地图上的同两层覆盖。
+     * 绘制 HUD 小地图覆盖层（在 {@code MinimapRadarPainter#drawRadar} HEAD 调用，
+     * 位于地图与边框之后、雷达点与玩家箭头之前）。
      *
-     * <p>调用点在 conflux 的 {@code MinimapRadarPainter#drawRadar} 的 HEAD：小地图的地图内容与边框
-     * 已经画完、雷达点 / 方位字母 / 路径点 / 玩家箭头都还没画。
-     *
-     * @param centerX       内容区中心的屏幕 x
-     * @param centerY       内容区中心的屏幕 y
-     * @param size          内容区边长
-     * @param mapAngle      conflux 的旋转角（正北朝上时为 0）
-     * @param blocksPerPixel 本帧生效的缩放（conflux 自己的档位，或我们覆盖之后的值）
-     * @param circular      {@code config.minimapShape == CIRCLE}
+     * @param centerX        内容区中心屏幕 X
+     * @param centerY        内容区中心屏幕 Y
+     * @param size           内容区边长
+     * @param mapAngle       旋转角（度，正北朝上为 0）
+     * @param blocksPerPixel 本帧生效的每像素方块数
+     * @param circular       是否为圆形小地图
      */
     public static void drawMinimapOverlay(
             GuiDraw draw,
@@ -259,17 +246,12 @@ public final class ConfluxMapOverlayRenderer {
         }
     }
 
-    /** 全屏覆盖层日志的去重签名（-1 = 还没打过） */
+    /** 覆盖层状态日志的去重签名（-1 表示尚未记录） */
     private static int lastFullscreenState = -1;
 
     private static int lastMinimapState = -1;
 
-    /**
-     * 全屏覆盖层的状态日志：<b>只在状态真的变了</b>的时候打一行，实机验收按这一行判断两层各自的死活。
-     *
-     * <p>状态位（{@code 0/1/2} 是「没画」的三种原因，{@code 4|1} 是区块线、{@code 4|2} 是旅行标记、
-     * {@code 4|3} 是两层都画了）。
-     */
+    /** 仅在状态位变化时记录全屏覆盖层日志（0/1/2 为跳过原因，bit2 为已绘制，bit0/1/3 为区块线/旅行标记/2.5D）。 */
     private static void logOverlayState(int state, String message) {
         if (state == lastFullscreenState) {
             return;
@@ -278,7 +260,7 @@ public final class ConfluxMapOverlayRenderer {
         Debug.getLogger().info("[ConfluxMapHelper] map overlay: {}", message);
     }
 
-    /** 小地图覆盖层的状态日志；与全屏那条刻意分开，实机验收按前缀就能看出是哪一层在画 */
+    /** 仅在状态位变化时记录小地图覆盖层日志（与全屏日志独立去重）。 */
     private static void logMinimapState(int state, String message) {
         if (state == lastMinimapState) {
             return;

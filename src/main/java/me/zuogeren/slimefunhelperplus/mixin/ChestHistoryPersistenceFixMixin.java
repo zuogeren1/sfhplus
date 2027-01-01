@@ -32,13 +32,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 修正宿主 {@link ChestHistory} 持久化缓存的三处上游缺陷：
- * <ol>
- *   <li>{@code onLoad} 解码 {@code Entry.CODEC} 时补传服务端 {@link HolderLookup.Provider}，
- *       避免含附魔、附魔书、旗帜图案、锻造纹饰等动态注册表组件的容器在重启后静默丢失；</li>
- *   <li>{@code onSave} 隔离单个容器的编码异常，防止一个异常条目中断整批保存；</li>
- *   <li>{@code onTick} 校验双箱时要求两半所在区块均已加载，避免跨区块大箱子在边界未加载时被误删缓存。</li>
- * </ol>
+ * 补强宿主 {@link ChestHistory} 持久化缓存：{@code onLoad} 补传 {@link HolderLookup.Provider}
+ * 以解码含动态注册表组件的容器；{@code onSave} 隔离单容器编码异常；{@code onTick} 校验跨区块双箱时
+ * 要求两半区块均已加载，避免误删缓存。
  */
 @Mixin(value = ChestHistory.class, remap = false)
 public abstract class ChestHistoryPersistenceFixMixin {

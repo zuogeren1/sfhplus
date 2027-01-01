@@ -4,10 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.gui.Font;
 
 /**
- * conflux-map 的绘制包装（编译期桩，不参与打包）。
- * 仅声明本模块真正用到的成员，签名以 javap 真实 jar 为准：
- *   public void fill(int, int, int, int, int);
- *   public int drawTextWithShadow(net.minecraft.client.gui.Font, java.lang.String, float, float, int);
+ * conflux-map UI 绘制封装（编译期桩，不参与打包），仅声明覆盖层与菜单渲染使用的最小签名。
  */
 public class GuiDraw {
     public GuiDraw() {}

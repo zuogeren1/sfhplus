@@ -6,28 +6,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * conflux-map 的路径点读写入口（编译期桩，不参与打包）。
- *
- * <p>签名按 javap 逐字抄自 0.1.16（26.1.2 / 26.2 两份 jar 一致）：
- * <pre>
- * public interface cn.net.rms.confluxmap.api.WaypointApi {
- *   List&lt;WaypointApi$ApiWaypoint&gt; list();
- *   Optional&lt;WaypointApi$ApiWaypoint&gt; get(UUID);
- *   List&lt;String&gt; sets();
- *   CompletableFuture&lt;WaypointApi$WaypointMutation&gt; add(WaypointApi$WaypointEdit);
- *   CompletableFuture&lt;WaypointApi$WaypointMutation&gt; update(UUID, WaypointApi$WaypointEdit);
- *   CompletableFuture&lt;WaypointApi$WaypointMutation&gt; remove(UUID);
- * }
- * </pre>
- *
- * <p><b>线程</b>：三个写方法内部都走 {@code ConfluxMapApiImpl.callOnMain(bridge, supplier)}
- * （javap 实测字节码：{@code GameBridge.isOnRenderThread()} 为真时<b>当场同步执行</b>并返回
- * {@code completedFuture}，否则投递到主线程后 complete）。所以我们返回的 future 回调
- * 基本都在主线程上；实现里仍按「可能在别的线程」写（见 {@code ConfluxTravelWaypointSync}）。
- *
- * <p><b>返回语义</b>：{@code WaypointMutation.Result} 有
- * {@code APPLIED / NO_CHANGE / INVALID / NOT_FOUND / NO_SESSION / READ_ONLY} 六个取值，
- * 失败不抛异常、只体现在 result 上 —— 所以调用方必须看 result，不能只看 future 是否正常完成。
+ * conflux-map 路径点读写 API（编译期桩，不参与打包；0.1.16+）。
+ * 写方法返回 {@link CompletableFuture}，业务状态通过 {@link WaypointMutation.Result} 返回。
  */
 public interface WaypointApi {
     List<ApiWaypoint> list();
@@ -42,16 +22,7 @@ public interface WaypointApi {
 
     CompletableFuture<WaypointMutation> remove(UUID id);
 
-    /**
-     * 只读的路径点视图（真类为 {@code public final class ... extends Record}，javap 实测）。
-     *
-     * <p>{@code dimensionId} 是 {@code DimensionId#toString()} 的结果，也就是
-     * {@code namespace:path}（例：{@code minecraft:overworld}）—— 证据是
-     * {@code ApiMappers.toApi(Waypoint)} 的字节码里直接 {@code invokevirtual DimensionId.toString()}，
-     * 而 {@code DimensionId#toString()} 的 invokedynamic 是两段拼接；反方向
-     * {@code DimensionId.parse(String)} 又按 {@code ':'} 切分（无冒号时 namespace 兜底成
-     * {@code minecraft}），两头对得上。
-     */
+    /** 只读路径点视图（{@code dimensionId} 为 {@code namespace:path}）。 */
     record ApiWaypoint(
             UUID id,
             String name,
@@ -68,13 +39,7 @@ public interface WaypointApi {
             String markerLabel,
             long createdAtEpochMs) {}
 
-    /**
-     * 一次写操作的「部分编辑」（真类为 record + 嵌套 Builder，javap 实测）。
-     *
-     * <p>所有组件都是包装类型：{@code null} = <b>不改这一项</b>；非 null = 覆盖。
-     * {@code builder()} 里 {@code group} 就是路径点集合名（{@code ApiWaypoint#setName()} 的来源），
-     * 不设它时 conflux 会落到 {@code ""} 这个默认集合 —— 更新时想「原地不动」必须把原值带上。
-     */
+    /** 路径点部分编辑载荷：包装类型字段为 {@code null} 表示不修改该项，{@code group} 对应集合名。 */
     record WaypointEdit(
             String name,
             String dimensionId,
@@ -92,7 +57,7 @@ public interface WaypointApi {
             return new Builder();
         }
 
-        /** 逐步构造 {@link WaypointEdit}（真类为 {@code public static final class ...$Builder}） */
+        /** {@link WaypointEdit} 构造器。 */
         public static final class Builder {
             private String name;
             private String dimensionId;
@@ -177,15 +142,15 @@ public interface WaypointApi {
         }
     }
 
-    /** 路径点种类（真类为 {@code public final class ...$WaypointType extends Enum}） */
+    /** 路径点类型。 */
     enum WaypointType {
         NORMAL,
         DEATH
     }
 
-    /** 一次写操作的结果（真类为 record {@code (Result, ApiWaypoint)}） */
+    /** 路径点写操作结果。 */
     record WaypointMutation(Result result, ApiWaypoint waypoint) {
-        /** 写操作结局（真类为 {@code ...$WaypointMutation$Result extends Enum}，真类里是 public） */
+        /** 路径点写操作状态码。 */
         public enum Result {
             APPLIED,
             NO_CHANGE,

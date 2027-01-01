@@ -41,14 +41,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.Block;
 
 /**
- * 「Baritone」页：{@link BaritoneHooks} 暴露的整张设置表。
- *
- * <p>这些设置是 Baritone 自己的 Setting，只有 {@code getValue} / {@code setValue}，
- * 没有配置路径、默认值和校验器，所以不复用模块配置页那套按路径分节的表单：
- * 这里一页平铺，控件按值的运行时类型挑。
- *
- * <p>值必须按运行时对象判类型、写回也要写回同一个类型：Baritone 的 Setting 是按泛型读出来的，
- * 把 Double 塞进 Integer 设置，它下一次取值就会抛转型异常。
+ * 「Baritone」页：平铺展示 {@link BaritoneHooks} 暴露的 Baritone 设置表，按值的运行时类型选择控件。
+ * Baritone 的 {@code Setting} 仅暴露泛型 {@code getValue}/{@code setValue}，无路径与校验器，
+ * 写回时须还原为原运行时数值类型以避免取值转型异常。
  */
 public class BaritonePage extends GenericScreen {
     private static final int BAR_H = 22;
@@ -482,7 +477,7 @@ public class BaritonePage extends GenericScreen {
     }
 
     private void paintBar(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
-        // 命令栏就是整条分类条；Baritone 可不可用由正文那一句说明，不再占命令栏
+        // 命令栏复用顶部分类条，Baritone 可用性状态在正文区域提示
         tabBar.paint(ctx, p, winX, winY, winW, "Baritone", light(), mouseX, mouseY);
     }
 

@@ -25,13 +25,8 @@ import org.spongepowered.asm.mixin.Unique;
 
 /**
  * 协调客户端交互管理器的双挖顺延起挖与 {@link PacketMine} 单次挖掘位置清理：
- * <ol>
- *   <li>当禁用同刻多破导致切块双挖只发出了旧方块的 {@code STOP} 而提前返回取消新方块的 {@code START} 时，
- *       通过 {@link WrapMethod} 捕获完整调用结果并将新方块记录为待派发起挖目标，于下一刻（及冷却满足后）补发 {@code START}，
- *       避免单击 B 再单击 A 时 A 被吞掉且保持不同刻发包约束；</li>
- *   <li>当旧主挖掘位已被「单击仅挖一次」锁定而目标切向其他方块时，
- *       将主挖掘位失效到世界高度外的安全哨兵坐标，防止残留旧坐标被误判为双挖目标。</li>
- * </ol>
+ * 禁用同刻多破且切块仅发出旧方块 {@code STOP} 时，记录新目标并于下一刻冷却满足后补发 {@code START}；
+ * 旧主挖掘位被单次锁定且切换目标时将其重置为界外哨兵坐标，避免误判为双挖目标。
  */
 @Mixin(MultiPlayerGameMode.class)
 public abstract class MultiPlayerGameModeMiningFixMixin implements MultiPlayerGameModeMiningFixAccess {

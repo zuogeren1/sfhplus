@@ -27,15 +27,9 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 
 /**
- * 定位栏坐标反推：把「只有定位栏方位角、本地没有实体」的玩家坐标估算出来，
- * 作为额外行挂到宿主的名单（{@code NameList}）里。
- *
- * <p>本模块只负责两件事：每 tick 用 {@link LocatorTracker} 采集/解算，以及把结果包装成
- * 宿主 {@link INameTag.RowProvider} 需要的行；列表怎么排版、行高多少、颜色取哪几个，
- * 全部仍由宿主决定 —— 插件不碰渲染，也不碰宿主的玩家数据。
- *
- * <p>配置与 Conflux 共用插件自己的 {@code config/slimefunhelper-plus/config.yml}
- * （顶层段 {@code locator-bar}），旧值由 {@link PluginConfig} 的迁移一次性带过来。
+ * 定位栏坐标反推模块：每 tick 驱动 {@link LocatorTracker} 反推本地无实体玩家的 XZ 估计坐标，
+ * 并通过 {@link INameTag.RowProvider} 挂入宿主名单（{@code NameList}），排版与渲染由宿主负责。
+ * 配置位于 {@code config/slimefunhelper-plus/config.yml} 的 {@code locator-bar} 段。
  */
 public class LocatorTrackModule extends BaseModule {
 

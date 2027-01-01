@@ -8,23 +8,12 @@ import java.util.function.Function;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * conflux 全屏地图的<b>运行态读取桥</b>：位置菜单状态与视口几何一律走反射取，不写 {@code @Shadow}。
+ * conflux 全屏地图与小地图运行态的反射读取桥。
  *
- * <h2>为什么不写 {@code @Shadow}</h2>
- * conflux 0.1.16 把位置菜单的整块状态从 {@code FullscreenMapScreen} 搬进了
- * {@code MapLocationMenuController}（包级私有）：{@code locationMenuBounds} /
- * {@code locationMenuTarget} / {@code dismissLocationMenu()} 在屏幕类上已经不存在。
- * {@code @Shadow} 找不到成员就是 <b>mixin apply 失败</b>（整局游戏起不来），而本模块的硬约束是
- * 「结构不认识就整块不生效」—— 反射读不到只会返回 {@code null} / {@code false}，
- * 调用方静默降级，原因由 {@code ConfluxMapHooks} 的启动自检写进日志。
- *
- * <h2>两种布局共用一套名字</h2>
- * 0.1.16 之前状态挂在屏幕自己身上；0.1.16 起挂在屏幕的 {@code locationMenu} 字段上。
- * 两边的字段名 / 方法名完全一致，所以这里只做一件事：先找 {@code locationMenu}，
- * 找得到就把它当宿主，找不到就把屏幕自己当宿主。缓存按宿主类存，逐帧只有一次 Map 查表。
- *
- * <p>本类<b>不出现任何 conflux 类型</b>（包级私有类型也不出现），拿到的都是 {@code Object}；
- * 需要调用它们成员的地方必须在 mixin 文件里做（合进目标类之后才有同包访问权）。
+ * <p>使用反射而非 {@code @Shadow}，避免 conflux 跨版本重构字段归属（0.1.16 起位置菜单状态由
+ * {@code FullscreenMapScreen} 迁至 {@code locationMenu} 控制器字段）导致 mixin apply 失败；
+ * 成员缺失时静默返回 {@code null}/{@code false}/{@code NaN}，由调用方降级。
+ * 本类不引用任何 conflux 类型，包级私有成员访问留在各目标 mixin 中完成。
  */
 public final class ConfluxStateAccess {
     /** 屏幕上的控制器字段名（0.1.16+） */
@@ -307,11 +296,8 @@ public final class ConfluxStateAccess {
     private record RotationBinding(Field facing, Field cos, Field sin, Field live, Field bearing) {}
 
     /**
-     * {@code MinimapRadarPainter} / {@code MinimapHudRenderer} 上的 {@code config} 是不是圆形小地图
-     * （{@code ConfluxConfig#minimapShape == CIRCLE}）。
-     *
-     * <p>{@code minimapShape} 在 {@code ConfluxConfig} 上是 public 字段，按名字取即可；
-     * 取不到按矩形处理（裁剪区域大一点，不会切掉本该显示的内容）。
+     * 判断小地图渲染器的配置是否为圆形（{@code ConfluxConfig#minimapShape == CIRCLE}）；
+     * 读取失败时按矩形（{@code false}）处理，避免误裁可绘制区域。
      */
     public static boolean circularMinimap(Object renderer) {
         if (renderer == null) {

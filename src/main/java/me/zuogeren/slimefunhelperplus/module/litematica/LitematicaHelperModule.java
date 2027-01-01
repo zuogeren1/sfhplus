@@ -59,12 +59,9 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 投影助手（LitematicaHelper）：统一托管投影相关的三大子功能，并在详细配置中按折叠分类组织：
- * <ol>
- *   <li>自动收集（{@code fetch}）：基于宿主 {@code ChestHistory} 与木棍选区白名单收集投影材料；</li>
- *   <li>打印远程补货（{@code restock}）：安装 {@code litematica-printer} 时启用，从选区容器包传送补货；</li>
- *   <li>投影商店补全（{@code shop}）：串联 {@link LitematicaMaterialBuyScreen} 缺料补购界面与默认偏好。</li>
- * </ol>
+ * 投影助手（LitematicaHelper）：统一托管自动收集（{@code fetch}，基于宿主 {@code ChestHistory} 与选区白名单）、
+ * 打印远程补货（{@code restock}，需 {@code litematica-printer}）与投影商店补全（{@code shop}，串联
+ * {@link LitematicaMaterialBuyScreen}）三大子功能。
  */
 public final class LitematicaHelperModule extends BaseModule {
     public static LitematicaHelperModule INSTANCE;

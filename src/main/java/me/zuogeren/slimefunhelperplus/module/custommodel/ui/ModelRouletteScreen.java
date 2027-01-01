@@ -20,16 +20,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 
 /**
- * 动画轮盘：8 个选项按圆环排开，中间留空好让角色露出来，滚轮与两侧箭头翻页。
- *
- * <p>版式与交互照 YSM 客户端轮盘移植（槽位夹角、2° 缝隙、悬停时外沿鼓出一圈、
- * 文字块贴着扇区中心），绘制走 {@link HudCanvas} / {@link SlateUi} 抗锯齿矢量扇环管线，
- * 命中判定用极坐标半径与夹角与扇环几何严格对齐。
- *
- * <p>数据走 {@link ModelRuntime#extras()}：服装预设与额外动作各占一层，点一下切换、再点取消；
- * 结果交给 {@link CustomModelManager#selectExtra(String)}。带分类的模型是两级轮盘：
- * 主轮盘上每个分类只占一格，点进去才是该组的动作，子轮盘末尾一格是返回。
- * 界面不暂停游戏、不糊背景，所以选动作时能直接看见角色的变化。
+ * 动画轮盘：8 槽矢量扇环（{@link HudCanvas} 绘制，极坐标命中判定），滚轮/箭头翻页。
+ * 服装预设与额外动作独立切换；带分类的模型按两级轮盘展示，不暂停游戏、不模糊背景。
  */
 public class ModelRouletteScreen extends GenericScreen {
 
@@ -48,12 +40,7 @@ public class ModelRouletteScreen extends GenericScreen {
     /** 关掉再打开还停在上次的页；数据变了由 {@link #pageCount()} 夹回来。 */
     private static int rememberedPage;
 
-    /**
-     * 轮盘一格，三种：动作（{@code key} 交给 {@link CustomModelManager#selectExtra(String)}）、
-     * 分类入口（{@code category} 非空，点进去）、返回（子轮盘末尾那一格）。
-     *
-     * <p>三种用字段区分而不是靠 key 里的魔法前缀：动作键来自模型文件，作者写什么都有可能。
-     */
+    /** 轮盘槽位（动作 / 分类入口 / 返回），以显式字段区分避免与作者动作键前缀冲突。 */
     private record Slot(String key, String label, boolean variant, String category, boolean back) {
         static Slot ofAction(String key, String label, boolean variant) {
             return new Slot(key, label, variant, "", false);
@@ -79,7 +66,7 @@ public class ModelRouletteScreen extends GenericScreen {
     /** 子轮盘对应的分类名；主轮盘为空串。 */
     private String openCategory = "";
     private int page;
-    /** 主轮盘的页码：进子轮盘时先存下来，退回来还停在原来那一页。 */
+    /** 主轮盘页码：进入子轮盘时暂存，返回主轮盘时恢复。 */
     private int rootPage;
     private float scale = 1.0F;
     private int centerX;
@@ -97,15 +84,7 @@ public class ModelRouletteScreen extends GenericScreen {
         buildSlots();
     }
 
-    /**
-     * 把平铺的动作列表折成两级：分类动作收进各自的子轮盘，主轮盘只留一个分类入口。
-     *
-     * <p>顺序照作者菜单：分类入口落在它第一个成员原来的位置上（解析阶段分类动作已经排到
-     * {@code #分类} 标记后面），所以主轮盘读起来还是作者写的顺序。没有分类的模型整列都是空串，
-     * 主轮盘就是原来的平铺列表。
-     *
-     * <p>只在打开界面时算一次，轮盘每帧只读 {@link #rootSlots} / {@link #categorySlots}。
-     */
+    /** 按分类将平铺动作折成两级轮盘，保持作者菜单顺序（无分类时保持平铺）；打开界面时计算一次。 */
     private void buildSlots() {
         Map<String, String> categories = CustomModelManager.extraCategories();
         // 根菜单里列过的动作留在根目录：SPM 的 extraAnimation 是根菜单、extraAnimationClassify 只是
@@ -544,11 +523,7 @@ public class ModelRouletteScreen extends GenericScreen {
         this.hoveredSlot = -1;
     }
 
-    /**
-     * Esc 在子轮盘里退回主轮盘，主轮盘才真的关屏。
-     *
-     * <p>宿主在把 Esc 派给子控件之前就调这里，所以「返回上一级」只能在这一层拦。
-     */
+    /** 子轮盘按 Esc 返回主轮盘，主轮盘才关闭界面（宿主在派发子控件前调用）。 */
     @Override
     public void onClose() {
         if (level > 0) {

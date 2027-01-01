@@ -21,9 +21,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 
 /**
- * 本地模型的生命周期：按配置里的文件名读取、解密、反序列化、注册贴图、构建 {@link ModelRuntime}。
- *
- * <p>只保留一份「自己的模型」；重载用版本号丢弃过期结果，避免快速切换时旧线程覆盖新模型。
+ * 本地自定义模型的生命周期管理（加载、解密、反序列化、贴图注册与 {@link ModelRuntime} 切换）。
+ * 通过递增版本号丢弃过期异步加载结果，避免快速切换时覆盖新模型。
  */
 public final class CustomModelManager {
 
@@ -33,11 +32,8 @@ public final class CustomModelManager {
     /** 第一人称手臂（{@code mainEntity.armModel}）；模型没有手部几何时是 null。 */
     private static volatile ModelRuntime armRuntime;
     /**
-     * 预览页专用的实例：与世界里那个分开，预览里播动作不会推进世界玩家的物理与控制器状态，
-     * 也不会把选择写进配置。
-     *
-     * <p>预览期间由 {@link #runtime()} 让位给它，关闭时再换回来 —— 世界实例自始至终没被推进过。
-     * 世界玩家的出图走 {@link #worldRuntime()}，两者由实体提交 mixin 按渲染上下文分开。
+     * 动作预览页专用实例：与世界实例隔离，避免预览动作推进世界玩家的物理与控制器状态；
+     * 预览期间 {@link #runtime()} 返回该实例，世界渲染仍通过 {@link #worldRuntime()} 读取世界实例。
      */
     private static volatile ModelRuntime previewRuntime;
     /** 已解析模型的元信息：文件 → {作者, tips}；只有加载过的模型才有，卡片 tooltip 用。 */
@@ -54,46 +50,22 @@ public final class CustomModelManager {
     /** 轮盘分组：额外动作键 → 分类名（{@code properties.extraAnimationClassifies}）；没有分类的模型为空表。 */
     private static volatile Map<String, String> extraCategories = Map.of();
 
-    /**
-     * 根菜单里直接列出的动作键。
-     *
-     * <p>这些动作即使同时出现在某个分类里，也要留在根目录：SPM 的 {@code extraAnimation} 是根菜单、
-     * {@code extraAnimationClassify} 只是子菜单表，分类只给「额外的」动作提供入口。
-     */
+    /** 根菜单直接列出的动作键（与 {@code extraAnimationClassify} 子菜单区分，避免被分类吞掉）。 */
     private static volatile Set<String> rootExtraKeys = Set.of();
     /** 未参与动画的部件（舞台道具/额外角色）一律隐藏：它们没有基础动画，画出来只会僵在原地。 */
     private static final boolean HIDE_UNREFERENCED = true;
 
-    /**
-     * 卡片预览实例：文件 → 独立 runtime。
-     *
-     * <p>选择页一屏十份，每份都要自己的物理与控制器状态（共用一份会互相踩），所以按文件各建一个。
-     * 只保留当前页用到的那些：一个模型的几何 + 贴图不小，翻页时把不在页内的丢掉。
-     */
+    /** 当前页卡片预览实例（文件 → 独立 runtime），翻页时仅保留当前页以控内存。 */
     private static final Map<String, ModelRuntime> cardRuntimes = new LinkedHashMap<>();
-    /**
-     * 文件 → 卡片预览的渲染状态编号。
-     *
-     * <p>编号在实例存活期间保持不变（渲染状态按文件缓存，换号会让 {@code cardStates} 里的旧状态
-     * 认领到别的模型）；实例被丢掉时连同编号一起清掉，否则长时间翻页会无限累积。
-     */
+    /** 文件 → 卡片预览渲染状态编号；实例存活期间保持不变，丢弃实例时同步清理。 */
     private static final Map<String, Integer> cardIds = new HashMap<>();
     /** 卡片预览的渲染状态编号 → runtime。出图入口（实体提交 mixin）只拿得到渲染状态，靠它认领实例。 */
     private static final Map<Integer, ModelRuntime> cardByStateId = new HashMap<>();
-    /**
-     * 后台线程准备好的卡片：几何已建好、贴图已解码，只差在渲染线程上传成 GPU 纹理。
-     *
-     * <p>渲染线程取用后即删，避免常驻两份。
-     */
+    /** 后台线程已建好几何并解好像素的卡片，渲染线程取走上传 GPU 纹理后即移除。 */
     private static final Map<String, PreparedCard> cardPrepared = new ConcurrentHashMap<>();
     /** 解析失败的卡片：记下来免得每帧重试同一个坏文件。 */
     private static final Set<String> cardFailed = ConcurrentHashMap.newKeySet();
-    /**
-     * 卡片实例被整体丢弃过。
-     *
-     * <p>丢弃发生在选择页关闭与模块停用：卡片贴图有自己的缓存，换模型不会动它们，
-     * 所以这条路径只在「整页不再需要」时走。选择页靠这个标记清掉按文件缓存的渲染状态。
-     */
+    /** 卡片整体被丢弃的标记（选择页关闭或模块停用时置位），供选择页清理其缓存的渲染状态。 */
     private static volatile boolean cardsDropped;
     /** 正在后台解析的文件：快速翻页时同一页会被反复请求，靠它去重，避免线程堆积。 */
     private static final Set<String> cardParsing = ConcurrentHashMap.newKeySet();
@@ -103,20 +75,11 @@ public final class CustomModelManager {
     /** 卡片预览用的合成实体编号：负数，不会与真实实体撞号。 */
     private static final int CARD_STATE_BASE = -100000;
     private static int cardIdSeq;
-    /**
-     * 一帧最多上传几张卡片的贴图。
-     *
-     * <p>解密、反序列化、建几何、解码贴图都已经由 {@link #prebuildCards} 挪到后台线程，
-     * 渲染线程只剩建 GPU 纹理并上传像素。单张代价不大，但贴图尺寸由作者决定（有的模型
-     * 是 1024²），十张挤在一帧仍会掉帧，所以摊到几帧里做 —— 一页十张约 5 帧补齐，
-     * 观感上是一次快速级联，不是卡顿。
-     */
+    /** 每帧最多在渲染线程上传的卡片贴图数，避免一页大图同帧上传导致掉帧。 */
     private static final int CARD_BUILD_PER_FRAME = 2;
     private static int cardBuildBudget;
 
     private static final String NO_EXTRA = "__none__";
-    /** 选择记录最多保存几个模型（够用且不会让配置行无限长）。 */
-    /** 一条记录的三段分隔符；模型名与选择键里都不会出现这两个字符。 */
 
     private CustomModelManager() {}
 
@@ -125,13 +88,7 @@ public final class CustomModelManager {
         return preview != null ? preview : runtime;
     }
 
-    /**
-     * 世界实例：预览页开着时 {@link #runtime()} 让位给预览实例，世界里的玩家必须继续用自己那份，
-     * 否则面板背后的角色会跟着播预览动作。
-     *
-     * <p>「这次出图是不是预览」由调用方按渲染上下文判断 —— 出图入口拿得到 {@code CameraRenderState}，
-     * 比在这里猜可靠。
-     */
+    /** 返回世界玩家使用的模型实例；预览页打开时由提交 mixin 按 {@code CameraRenderState} 与 {@link #runtime()} 区分。 */
     public static ModelRuntime worldRuntime() {
         return runtime;
     }
@@ -145,12 +102,7 @@ public final class CustomModelManager {
         return previewRuntime != null;
     }
 
-    /**
-     * 为预览页建一个独立实例。
-     *
-     * <p>几何与贴图都取自当前模型，所以预览看到的外观与世界一致；服装预设照搬，动作留空由预览页自己点。
-     * 必须在渲染线程调用（{@code ModelRuntime#build} 会注册贴图）。
-     */
+    /** 在渲染线程为预览页构建独立实例，复制当前模型外观与服装预设，动作留空。 */
     public static void beginPreview() {
         if (previewRuntime != null) {
             return;
@@ -181,12 +133,8 @@ public final class CustomModelManager {
     }
 
     /**
-     * 卡片预览的渲染状态编号；这个文件还没有实例时返回 {@link #CARD_STATE_BASE} 之前的占位值。
-     *
-     * <p>实例按需建、每帧最多一个（{@link #CARD_BUILD_PER_FRAME}）：一页十个模型，一次全建会把
-     * 打开页面卡住好几秒。没建好之前卡片画占位底纹，建好自然出现。
-     *
-     * <p>必须在渲染线程调用（注册贴图要求渲染线程）。
+     * 获取卡片预览的渲染状态编号；未就绪或超过每帧预算（{@link #CARD_BUILD_PER_FRAME}）时返回占位值。
+     * 须在渲染线程调用（涉及 GPU 纹理上传）。
      */
     public static int cardStateId(String file) {
         if (file == null || file.isEmpty()) {
@@ -217,25 +165,12 @@ public final class CustomModelManager {
         return cardByStateId.get(stateId);
     }
 
-    /**
-     * 每帧开头重置建实例的预算。
-     *
-     * <p>由选择页在画卡片之前调用：一页十个模型，一次全建会把打开页面卡住好几秒，
-     * 摊到多帧做才不卡；预算按帧重置，翻页后新的一页自然逐帧补齐。
-     */
+    /** 每帧绘制卡片前重置上传预算，使新页卡片分帧补齐而不卡顿。 */
     public static void beginCardFrame() {
         cardBuildBudget = CARD_BUILD_PER_FRAME;
     }
 
-    /**
-     * 预建一页卡片实例：后台线程把整张卡片准备到「只差上传」。
-     *
-     * <p>逐帧建一个（{@link #CARD_BUILD_PER_FRAME}）会让翻页后一页卡片要十帧才补齐，
-     * 期间卡片是空底纹。这里把解密、反序列化、建几何、解码贴图全部挪到后台线程，
-     * 渲染线程只做必须在那里的 GPU 纹理上传，一页十张在翻页那一帧就能出图。
-     *
-     * <p>解析结果按文件缓存，同一页反复翻回来不会重复解密。
-     */
+    /** 后台线程预建一页卡片（解密、反序列化、建几何、解码贴图），渲染线程仅负责 GPU 纹理上传。 */
     public static void prebuildCards(List<String> files) {
         if (files == null || files.isEmpty()) {
             return;
@@ -281,7 +216,7 @@ public final class CustomModelManager {
         thread.start();
     }
 
-    /** 后台线程只做解密 + 反序列化；贴图注册与几何构建必须在渲染线程。 */
+    /** 后台线程读取、解密并反序列化单个模型文件。 */
     private static RawYsmModel parseCardModel(String file) throws Exception {
         Path dir = FabricLoader.getInstance().getConfigDir()
                 .resolve("slimefunhelper-plus")
@@ -292,14 +227,7 @@ public final class CustomModelManager {
         }
     }
 
-    /**
-     * 丢掉全部卡片实例。
-     *
-     * <p>卡片贴图走 {@link ModelTexture#releaseCards()} 自己的缓存，换模型不会让它们失效；
-     * 这里只在「整页不再需要」时调用 —— 选择页关闭、模块停用。
-     *
-     * <p>一页十个模型的几何不小，关掉页面就该还回去。
-     */
+    /** 释放全部卡片实例及卡片专用贴图缓存（选择页关闭或模块停用时调用）。 */
     public static void dropCards() {
         for (ModelRuntime runtime : cardRuntimes.values()) {
             runtime.release();
@@ -320,11 +248,7 @@ public final class CustomModelManager {
         cardsDropped = true;
     }
 
-    /**
-     * 取走「卡片被丢弃过」的标记。
-     *
-     * <p>选择页每帧问一次：为真就重新预建当前页。取走而不是只读，是为了让重建只发生一次。
-     */
+    /** 消费一次「卡片已被丢弃」标记，供选择页在需要时重建当前页。 */
     public static boolean consumeCardsDropped() {
         if (!cardsDropped) {
             return false;
@@ -333,11 +257,7 @@ public final class CustomModelManager {
         return true;
     }
 
-    /**
-     * 只保留这些文件的卡片实例，其余丢掉。
-     *
-     * <p>翻页时调用：上一页的实例留着只会白占内存，而重建代价与首次加载相同。
-     */
+    /** 翻页时仅保留当前页文件的卡片实例与预解缓存，释放其余页以控内存。 */
     public static void retainCards(Set<String> keep) {
         cardBuildBudget = CARD_BUILD_PER_FRAME;
         // 预解析缓存先裁：即使当前页还没建出实例（cardRuntimes 为空）也要裁，
@@ -374,13 +294,8 @@ public final class CustomModelManager {
     }
 
     /**
-     * 后台线程把一张卡片准备到「只差上传」：解密、反序列化、建几何、解码贴图。
-     *
-     * <p>与 {@link #reload} 走同一套解析，但不碰世界实例的任何字段 —— 卡片是只读展示，
-     * 换页不该影响玩家身上那个模型。
-     *
-     * <p>这几步都是纯 CPU 活，放在渲染线程上做就是开页那一下的卡顿来源。剩下的
-     * {@link ModelTexture#registerPrepared} 必须回渲染线程（建 GPU 纹理要 GL）。
+     * 后台线程准备单张卡片（解密、反序列化、建几何与 CPU 解码贴图），不触碰世界模型状态；
+     * GPU 纹理上传留给渲染线程的 {@link #takePreparedCard}。
      */
     private static PreparedCard prepareCard(String file) throws Exception {
         RawYsmModel model = parseCardModel(file);
@@ -403,11 +318,7 @@ public final class CustomModelManager {
         return new PreparedCard(built, texture);
     }
 
-    /**
-     * 渲染线程：把后台备好的卡片登记进来。
-     *
-     * <p>没准备好时返回 {@code null}，卡片这一帧画占位底纹 —— 调用方不会因此卡住。
-     */
+    /** 渲染线程取出后台备好的卡片并上传绑定贴图；未就绪时返回 {@code null}。 */
     private static ModelRuntime takePreparedCard(String file) {
         PreparedCard prepared = cardPrepared.remove(file);
         if (prepared == null) {
@@ -608,14 +519,8 @@ public final class CustomModelManager {
     }
 
     /**
-     * 把 {@code properties.extraAnimationClassifies} 里的动作并进 {@code extraAnimations}，返回「动作 → 分类名」。
-     *
-     * <p>必须并进去：轮盘只列 {@code extraAnimations} 里有的动作（{@code ModelRuntime#collectExtras}），
-     * 而作者常把分类动作只写在分类里、根菜单只留一个 {@code #分类} 标记 —— 不并进来这些动作永远进不了轮盘。
-     * 动作插在它自己的 {@code #分类} 标记后面，作者写的菜单顺序就是轮盘顺序；标记本身以 {@code #} 开头，
-     * 轮盘照旧不列它，分类名改由轮盘画在组内第一格下方。
-     *
-     * <p>只在解析后做一次（{@link #apply} 里），轮盘每帧读的是 {@link ModelRuntime} 整理好的列表和这张表。
+     * 将 {@code extraAnimationClassifies} 合并进 {@code extraAnimations} 并返回「动作键 → 分类名」。
+     * 分类动作插在对应 {@code #分类} 标记后以保持菜单顺序；{@code #} 标记本身不在轮盘列出。
      */
     private static Map<String, String> mergeClassifiedExtras(RawYsmModel model) {
         if (model.properties == null) {
@@ -683,12 +588,7 @@ public final class CustomModelManager {
         return Map.copyOf(categories);
     }
 
-    /**
-     * 没有 {@code extraAnimations} 菜单时，轮盘按 {@code ModelRuntime#collectExtras} 的兜底列出全部
-     * {@code animType==3} 动画；这里按同一顺序把它们的 key 收进表里，只为让标签走 {@link #labelOf}。
-     *
-     * <p>键序与兜底遍历一致，所以轮盘顺序不变；没有骨骼通道的动画由 {@code collectExtras} 自己跳过。
-     */
+    /** 无 {@code extraAnimations} 菜单时，按 {@code animType==3} 顺序收集全部动画键供 {@link #labelOf} 处理。 */
     private static void fillUnnamedExtras(RawYsmModel model, Map<String, String> out) {
         if (model.mainEntity == null || model.mainEntity.animationFiles == null) {
             return;
@@ -703,18 +603,7 @@ public final class CustomModelManager {
         }
     }
 
-    /**
-     * 轮盘标签：作者留空的（{@code extra0}~{@code extra7} 这类只当配置动画用的占位）退回可读的「动作 N」，
-     * 否则轮盘上是一格空白，玩家只能看到原始 key。
-     *
-     * <p>只改显示，不改 key —— 选中、持久化、片段查找都按 key 走。
-     */
-    /**
-     * 轮盘标签：作者给了名字就用名字，没给就显示原始 key。
-     *
-     * <p>不替作者编「动作 N」这类名字 —— YSM 自己也是直接显示 key（实机对照：默认动作的子轮盘里
-     * 就是 {@code extra0}~{@code extra7}），编出来的名字反而和作者菜单对不上。
-     */
+    /** 轮盘标签：优先用作者声明的标签，留空时直接显示原始 key（与 YSM 菜单一致）。 */
     private static String labelOf(String key, String label) {
         if (label != null && !label.isBlank()) {
             return label;
@@ -750,22 +639,14 @@ public final class CustomModelManager {
         return id;
     }
 
-    /**
-     * 模型换了以后把选择接上：服装预设不存在就退回默认服装，动作清空。
-     *
-     * <p>不跨会话记住选择 —— 轮盘键在不同模型里指向不同片段，记住反而容易套错。
-     */
+    /** 切换模型后应用默认服装预设并清空额外动作（不同模型动作键互不兼容）。 */
     private static void applyExtraSelection(ModelRuntime target) {
         target.setVariant(target.defaultVariantKey());
         selectedVariant = target.activeVariantKey();
         selectedExtra = "";
     }
 
-    /**
-     * 记下模型的作者与 tips：卡片 tooltip 要显示它们，而元信息只有反序列化之后才有。
-     *
-     * <p>按文件缓存而不是只留当前模型：切走再切回来时不必重新解析就能显示。
-     */
+    /** 按文件缓存模型的作者与 tips，供卡片 tooltip 读取。 */
     private static void rememberMetadata(String file, RawYsmModel.RawMetadata meta) {
         if (file == null || file.isEmpty() || meta == null) {
             return;
@@ -829,12 +710,7 @@ public final class CustomModelManager {
     }
 
     /**
-     * 换一张贴图：重建 runtime 并替换主模型与手臂模型。
-     *
-     * <p>贴图是 {@link ModelRuntime} 的构造参数，换图只能重建；几何与动画都来自同一份
-     * {@link RawYsmModel}，重建代价与首次加载相同。名字不存在时保持原样。
-     *
-     * <p>必须在渲染线程调用（注册纹理与上传像素都要求渲染线程）。
+     * 在渲染线程切换贴图并重建主模型与手臂 runtime；贴图不存在或与当前相同时直接返回。
      */
     public static void selectTexture(String name) {
         RawYsmModel model = loadedModel;

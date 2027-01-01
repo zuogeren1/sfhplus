@@ -24,18 +24,10 @@ import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
 /**
- * 宿主配置页的「可编辑值框 + 候选箭头」。
+ * 宿主配置页的「可编辑值框 + 候选下拉」控件。
  *
- * <p>照 {@code EnumAttrKeyValue#generateSwitchingButton} 那套搭：主体是输入框（直接读写
- * {@link AttrKeyValue}），右端一个箭头按钮切换候选浮层，浮层用 {@code DynamicContentWidget}
- * 挂在 {@code setPriority(1)} 的 {@code SubScreenWidget} 上 —— 宿主里唯一能盖住相邻行的做法。
- *
- * <p>候选行**不用** {@code createExecuteButton}：那个走 {@code drawScaledText0}，文本超宽时
- * 会等比缩小，一列名字长短不一时字号就参差不齐。这里自己画：字号恒定、超宽裁省略号、
- * 全名走悬停提示、滚轮翻页、点击选中。
- *
- * <p>浮层受列表的 scissor 裁剪（{@code ScrollableListWidget}），超出视口的部分看不见也点不到。
- * 这是宿主既有弹层的共同限制，不是这里引入的；行数按窗口高度自适应，尽量少触发。
+ * <p>右侧箭头切换挂在 {@code setPriority(1)} 浮层上的候选列表，浮层受列表 scissor 裁剪故行数按窗口高度自适应。
+ * 候选行自绘以保持恒定字号（避免 {@code drawScaledText0} 按宽缩放导致字号不齐），超宽裁省略号并由悬停提示展示全名。
  */
 public final class AttrKeyValueDropdownWidget {
 
@@ -64,9 +56,7 @@ public final class AttrKeyValueDropdownWidget {
                 ButtonAction.run(() -> show.setValue(!show.booleanValue())),
                 mainDx, 0, arrow, dy));
 
-        // 行数按窗口高度自适应。窗口大小会变（全屏/窗口化），所以每帧重算，
-        // 不能在这里算一次就固定 —— 那样切到全屏后还是小窗口时的行数。
-        // 浮层高度按「最多能列几行」给足，实际画几行由渲染期决定
+        // 浮层高度按当前窗口上限估算，实际可见行数在渲染期动态重算
         int popupH = visibleRows(choices.size(), dy) * dy;
         MutableInt scroll = new MutableInt(0);
         // 渲染期记下鼠标压着哪一条：tooltip 的 provider 只拿得到元素，拿不到鼠标坐标
@@ -75,7 +65,7 @@ public final class AttrKeyValueDropdownWidget {
         // 一行候选：绘制 + 悬停提示 + 点击选中 + 滚轮翻页，全在这一个元素上
         DrawableWidget rowWidget = factory.createElement(
                 (RenderHandler) (element, context, mouseX, mouseY, delta, alpha, highlight) -> {
-                    // 每帧重算可见行数：窗口大小会变，算一次固定住的话切全屏后还是旧行数
+                    // 随窗口缩放每帧重算可见行数
                     int rows = visibleRows(choices.size(), dy);
                     paintChoices(context, element, choices, scroll.intValue(), rows, mainDx, dy, mouseX, mouseY, hovered);
                 },
@@ -133,11 +123,7 @@ public final class AttrKeyValueDropdownWidget {
         return Math.max(1, Math.min(total, byWindow));
     }
 
-    /**
-     * 画候选行：字号恒定，超宽裁成省略号。
-     *
-     * <p>不用 {@code drawScaledText0} —— 它按可用宽度等比缩放，长短不一的候选会一行一个字号。
-     */
+    /** 自绘候选行：字号恒定，超宽裁省略号。 */
     private static void paintChoices(VDrawContext context, DrawableWidget element, List<String> choices,
             int scroll, int rows, int width, int rowH, int mouseX, int mouseY, MutableInt hovered) {
         TextDrawer drawer = context.getTextDrawer();
@@ -158,9 +144,7 @@ public final class AttrKeyValueDropdownWidget {
             String shown = ellipsis(drawer, choices.get(index), width - 8);
             context.drawText(drawer, shown, 4, rowY + (rowH - textH) / 2, 0xFFFFFFFF, false);
         }
-        // 说明框走原版渲染。宿主的 {@code drawTooltip} 把绘制登记成延迟回调，回调执行时层级栈已清空，
-        // 说明框会落进 depth 0 的新层、被 priority 1 的浮层盖住；这里同步调用原版 tooltip，
-        // 抬层与绘制在同一段代码里，层级才真的生效。
+        // 宿主 drawTooltip 走延迟回调，执行时层级栈已清空会被 priority 1 浮层遮挡，故同步抬层绘制原版 tooltip
         int index = hovered.intValue();
         if (index >= 0 && index < choices.size()) {
             List<ClientTooltipComponent> lines = List.of(

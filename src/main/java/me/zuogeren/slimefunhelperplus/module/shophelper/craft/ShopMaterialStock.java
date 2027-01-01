@@ -10,13 +10,8 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 玩家当前可用于材料复用的余量库存快照。
- *
- * <p>分为两部分：
- * <ul>
- *   <li><b>背包直接余量</b>：玩家背包（0..35）中扣除已被材料列表直接缺口占用后的多余材料；
- *   <li><b>潜影盒存量</b>：玩家背包内非空潜影盒里的物品（投影统计不计入盒内物品，可安全放置取出复用）。
- * </ul>
+ * 玩家可用于材料复用的余量库存快照：分为背包直接余量（0..35 槽扣除直接缺口后的多余材料）
+ * 与潜影盒存量（背包内非空潜影盒所含物品，投影不计入盒内物品，可安全放置取出复用）。
  */
 public final class ShopMaterialStock {
     public record ConsumeResult(int looseTaken, int shulkerTaken) {

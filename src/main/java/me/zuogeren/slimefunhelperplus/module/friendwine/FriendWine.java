@@ -25,19 +25,11 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
 
 /**
- * 「朋友的酒」：让所有生物像果冻一样纵向伸缩并绕自身竖直轴旋转，同时循环播放处理过的曲子。
+ * 「朋友的酒」：纯渲染期通过 {@code LivingEntityRendererMixin} 仅对实体模型与装备层的 {@link PoseStack}
+ * 施加纵向果冻伸缩与绕 Y 轴旋转，并由 {@link FriendWineMusicPlayer} 循环播放背景音乐。
  *
- * <p>纯渲染期变换：只改 {@code LivingEntityRenderer#submit} 里的 {@link PoseStack}，
- * 不动模型骨骼、实体坐标、碰撞箱与 AI，服务端和存档都无感。变换由
- * {@code me.zuogeren.slimefunhelperplus.mixin.LivingEntityRendererMixin} 施加，
- * 只包住「模型 + 装备层」那一段，名字牌、拴绳、影子、冒火与第一人称手都不受影响。
- *
- * <p><b>卡点</b>：包内曲目经 atempo 从原曲 130 BPM 拉伸到 **128 BPM**、切成整数拍（405 拍）循环，
- * 一拍 = 一次弹动。视觉相位不以实体自己的 {@code ageTicks} 为准，而是以**音乐真正开始出声的时刻**为 0，
- * 这样所有生物同拍且与音乐对齐；音乐关掉时退回模块打开的时刻。
- *
- * <p><b>音乐</b>直接用 {@link FriendWineMusicPlayer} 读音频文件（包内资源路径或本地文件路径都可），
- * 不走声音事件；路径语义与 {@code SkyRender} 的背景图一致。
+ * <p>内置曲目为 128 BPM 整数拍循环（一拍一次弹动），视觉相位以音乐开始发声时刻为基准对齐节拍，
+ * 静音时退回模块启用时刻。
  */
 public class FriendWine extends BaseModule {
     public static FriendWine INSTANCE;
@@ -156,8 +148,7 @@ public class FriendWine extends BaseModule {
         double vertical = 1.0D + stretchAmplitude.get() * wave;
         float horizontal = (float) (1.0D / Math.sqrt(vertical));
         float spin = (float) ((seconds * spinSpeed.get()) % 360.0D);
-        // 26.3 把 PoseStack.mulPose(Quaternionfc) 改名为 rotate；两者内部都是 last().rotate(by)，
-        // 走 last().pose() 可以让插件三个版本共用一份源码，不必引入 //#if。
+        // 直接操作 last().pose() 旋转以兼容 26.1.2~26.4.1（26.3+ 将 PoseStack#mulPose 命名为 rotate），无需版本分叉
         poseStack.last().pose().rotate(Axis.YP.rotationDegrees(spin));
         poseStack.scale(horizontal, (float) vertical, horizontal);
     }

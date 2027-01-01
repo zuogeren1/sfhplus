@@ -1,8 +1,7 @@
 package cn.net.rms.confluxmap.core.model;
 
 /**
- * conflux-map 的世界标识（编译期桩，不参与打包）。
- * SessionGuard.Session 的 record 组件用到它，本模块只关心 dimension()，不读它的任何成员。
+ * conflux-map 的世界标识（编译期桩，不参与打包），提供 {@code serverId()}、{@code worldId()} 与存在性判断。
  */
 public final class WorldIdentity {
     public static final WorldIdentity NONE = new WorldIdentity("", "");
