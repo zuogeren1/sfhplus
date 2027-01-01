@@ -229,7 +229,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    @Inject(method = "renderContents(Lcn/net/rms/confluxmap/mc/ui/GuiDraw;IIF)V", at = @At("RETURN"), require = 1)
+    @Inject(method = "renderContents(Lcn/net/rms/confluxmap/mc/ui/GuiDraw;IIF)V", at = @At("RETURN"), require = 0)
     private void slimefunhelper$onRenderContentsReturn(
             GuiDraw draw, int mouseX, int mouseY, float tickDelta, CallbackInfo ci) {
         ConfluxCompletedStructures.endScreenContext();
@@ -272,7 +272,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
     }
 
     /** 在原生控件绘制完成后，仅补绘超出 conflux 自绘槽位上限的插件行热键数字。 */
-    @Inject(method = "renderAfterWidgets", at = @At("RETURN"), require = 1)
+    @Inject(method = "renderAfterWidgets(Lcn/net/rms/confluxmap/mc/ui/GuiDraw;IIF)V", at = @At("RETURN"), require = 0)
     private void slimefunhelper$onRenderAfterWidgets(GuiDraw draw, int mouseX, int mouseY, float tickDelta, CallbackInfo ci) {
         try {
             int rows = this.slimefunhelper$extraRowsShown;
@@ -293,7 +293,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true, require = 1)
+    @Inject(method = "mouseClicked(Lnet/minecraft/client/input/MouseButtonEvent;Z)Z", at = @At("HEAD"), cancellable = true, require = 0)
     private void slimefunhelper$onLocationMenuMouseClicked(
             MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> cir) {
         try {
@@ -321,7 +321,7 @@ public abstract class ConfluxMapScreenMixin implements ConfluxMenuRowHost {
         }
     }
 
-    @Inject(method = "keyPressed", at = @At("HEAD"), cancellable = true, require = 1)
+    @Inject(method = "keyPressed(Lnet/minecraft/client/input/KeyEvent;)Z", at = @At("HEAD"), cancellable = true, require = 0)
     private void slimefunhelper$onLocationMenuKeyPressed(KeyEvent event, CallbackInfoReturnable<Boolean> cir) {
         try {
             if (this.slimefunhelper$extraRowsShown <= 0 || slimefunhelper$bounds() == null || event == null) {

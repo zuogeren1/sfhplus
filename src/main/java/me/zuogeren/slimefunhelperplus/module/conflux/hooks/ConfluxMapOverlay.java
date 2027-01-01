@@ -1,6 +1,7 @@
 package me.zuogeren.slimefunhelperplus.module.conflux.hooks;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.Objects;
 import me.zuogeren.slimefunhelperplus.module.conflux.LoadedChunkEdgeCache;
 
 /**
@@ -146,21 +147,64 @@ public final class ConfluxMapOverlay {
      * 独立：全屏地图受上下安全带裁剪但基准仍为整屏中心；小地图基准为内容区中心，
      * {@code clipRadius > 0} 时额外叠加圆盘裁剪。
      */
-    public record Viewport(
-            double centerX,
-            double centerZ,
-            double scale,
-            double screenCenterX,
-            double screenCenterY,
-            int left,
-            int top,
-            int right,
-            int bottom,
-            int fontHeight,
-            double mapAngleDegrees,
-            double clipRadius,
-            Relief relief,
-            double overlayWorldY) {
+    public static final class Viewport {
+        private final double centerX;
+        private final double centerZ;
+        private final double scale;
+        private final double screenCenterX;
+        private final double screenCenterY;
+        private final int left;
+        private final int top;
+        private final int right;
+        private final int bottom;
+        private final int fontHeight;
+        private final double mapAngleDegrees;
+        private final double clipRadius;
+        private final Relief relief;
+        private final double overlayWorldY;
+        // 预计算旋转三角函数，避免每帧每个区块端点重复计算 Math.toRadians/cos/sin
+        private final double cosAngle;
+        private final double sinAngle;
+
+        public Viewport(
+                double centerX,
+                double centerZ,
+                double scale,
+                double screenCenterX,
+                double screenCenterY,
+                int left,
+                int top,
+                int right,
+                int bottom,
+                int fontHeight,
+                double mapAngleDegrees,
+                double clipRadius,
+                Relief relief,
+                double overlayWorldY) {
+            this.centerX = centerX;
+            this.centerZ = centerZ;
+            this.scale = scale;
+            this.screenCenterX = screenCenterX;
+            this.screenCenterY = screenCenterY;
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
+            this.fontHeight = fontHeight;
+            this.mapAngleDegrees = mapAngleDegrees;
+            this.clipRadius = clipRadius;
+            this.relief = relief;
+            this.overlayWorldY = overlayWorldY;
+            if (mapAngleDegrees == 0.0) {
+                this.cosAngle = 1.0;
+                this.sinAngle = 0.0;
+            } else {
+                double radians = Math.toRadians(mapAngleDegrees);
+                this.cosAngle = Math.cos(radians);
+                this.sinAngle = Math.sin(radians);
+            }
+        }
+
         public Viewport(
                 double centerX,
                 double centerZ,
@@ -222,6 +266,62 @@ public final class ConfluxMapOverlay {
                     Double.NaN);
         }
 
+        public double centerX() {
+            return centerX;
+        }
+
+        public double centerZ() {
+            return centerZ;
+        }
+
+        public double scale() {
+            return scale;
+        }
+
+        public double screenCenterX() {
+            return screenCenterX;
+        }
+
+        public double screenCenterY() {
+            return screenCenterY;
+        }
+
+        public int left() {
+            return left;
+        }
+
+        public int top() {
+            return top;
+        }
+
+        public int right() {
+            return right;
+        }
+
+        public int bottom() {
+            return bottom;
+        }
+
+        public int fontHeight() {
+            return fontHeight;
+        }
+
+        public double mapAngleDegrees() {
+            return mapAngleDegrees;
+        }
+
+        public double clipRadius() {
+            return clipRadius;
+        }
+
+        public Relief relief() {
+            return relief;
+        }
+
+        public double overlayWorldY() {
+            return overlayWorldY;
+        }
+
         private double defaultWorldY() {
             if (relief == null) {
                 return 0.0;
@@ -248,10 +348,9 @@ public final class ConfluxMapOverlay {
                 offY = (blockZ - centerZ) / scale;
             }
             if (mapAngleDegrees == 0.0) {
-                return screenCenterX() + offX;
+                return screenCenterX + offX;
             }
-            double radians = Math.toRadians(mapAngleDegrees);
-            return screenCenterX() + offX * Math.cos(radians) - offY * Math.sin(radians);
+            return screenCenterX + offX * cosAngle - offY * sinAngle;
         }
 
         /** 世界 {@code (blockX, blockZ)} -> 屏幕 Y（2.5D 模式使用默认平面高度） */
@@ -273,10 +372,9 @@ public final class ConfluxMapOverlay {
                 offY = (blockZ - centerZ) / scale;
             }
             if (mapAngleDegrees == 0.0) {
-                return screenCenterY() + offY;
+                return screenCenterY + offY;
             }
-            double radians = Math.toRadians(mapAngleDegrees);
-            return screenCenterY() + offX * Math.sin(radians) + offY * Math.cos(radians);
+            return screenCenterY + offX * sinAngle + offY * cosAngle;
         }
 
         /** 屏幕点是不是落在可画区里（矩形 + 可选的圆盘） */
@@ -287,8 +385,8 @@ public final class ConfluxMapOverlay {
             if (clipRadius <= 0.0) {
                 return true;
             }
-            double dx = screenX - screenCenterX();
-            double dy = screenY - screenCenterY();
+            double dx = screenX - screenCenterX;
+            double dy = screenY - screenCenterY;
             return dx * dx + dy * dy <= clipRadius * clipRadius;
         }
 
@@ -300,6 +398,68 @@ public final class ConfluxMapOverlay {
         /** 区块边界线这一层现在值不值得画 */
         public boolean chunkEdgesVisible() {
             return chunkPixels() >= MIN_CHUNK_PIXELS;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof Viewport other)) {
+                return false;
+            }
+            return Double.compare(centerX, other.centerX) == 0
+                    && Double.compare(centerZ, other.centerZ) == 0
+                    && Double.compare(scale, other.scale) == 0
+                    && Double.compare(screenCenterX, other.screenCenterX) == 0
+                    && Double.compare(screenCenterY, other.screenCenterY) == 0
+                    && left == other.left
+                    && top == other.top
+                    && right == other.right
+                    && bottom == other.bottom
+                    && fontHeight == other.fontHeight
+                    && Double.compare(mapAngleDegrees, other.mapAngleDegrees) == 0
+                    && Double.compare(clipRadius, other.clipRadius) == 0
+                    && Double.compare(overlayWorldY, other.overlayWorldY) == 0
+                    && Objects.equals(relief, other.relief);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(
+                    centerX,
+                    centerZ,
+                    scale,
+                    screenCenterX,
+                    screenCenterY,
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    fontHeight,
+                    mapAngleDegrees,
+                    clipRadius,
+                    relief,
+                    overlayWorldY);
+        }
+
+        @Override
+        public String toString() {
+            return "Viewport[centerX=" + centerX
+                    + ", centerZ=" + centerZ
+                    + ", scale=" + scale
+                    + ", screenCenterX=" + screenCenterX
+                    + ", screenCenterY=" + screenCenterY
+                    + ", left=" + left
+                    + ", top=" + top
+                    + ", right=" + right
+                    + ", bottom=" + bottom
+                    + ", fontHeight=" + fontHeight
+                    + ", mapAngleDegrees=" + mapAngleDegrees
+                    + ", clipRadius=" + clipRadius
+                    + ", relief=" + relief
+                    + ", overlayWorldY=" + overlayWorldY
+                    + "]";
         }
     }
 

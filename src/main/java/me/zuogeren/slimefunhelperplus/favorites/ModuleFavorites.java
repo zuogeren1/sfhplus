@@ -32,8 +32,10 @@ public final class ModuleFavorites {
     private static final Path STORE_FILE = JsonStorageUtils.pluginConfigPath("favorites.json");
 
     private static final Object LOCK = new Object();
+    private static final Object SAVE_LOCK = new Object();
     private static final Set<String> FAVORITES = new LinkedHashSet<>();
     private static final AtomicInteger VERSION = new AtomicInteger(1);
+    private static int lastSavedVersion;
     private static volatile boolean loaded;
 
     private ModuleFavorites() {}
@@ -79,6 +81,7 @@ public final class ModuleFavorites {
         ensureLoaded();
         boolean nowFavorite;
         List<String> snapshot;
+        int version;
         synchronized (LOCK) {
             if (FAVORITES.contains(key)) {
                 FAVORITES.remove(key);
@@ -88,9 +91,9 @@ public final class ModuleFavorites {
                 nowFavorite = true;
             }
             snapshot = new ArrayList<>(FAVORITES);
-            VERSION.incrementAndGet();
+            version = VERSION.incrementAndGet();
         }
-        saveSnapshot(snapshot);
+        saveSnapshot(snapshot, version);
         return nowFavorite;
     }
 
@@ -198,18 +201,25 @@ public final class ModuleFavorites {
         }
     }
 
-    private static synchronized void saveSnapshot(List<String> keys) {
-        try {
-            JsonObject root = new JsonObject();
-            root.addProperty("version", 1);
-            JsonArray arr = new JsonArray();
-            for (String key : keys) {
-                arr.add(key);
+    private static void saveSnapshot(List<String> keys, int version) {
+        synchronized (SAVE_LOCK) {
+            // 仅写入版本号更新的快照，防止并发切换时旧线程晚到覆盖新状态
+            if (version <= lastSavedVersion) {
+                return;
             }
-            root.add("favorites", arr);
-            JsonStorageUtils.writeJsonAtomic(STORE_FILE, root);
-        } catch (Throwable e) {
-            Debug.getLogger().warn("[SFH+] failed to save module favorites", e);
+            try {
+                JsonObject root = new JsonObject();
+                root.addProperty("version", 1);
+                JsonArray arr = new JsonArray();
+                for (String key : keys) {
+                    arr.add(key);
+                }
+                root.add("favorites", arr);
+                JsonStorageUtils.writeJsonAtomic(STORE_FILE, root);
+                lastSavedVersion = version;
+            } catch (Throwable e) {
+                Debug.getLogger().warn("[SFH+] failed to save module favorites", e);
+            }
         }
     }
 }

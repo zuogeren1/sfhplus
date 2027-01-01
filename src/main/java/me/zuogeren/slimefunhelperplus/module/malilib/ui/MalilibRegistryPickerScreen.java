@@ -543,6 +543,58 @@ public class MalilibRegistryPickerScreen extends GenericScreen {
             int firstRow = Math.max(0, (offsetPx - GRID_PAD_Y) / CELL_PITCH);
             ctx.enableScissor(listX + 1, listY + 1, listX + listW - 1, listY + listH - 1);
             try {
+                // 第一遍：单批绘制可见格子的底板、边框与状态圆点，避免逐格建批拆分
+                try (HudCanvas hud = HudCanvas.of(ctx)) {
+                    for (int row = firstRow; row < totalRows; row++) {
+                        int cy = cellY(row, offsetPx);
+                        if (cy >= listY + listH) {
+                            break;
+                        }
+                        if (cy + CELL_SIZE <= listY) {
+                            continue;
+                        }
+                        for (int col = 0; col < this.gridCols; col++) {
+                            int idx = row * this.gridCols + col;
+                            if (idx >= this.filtered.size()) {
+                                break;
+                            }
+                            int cx = cellX(col);
+                            PickerEntry entry = this.filtered.get(idx);
+                            boolean already = this.existingEntries.contains(entry.id());
+                            boolean selected = this.selectedIds.contains(entry.id());
+                            boolean hovered = mouseInList && SlateUi.inside(mouseX, mouseY, cx, cy, CELL_SIZE, CELL_SIZE);
+                            if (hovered) {
+                                hoveredEntry = entry;
+                            }
+
+                            int bg;
+                            int border;
+                            if (selected) {
+                                bg = SlateUi.ROW_SELECTED;
+                                border = SlateUi.ACCENT;
+                            } else if (already) {
+                                bg = SlateUi.OK_SOFT;
+                                border = SlateUi.OK_BORDER;
+                            } else if (hovered) {
+                                bg = SlateUi.ROW_HOVER;
+                                border = SlateUi.BORDER_STRONG;
+                            } else {
+                                bg = SlateUi.FIELD_BG;
+                                border = SlateUi.BORDER;
+                            }
+
+                            hud.fillRoundedRect(cx, cy, CELL_SIZE, CELL_SIZE, SlateUi.BTN_R, bg);
+                            hud.strokeRoundedRect(cx, cy, CELL_SIZE, CELL_SIZE, SlateUi.BTN_R, selected ? 1.3F : 1.0F, border);
+                            if (selected) {
+                                hud.fillCircle(cx + CELL_SIZE - 4.5F, cy + 4.5F, 2.3F, SlateUi.ACCENT);
+                            } else if (already) {
+                                hud.fillCircle(cx + CELL_SIZE - 4.5F, cy + 4.5F, 2.2F, SlateUi.OK);
+                            }
+                        }
+                    }
+                }
+
+                // 第二遍：底板批次 flush 后集中绘制 16x16 居中图标，保持画家顺序
                 for (int row = firstRow; row < totalRows; row++) {
                     int cy = cellY(row, offsetPx);
                     if (cy >= listY + listH) {
@@ -556,43 +608,9 @@ public class MalilibRegistryPickerScreen extends GenericScreen {
                         if (idx >= this.filtered.size()) {
                             break;
                         }
-                        int cx = cellX(col);
                         PickerEntry entry = this.filtered.get(idx);
-                        boolean already = this.existingEntries.contains(entry.id());
-                        boolean selected = this.selectedIds.contains(entry.id());
-                        boolean hovered = mouseInList && SlateUi.inside(mouseX, mouseY, cx, cy, CELL_SIZE, CELL_SIZE);
-                        if (hovered) {
-                            hoveredEntry = entry;
-                        }
-
-                        int bg;
-                        int border;
-                        if (selected) {
-                            bg = SlateUi.ROW_SELECTED;
-                            border = SlateUi.ACCENT;
-                        } else if (already) {
-                            bg = SlateUi.OK_SOFT;
-                            border = SlateUi.OK_BORDER;
-                        } else if (hovered) {
-                            bg = SlateUi.ROW_HOVER;
-                            border = SlateUi.BORDER_STRONG;
-                        } else {
-                            bg = SlateUi.FIELD_BG;
-                            border = SlateUi.BORDER;
-                        }
-
-                        try (HudCanvas hud = HudCanvas.of(ctx)) {
-                            hud.fillRoundedRect(cx, cy, CELL_SIZE, CELL_SIZE, SlateUi.BTN_R, bg);
-                            hud.strokeRoundedRect(cx, cy, CELL_SIZE, CELL_SIZE, SlateUi.BTN_R, selected ? 1.3F : 1.0F, border);
-                            if (selected) {
-                                hud.fillCircle(cx + CELL_SIZE - 4.5F, cy + 4.5F, 2.3F, SlateUi.ACCENT);
-                            } else if (already) {
-                                hud.fillCircle(cx + CELL_SIZE - 4.5F, cy + 4.5F, 2.2F, SlateUi.OK);
-                            }
-                        }
-
-                        // 16x16 居中图标
                         if (!entry.icon().isEmpty()) {
+                            int cx = cellX(col);
                             ctx.drawItem(entry.icon(), cx + (CELL_SIZE - 16) / 2, cy + (CELL_SIZE - 16) / 2, 0, 0);
                         }
                     }

@@ -180,10 +180,16 @@ final class BeeFarmEngine {
     }
 
     void onClosePacket(Event<ClientboundContainerClosePacket> event) {
-        if (shouldSuppressScreen()) {
-            sawContainerContent = false;
-            containerWaitTicksLeft = 0;
+        if (!shouldSuppressScreen() || mc.player == null) {
+            return;
         }
+        int containerId = event.context().getContainerId();
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == null || menu == mc.player.inventoryMenu || menu.containerId != containerId) {
+            return;
+        }
+        sawContainerContent = false;
+        containerWaitTicksLeft = 0;
     }
 
     void onPreTick() {
@@ -411,7 +417,7 @@ final class BeeFarmEngine {
 
         if (isBaritoneStalledOrExpired(now)) {
             cancelBaritone();
-            hiveCooldownUntil.put(hive, now + HIVE_FAIL_COOLDOWN_TICKS);
+            putCooldown(hiveCooldownUntil, hive, now, HIVE_FAIL_COOLDOWN_TICKS);
             targetHivePos = null;
             phase = Phase.DECIDE_NEXT;
         }
@@ -425,7 +431,7 @@ final class BeeFarmEngine {
             return;
         }
         if (!BeeFarmInventoryHelper.equipInventorySlot(mc, toolSlot)) {
-            hiveCooldownUntil.put(hive, now + 40L);
+            putCooldown(hiveCooldownUntil, hive, now, 40L);
             targetHivePos = null;
             phase = Phase.DECIDE_NEXT;
             return;
@@ -445,7 +451,7 @@ final class BeeFarmEngine {
 
         harvestedCount++;
         // 给刚采完的蜂箱短暂冷却，等待服务端同步 honey_level 归零，避免重复发包
-        hiveCooldownUntil.put(hive, now + Math.max(10L, module.harvestCooldownTicks.get() + 4L));
+        putCooldown(hiveCooldownUntil, hive, now, Math.max(10L, module.harvestCooldownTicks.get() + 4L));
         actionCooldownTicks = Math.max(1, module.harvestCooldownTicks.get());
         targetHivePos = null;
         phase = Phase.DECIDE_NEXT;
@@ -725,7 +731,7 @@ final class BeeFarmEngine {
         }
         if (isBaritoneStalledOrExpired(now)) {
             cancelBaritone();
-            containerCooldownUntil.put(pos, now + CONTAINER_FAIL_COOLDOWN_TICKS);
+            putCooldown(containerCooldownUntil, pos, now, CONTAINER_FAIL_COOLDOWN_TICKS);
             targetContainerPos = null;
             containerTask = null;
             phase = Phase.DECIDE_NEXT;
@@ -750,7 +756,7 @@ final class BeeFarmEngine {
                 return;
             }
             if (targetContainerPos != null) {
-                containerCooldownUntil.put(targetContainerPos, now + CONTAINER_FAIL_COOLDOWN_TICKS);
+                putCooldown(containerCooldownUntil, targetContainerPos, now, CONTAINER_FAIL_COOLDOWN_TICKS);
             }
             SilentContainerUtils.closeSilentContainerIfOpen(mc);
             finishContainerLeg();
@@ -863,6 +869,13 @@ final class BeeFarmEngine {
         mc.getConnection()
                 .send(VPacket.newLookAndOnGround(
                         yaw, pitch, mc.player.onGround(), mc.player.horizontalCollision));
+    }
+
+    private static void putCooldown(Map<BlockPos, Long> map, BlockPos pos, long now, long durationTicks) {
+        map.put(pos, now + durationTicks);
+        if (map.size() > 128) {
+            map.entrySet().removeIf(e -> e.getValue() <= now);
+        }
     }
 
     private boolean isBaritoneStalledOrExpired(long now) {

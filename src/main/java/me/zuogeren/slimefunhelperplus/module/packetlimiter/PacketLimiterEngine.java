@@ -28,6 +28,8 @@ public final class PacketLimiterEngine {
 
     private static final long ONE_SECOND_NS = 1_000_000_000L;
     private static final long ONE_TICK_NS = 50_000_000L;
+    private static final long BUCKET_SPAN_NS = 100_000_000L;
+    private static final long HISTORY_SAMPLE_INTERVAL_NS = 200_000_000L;
     private static final long MIN_SCHEDULE_DELAY_NS = 1_000_000L;
     private static final long ACTIVE_HIGHLIGHT_NS = 600_000_000L;
     private static final long DROP_HIGHLIGHT_NS = 1_500_000_000L;
@@ -117,14 +119,20 @@ public final class PacketLimiterEngine {
     private volatile long lastTotalDropped;
     private volatile int lastEffectiveLimit = 450;
 
-    // 10 个 100ms 桶构成无停滞的实时 1 秒计数器（供 HUD 与提示跨线程读取，写少读快）
+    // 10 个 100ms 单调时钟桶构成无停滞的实时 1 秒计数器（供 HUD 与提示跨线程读取，不受系统壁钟回拨影响）
+    private final long rateBaseNanos = System.nanoTime();
     private final Object rateLock = new Object();
     private final long[] bucketEpochs = new long[10];
     private final int[] bucketCounts = new int[10];
     private final int[] historyPps = new int[HISTORY_CAPACITY];
     private int historyCursor = 0;
     private int historyCount = 0;
-    private long lastHistorySampleMs = 0L;
+    private long lastHistorySampleNs = 0L;
+    private boolean hasHistorySample = false;
+
+    public PacketLimiterEngine() {
+        Arrays.fill(bucketEpochs, -1L);
+    }
 
     public void setAlertCallback(@Nullable AlertCallback callback) {
         this.alertCallback = callback;
@@ -163,8 +171,14 @@ public final class PacketLimiterEngine {
         boolean active = cfg.isLimitingActive();
 
         // 未启用且无历史积压：零开销直通，仅更新实时统计供模块停用前/豁免服观测
-        if (!active && state.isQueueEmpty()) {
-            state.cancelDrainTask();
+        boolean passthrough;
+        synchronized (state) {
+            passthrough = !active && state.isQueueEmpty();
+            if (passthrough) {
+                state.cancelDrainTask();
+            }
+        }
+        if (passthrough) {
             this.lastDrainingAfterDisable = false;
             this.lastQueuedPriority = 0;
             this.lastQueuedNormal = 0;
@@ -186,62 +200,125 @@ public final class PacketLimiterEngine {
             burst = Math.max(1, cfg.burstPerTick());
             mode = cfg.overflowMode();
             maxQueue = Math.max(0, cfg.maxQueueSize());
-            state.drainLimitPerSecond = limit;
-            state.drainBurstPerTick = burst;
             this.lastEffectiveLimit = limit;
         } else {
             // 关闭模块或切到豁免服时，按关停前速率平滑排空已有积压，避免瞬间爆包被踢
-            limit = Math.max(1, state.drainLimitPerSecond);
-            burst = Math.max(1, state.drainBurstPerTick);
+            limit = 1;
+            burst = 1;
             mode = cfg.overflowMode() == PacketOverflowMode.QUEUE_STRICT
                     ? PacketOverflowMode.QUEUE_STRICT
                     : PacketOverflowMode.QUEUE_PRIORITY;
             maxQueue = Math.max(0, cfg.maxQueueSize());
         }
-        int effectiveTickCap = computeEffectiveTickCap(limit, burst);
-
-        state.pruneWindows(now);
 
         List<PacketStorage.Send> immediateSend = null;
         int countedSentNow = 0;
         boolean throttledThisBatch = false;
         boolean queueDroppedThisBatch = false;
         boolean modeDroppedThisBatch = false;
+        int windowSizeAfter;
+        int queuedTotalAfter;
+        long totalDroppedAfter;
 
-        for (int i = 0, size = batch.size(); i < size; i++) {
-            PacketStorage.Send pkt = batch.get(i);
-            PacketClass pktClass = classify(pkt, cfg);
-
-            if (pktClass == PacketClass.CRITICAL_DIRECT) {
-                immediateSend = appendTo(immediateSend, pkt, size);
-                state.recordSent(now);
-                countedSentNow++;
-                continue;
+        synchronized (state) {
+            if (active) {
+                state.drainLimitPerSecond = limit;
+                state.drainBurstPerTick = burst;
+            } else {
+                limit = Math.max(1, state.drainLimitPerSecond);
+                burst = Math.max(1, state.drainBurstPerTick);
             }
-            if (pktClass == PacketClass.BYPASS_UNCOUNTED) {
-                immediateSend = appendTo(immediateSend, pkt, size);
-                continue;
-            }
+            int effectiveTickCap = computeEffectiveTickCap(limit, burst);
 
-            if (mode == PacketOverflowMode.DROP && !gracefulDraining) {
-                if (pktClass == PacketClass.KEEP_ALIVE) {
-                    // 丢弃模式下心跳包强制放行并计入配额，避免因限流超时掉线
+            state.pruneWindows(now);
+
+            for (int i = 0, size = batch.size(); i < size; i++) {
+                PacketStorage.Send pkt = batch.get(i);
+                PacketClass pktClass = classify(pkt, cfg);
+
+                if (pktClass == PacketClass.CRITICAL_DIRECT) {
                     immediateSend = appendTo(immediateSend, pkt, size);
                     state.recordSent(now);
                     countedSentNow++;
-                } else if (pktClass == PacketClass.PRIORITY_COUNTED) {
+                    continue;
+                }
+                if (pktClass == PacketClass.BYPASS_UNCOUNTED) {
+                    immediateSend = appendTo(immediateSend, pkt, size);
+                    continue;
+                }
+
+                if (mode == PacketOverflowMode.DROP && !gracefulDraining) {
+                    if (pktClass == PacketClass.KEEP_ALIVE) {
+                        // 丢弃模式下心跳包强制放行并计入配额，避免因限流超时掉线
+                        immediateSend = appendTo(immediateSend, pkt, size);
+                        state.recordSent(now);
+                        countedSentNow++;
+                    } else if (pktClass == PacketClass.PRIORITY_COUNTED) {
+                        if (state.priorityQueue.isEmpty() && state.hasQuota(limit, effectiveTickCap)) {
+                            immediateSend = appendTo(immediateSend, pkt, size);
+                            state.recordSent(now);
+                            countedSentNow++;
+                        } else {
+                            throttledThisBatch = true;
+                            int priorityCap = Math.max(PRIORITY_QUEUE_FLOOR, maxQueue);
+                            if (state.priorityQueue.size() < priorityCap) {
+                                state.priorityQueue.addLast(pkt);
+                            } else {
+                                state.totalDropped++;
+                                modeDroppedThisBatch = true;
+                            }
+                        }
+                    } else {
+                        if (state.priorityQueue.isEmpty()
+                                && state.normalQueue.isEmpty()
+                                && state.hasQuota(limit, effectiveTickCap)) {
+                            immediateSend = appendTo(immediateSend, pkt, size);
+                            state.recordSent(now);
+                            countedSentNow++;
+                        } else {
+                            state.totalDropped++;
+                            modeDroppedThisBatch = true;
+                            throttledThisBatch = true;
+                        }
+                    }
+                    continue;
+                }
+
+                if (mode == PacketOverflowMode.QUEUE_STRICT) {
+                    if (state.priorityQueue.isEmpty()
+                            && state.normalQueue.isEmpty()
+                            && state.hasQuota(limit, effectiveTickCap)) {
+                        immediateSend = appendTo(immediateSend, pkt, size);
+                        state.recordSent(now);
+                        countedSentNow++;
+                    } else {
+                        throttledThisBatch = true;
+                        if (pktClass == PacketClass.KEEP_ALIVE
+                                || maxQueue == 0
+                                || state.normalQueue.size() < maxQueue) {
+                            state.normalQueue.addLast(pkt);
+                        } else {
+                            state.totalDropped++;
+                            queueDroppedThisBatch = true;
+                        }
+                    }
+                    continue;
+                }
+
+                // QUEUE_PRIORITY（默认模式）
+                if (pktClass == PacketClass.KEEP_ALIVE || pktClass == PacketClass.PRIORITY_COUNTED) {
                     if (state.priorityQueue.isEmpty() && state.hasQuota(limit, effectiveTickCap)) {
                         immediateSend = appendTo(immediateSend, pkt, size);
                         state.recordSent(now);
                         countedSentNow++;
                     } else {
                         throttledThisBatch = true;
-                        int priorityCap = Math.max(PRIORITY_QUEUE_FLOOR, maxQueue);
-                        if (state.priorityQueue.size() < priorityCap) {
+                        int priorityCap = maxQueue == 0 ? Integer.MAX_VALUE : Math.max(PRIORITY_QUEUE_FLOOR, maxQueue);
+                        if (pktClass == PacketClass.KEEP_ALIVE || state.priorityQueue.size() < priorityCap) {
                             state.priorityQueue.addLast(pkt);
                         } else {
                             state.totalDropped++;
-                            modeDroppedThisBatch = true;
+                            queueDroppedThisBatch = true;
                         }
                     }
                 } else {
@@ -252,68 +329,39 @@ public final class PacketLimiterEngine {
                         state.recordSent(now);
                         countedSentNow++;
                     } else {
-                        state.totalDropped++;
-                        modeDroppedThisBatch = true;
                         throttledThisBatch = true;
+                        if (maxQueue == 0 || state.normalQueue.size() < maxQueue) {
+                            state.normalQueue.addLast(pkt);
+                        } else {
+                            state.totalDropped++;
+                            queueDroppedThisBatch = true;
+                        }
                     }
                 }
-                continue;
             }
 
-            if (mode == PacketOverflowMode.QUEUE_STRICT) {
-                if (state.priorityQueue.isEmpty()
-                        && state.normalQueue.isEmpty()
-                        && state.hasQuota(limit, effectiveTickCap)) {
-                    immediateSend = appendTo(immediateSend, pkt, size);
-                    state.recordSent(now);
-                    countedSentNow++;
+            boolean droppedByMissingChannel = false;
+            if (!state.isQueueEmpty()) {
+                if (state == this.activeState) {
+                    droppedByMissingChannel = scheduleDrain(state, now, limit, effectiveTickCap, rawSender);
                 } else {
-                    throttledThisBatch = true;
-                    if (pktClass == PacketClass.KEEP_ALIVE
-                            || maxQueue == 0
-                            || state.normalQueue.size() < maxQueue) {
-                        state.normalQueue.addLast(pkt);
-                    } else {
-                        state.totalDropped++;
-                        queueDroppedThisBatch = true;
-                    }
-                }
-                continue;
-            }
-
-            // QUEUE_PRIORITY（默认模式）
-            if (pktClass == PacketClass.KEEP_ALIVE || pktClass == PacketClass.PRIORITY_COUNTED) {
-                if (state.priorityQueue.isEmpty() && state.hasQuota(limit, effectiveTickCap)) {
-                    immediateSend = appendTo(immediateSend, pkt, size);
-                    state.recordSent(now);
-                    countedSentNow++;
-                } else {
-                    throttledThisBatch = true;
-                    int priorityCap = maxQueue == 0 ? Integer.MAX_VALUE : Math.max(PRIORITY_QUEUE_FLOOR, maxQueue);
-                    if (pktClass == PacketClass.KEEP_ALIVE || state.priorityQueue.size() < priorityCap) {
-                        state.priorityQueue.addLast(pkt);
-                    } else {
-                        state.totalDropped++;
-                        queueDroppedThisBatch = true;
-                    }
+                    state.clearAll();
                 }
             } else {
-                if (state.priorityQueue.isEmpty()
-                        && state.normalQueue.isEmpty()
-                        && state.hasQuota(limit, effectiveTickCap)) {
-                    immediateSend = appendTo(immediateSend, pkt, size);
-                    state.recordSent(now);
-                    countedSentNow++;
-                } else {
-                    throttledThisBatch = true;
-                    if (maxQueue == 0 || state.normalQueue.size() < maxQueue) {
-                        state.normalQueue.addLast(pkt);
-                    } else {
-                        state.totalDropped++;
-                        queueDroppedThisBatch = true;
-                    }
-                }
+                state.cancelDrainTask();
             }
+
+            if (state == this.activeState) {
+                publishState(
+                        state,
+                        now,
+                        gracefulDraining && !state.isQueueEmpty(),
+                        throttledThisBatch,
+                        queueDroppedThisBatch || modeDroppedThisBatch || droppedByMissingChannel);
+            }
+            windowSizeAfter = state.window1s.size();
+            queuedTotalAfter = state.queuedTotal();
+            totalDroppedAfter = state.totalDropped;
         }
 
         if (immediateSend != null && !immediateSend.isEmpty()) {
@@ -323,25 +371,17 @@ public final class PacketLimiterEngine {
             recordBuckets(countedSentNow);
         }
 
-        if (!state.isQueueEmpty()) {
-            scheduleDrain(state, now, limit, effectiveTickCap, rawSender);
-        } else {
-            state.cancelDrainTask();
-        }
-
-        publishState(state, now, gracefulDraining && !state.isQueueEmpty(), throttledThisBatch, queueDroppedThisBatch || modeDroppedThisBatch);
-
         if (queueDroppedThisBatch) {
-            fireAlert(AlertType.QUEUE_DROPPED, state.window1s.size(), limit, state.queuedTotal(), state.totalDropped);
+            fireAlert(AlertType.QUEUE_DROPPED, windowSizeAfter, limit, queuedTotalAfter, totalDroppedAfter);
         } else if (modeDroppedThisBatch) {
-            fireAlert(AlertType.MODE_DROPPED, state.window1s.size(), limit, state.queuedTotal(), state.totalDropped);
+            fireAlert(AlertType.MODE_DROPPED, windowSizeAfter, limit, queuedTotalAfter, totalDroppedAfter);
         } else if (throttledThisBatch) {
-            fireAlert(AlertType.THROTTLED, state.window1s.size(), limit, state.queuedTotal(), state.totalDropped);
+            fireAlert(AlertType.THROTTLED, windowSizeAfter, limit, queuedTotalAfter, totalDroppedAfter);
         }
         return true;
     }
 
-    /** 断线或重新进入配置阶段时在 EventLoop 上清空积压，防止旧世界包发往新阶段。 */
+    /** 断线或重新进入配置阶段时清空积压并重置统计，防止旧世界包发往新阶段。 */
     public void onConnectionReset() {
         ConnectionState state = this.activeState;
         this.activeState = null;
@@ -355,12 +395,13 @@ public final class PacketLimiterEngine {
         this.lastDropNanos = 0L;
         this.lastTotalDropped = 0L;
         synchronized (rateLock) {
-            Arrays.fill(bucketEpochs, 0L);
+            Arrays.fill(bucketEpochs, -1L);
             Arrays.fill(bucketCounts, 0);
             Arrays.fill(historyPps, 0);
             historyCursor = 0;
             historyCount = 0;
-            lastHistorySampleMs = 0L;
+            lastHistorySampleNs = 0L;
+            hasHistorySample = false;
         }
     }
 
@@ -370,24 +411,34 @@ public final class PacketLimiterEngine {
         if (state == null) {
             return;
         }
-        state.normalQueue.clear();
-        if (state.isQueueEmpty()) {
-            state.cancelDrainTask();
+        int priSize;
+        boolean draining;
+        synchronized (state) {
+            if (state != this.activeState) {
+                return;
+            }
+            state.normalQueue.clear();
+            if (state.isQueueEmpty()) {
+                state.cancelDrainTask();
+            }
+            priSize = state.priorityQueue.size();
+            draining = !this.config.isLimitingActive() && !state.isQueueEmpty();
         }
-        this.lastQueuedPriority = state.priorityQueue.size();
+        this.lastQueuedPriority = priSize;
         this.lastQueuedNormal = 0;
-        this.lastDrainingAfterDisable = !this.config.isLimitingActive() && !state.isQueueEmpty();
+        this.lastDrainingAfterDisable = draining;
     }
 
     /** 主线程每 tick 调用：以 200ms 间隔采样速率历史，供 HUD 实时曲线绘制。 */
     public void onClientTick() {
-        long nowMs = System.currentTimeMillis();
+        long nowNs = System.nanoTime();
         synchronized (rateLock) {
-            if (nowMs - lastHistorySampleMs < 200L) {
+            if (hasHistorySample && (nowNs - lastHistorySampleNs) < HISTORY_SAMPLE_INTERVAL_NS) {
                 return;
             }
-            lastHistorySampleMs = nowMs;
-            int pps = computeCurrentPpsLocked(nowMs);
+            hasHistorySample = true;
+            lastHistorySampleNs = nowNs;
+            int pps = computeCurrentPpsLocked(nowNs);
             historyPps[historyCursor] = pps;
             historyCursor = (historyCursor + 1) % HISTORY_CAPACITY;
             if (historyCount < HISTORY_CAPACITY) {
@@ -400,11 +451,10 @@ public final class PacketLimiterEngine {
     public TelemetrySnapshot snapshot() {
         LimiterConfig cfg = this.config;
         long nowNs = System.nanoTime();
-        long nowMs = System.currentTimeMillis();
         int currentPps;
         int peakPps;
         synchronized (rateLock) {
-            currentPps = computeCurrentPpsLocked(nowMs);
+            currentPps = computeCurrentPpsLocked(nowNs);
             peakPps = currentPps;
             for (int i = 0; i < historyCount; i++) {
                 if (historyPps[i] > peakPps) {
@@ -475,66 +525,80 @@ public final class PacketLimiterEngine {
         }
     }
 
-    private void scheduleDrain(
+    /**
+     * 调度下一次排空任务（调用方须已持有 {@code state} 锁）。
+     *
+     * @return 若因连接断开或通道缺失而丢弃了队列包则返回 {@code true}
+     */
+    private boolean scheduleDrain(
             ConnectionState state, long now, int limit, int effectiveTickCap, RawBatchSender rawSender) {
         if (state.drainTask != null && !state.drainTask.isDone()) {
-            return;
+            return false;
         }
         Channel channel = state.connection instanceof ConnectionChannelAccess access
                 ? access.sfhplus$getChannel()
                 : null;
         if (!state.connection.isConnected() || channel == null) {
+            int dropped = state.queuedTotal();
+            if (dropped > 0) {
+                state.totalDropped += dropped;
+            }
             state.clearAll();
-            return;
+            return dropped > 0;
         }
         long waitNs = state.computeWaitNanos(now, limit, effectiveTickCap);
         state.drainTask = channel.eventLoop().schedule(
                 () -> drainOnEventLoop(state, rawSender), waitNs, TimeUnit.NANOSECONDS);
+        return false;
     }
 
     private void drainOnEventLoop(ConnectionState state, RawBatchSender rawSender) {
-        state.drainTask = null;
-        if (state != this.activeState || !state.connection.isConnected()) {
-            state.clearAll();
-            return;
-        }
-
-        LimiterConfig cfg = this.config;
-        boolean active = cfg.isLimitingActive();
-        int limit = active ? Math.max(1, cfg.maxPacketsPerSecond()) : Math.max(1, state.drainLimitPerSecond);
-        int burst = active ? Math.max(1, cfg.burstPerTick()) : Math.max(1, state.drainBurstPerTick);
-        if (active) {
-            state.drainLimitPerSecond = limit;
-            state.drainBurstPerTick = burst;
-        }
-        int effectiveTickCap = computeEffectiveTickCap(limit, burst);
-
-        long now = System.nanoTime();
-        state.pruneWindows(now);
-
         List<PacketStorage.Send> releaseBatch = null;
-        while (!state.priorityQueue.isEmpty() && state.hasQuota(limit, effectiveTickCap)) {
-            PacketStorage.Send pkt = state.priorityQueue.pollFirst();
-            releaseBatch = appendTo(releaseBatch, pkt, 16);
-            state.recordSent(now);
-        }
-        while (state.priorityQueue.isEmpty()
-                && !state.normalQueue.isEmpty()
-                && state.hasQuota(limit, effectiveTickCap)) {
-            PacketStorage.Send pkt = state.normalQueue.pollFirst();
-            releaseBatch = appendTo(releaseBatch, pkt, 32);
-            state.recordSent(now);
+        long now;
+        synchronized (state) {
+            state.drainTask = null;
+            if (state != this.activeState || !state.connection.isConnected()) {
+                state.clearAll();
+                return;
+            }
+
+            LimiterConfig cfg = this.config;
+            boolean active = cfg.isLimitingActive();
+            int limit = active ? Math.max(1, cfg.maxPacketsPerSecond()) : Math.max(1, state.drainLimitPerSecond);
+            int burst = active ? Math.max(1, cfg.burstPerTick()) : Math.max(1, state.drainBurstPerTick);
+            if (active) {
+                state.drainLimitPerSecond = limit;
+                state.drainBurstPerTick = burst;
+            }
+            int effectiveTickCap = computeEffectiveTickCap(limit, burst);
+
+            now = System.nanoTime();
+            state.pruneWindows(now);
+
+            while (!state.priorityQueue.isEmpty() && state.hasQuota(limit, effectiveTickCap)) {
+                PacketStorage.Send pkt = state.priorityQueue.pollFirst();
+                releaseBatch = appendTo(releaseBatch, pkt, 16);
+                state.recordSent(now);
+            }
+            while (state.priorityQueue.isEmpty()
+                    && !state.normalQueue.isEmpty()
+                    && state.hasQuota(limit, effectiveTickCap)) {
+                PacketStorage.Send pkt = state.normalQueue.pollFirst();
+                releaseBatch = appendTo(releaseBatch, pkt, 32);
+                state.recordSent(now);
+            }
+
+            boolean droppedByMissingChannel = false;
+            if (!state.isQueueEmpty()) {
+                droppedByMissingChannel = scheduleDrain(state, now, limit, effectiveTickCap, rawSender);
+            }
+            publishState(state, now, !active && !state.isQueueEmpty(), !state.isQueueEmpty(), droppedByMissingChannel);
         }
 
         if (releaseBatch != null && !releaseBatch.isEmpty()) {
             rawSender.send(releaseBatch, state.connection);
             recordBuckets(releaseBatch.size());
         }
-
-        if (!state.isQueueEmpty()) {
-            scheduleDrain(state, now, limit, effectiveTickCap, rawSender);
-        }
-        publishState(state, now, !active && !state.isQueueEmpty(), !state.isQueueEmpty(), false);
     }
 
     private void publishState(
@@ -566,11 +630,8 @@ public final class PacketLimiterEngine {
         if (count <= 0) {
             return;
         }
-        long epoch = System.currentTimeMillis() / 100L;
+        long epoch = Math.max(0L, (System.nanoTime() - rateBaseNanos) / BUCKET_SPAN_NS);
         int idx = (int) (epoch % 10L);
-        if (idx < 0) {
-            idx += 10;
-        }
         synchronized (rateLock) {
             if (bucketEpochs[idx] != epoch) {
                 bucketEpochs[idx] = epoch;
@@ -581,9 +642,9 @@ public final class PacketLimiterEngine {
         }
     }
 
-    private int computeCurrentPpsLocked(long nowMs) {
-        long currentEpoch = nowMs / 100L;
-        long minEpoch = currentEpoch - 9L;
+    private int computeCurrentPpsLocked(long nowNs) {
+        long currentEpoch = Math.max(0L, (nowNs - rateBaseNanos) / BUCKET_SPAN_NS);
+        long minEpoch = Math.max(0L, currentEpoch - 9L);
         int sum = 0;
         for (int i = 0; i < 10; i++) {
             if (bucketEpochs[i] >= minEpoch && bucketEpochs[i] <= currentEpoch) {
@@ -642,7 +703,7 @@ public final class PacketLimiterEngine {
         return list;
     }
 
-    /** 单连接的限流状态机，所有字段仅在对应连接的 Netty EventLoop 上访问。 */
+    /** 单连接的限流状态机；队列、滑动窗口与定时任务读写均以本实例作为互斥锁保护。 */
     private static final class ConnectionState {
         final Connection connection;
         final LongRing window1s = new LongRing(1024);
@@ -709,7 +770,7 @@ public final class PacketLimiterEngine {
             }
         }
 
-        void clearAll() {
+        synchronized void clearAll() {
             cancelDrainTask();
             priorityQueue.clear();
             normalQueue.clear();

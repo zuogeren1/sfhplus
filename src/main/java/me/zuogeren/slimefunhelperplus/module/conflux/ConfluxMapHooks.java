@@ -172,29 +172,38 @@ public class ConfluxMapHooks implements IHooks {
 
     private static void requireMethod(
             Class<?> owner, List<String> problems, String name, String expectedReturn, String... expectedParams) {
-        Method found = null;
+        String firstMismatch = null;
         for (Method method : owner.getDeclaredMethods()) {
-            if (method.getName().equals(name) && method.getParameterCount() == expectedParams.length) {
-                found = method;
-                break;
+            if (!method.getName().equals(name) || method.getParameterCount() != expectedParams.length) {
+                continue;
             }
-        }
-        if (found == null) {
-            problems.add("method " + name + "(" + String.join(", ", expectedParams) + "): actual <missing>");
-            return;
-        }
-        if (!found.getReturnType().getName().equals(expectedReturn)) {
-            problems.add("method " + name + ": expected " + expectedReturn + ", actual "
-                    + found.getReturnType().getName());
-            return;
-        }
-        Class<?>[] parameters = found.getParameterTypes();
-        for (int i = 0; i < expectedParams.length; ++i) {
-            if (!parameters[i].getName().equals(expectedParams[i])) {
-                problems.add("method " + name + " parameter " + i + ": expected " + expectedParams[i] + ", actual "
-                        + parameters[i].getName());
+            if (!method.getReturnType().getName().equals(expectedReturn)) {
+                if (firstMismatch == null) {
+                    firstMismatch = "method " + name + ": expected " + expectedReturn + ", actual "
+                            + method.getReturnType().getName();
+                }
+                continue;
+            }
+            Class<?>[] parameters = method.getParameterTypes();
+            int mismatchIndex = -1;
+            for (int i = 0; i < expectedParams.length; ++i) {
+                if (!parameters[i].getName().equals(expectedParams[i])) {
+                    mismatchIndex = i;
+                    break;
+                }
+            }
+            if (mismatchIndex < 0) {
                 return;
             }
+            if (firstMismatch == null) {
+                firstMismatch = "method " + name + " parameter " + mismatchIndex + ": expected "
+                        + expectedParams[mismatchIndex] + ", actual " + parameters[mismatchIndex].getName();
+            }
+        }
+        if (firstMismatch != null) {
+            problems.add(firstMismatch);
+        } else {
+            problems.add("method " + name + "(" + String.join(", ", expectedParams) + "): actual <missing>");
         }
     }
 

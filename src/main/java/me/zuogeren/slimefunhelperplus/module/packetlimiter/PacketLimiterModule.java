@@ -128,8 +128,8 @@ public final class PacketLimiterModule extends BaseModule {
     private volatile List<ServerOverrideRule> parsedOverrides = Collections.emptyList();
     private volatile Set<String> parsedCustomPackets = Collections.emptySet();
     private String lastObservedServer = "";
-    private long lastActionBarNotifyMs = 0L;
-    private long lastChatNotifyMs = 0L;
+    private volatile long lastActionBarNotifyMs = 0L;
+    private volatile long lastChatNotifyMs = 0L;
 
     public PacketLimiterModule() {
         super("PacketLimiter");

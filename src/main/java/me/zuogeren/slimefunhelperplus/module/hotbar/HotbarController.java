@@ -447,15 +447,20 @@ public final class HotbarController {
         Inventory inventory = mc.player.getInventory();
         int holderInitialRow = findInitialRowAtPhysical(0);
 
-        MovTasks.getMovExtra().sendPacketsForInventoryAction();
+        int[] screenSlots = new int[SLOTS_PER_BAR];
         for (int i = 0; i < SLOTS_PER_BAR; i++) {
             int backpackInvSlot = currentPhysicalRow * SLOTS_PER_BAR + i;
             OptionalInt screenSlot = handler.findSlot(inventory, backpackInvSlot);
             if (screenSlot.isEmpty()) {
                 return false;
             }
+            screenSlots[i] = screenSlot.getAsInt();
+        }
+
+        MovTasks.getMovExtra().sendPacketsForInventoryAction();
+        for (int i = 0; i < SLOTS_PER_BAR; i++) {
             mc.gameMode.handleContainerInput(
-                    handler.containerId, screenSlot.getAsInt(), i, ContainerInput.SWAP, mc.player);
+                    handler.containerId, screenSlots[i], i, ContainerInput.SWAP, mc.player);
         }
 
         if (holderInitialRow >= 0) {
@@ -690,6 +695,10 @@ public final class HotbarController {
         borrowedBackpackInitialSlot = -1;
         selectedRow = HotbarRowType.HOTBAR;
         selectedColumn = 0;
+        pendingSwap = false;
+        pendingTargetRow = HotbarRowType.HOTBAR;
+        pendingTargetColumn = 0;
+        pendingDeadlineNanos = 0L;
         cursorInitialized = false;
     }
 

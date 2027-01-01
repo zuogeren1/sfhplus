@@ -12,6 +12,7 @@ import me.matl114.gui.interfaces.ElementFactory;
 import me.matl114.renderer.text.TextDrawer;
 import me.matl114.utils.config.AttrKeyValue;
 import me.matl114.versioned.api.VDrawContext;
+import me.zuogeren.slimefunhelperplus.ui.UiText;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -65,8 +66,21 @@ public final class AttrKeyValueDropdownWidget {
         // 一行候选：绘制 + 悬停提示 + 点击选中 + 滚轮翻页，全在这一个元素上
         DrawableWidget rowWidget = factory.createElement(
                 (RenderHandler) (element, context, mouseX, mouseY, delta, alpha, highlight) -> {
-                    // 随窗口缩放每帧重算可见行数
+                    // 随窗口缩放每帧重算可见行数，同步高度与 textureHeight（isOver 判定依据）
                     int rows = visibleRows(choices.size(), dy);
+                    int nextH = rows * dy;
+                    if (element.getHeight() != nextH) {
+                        element.setHeight(nextH);
+                        element.setTextureScale(element.getTextureScale());
+                    }
+                    if (popup.getHeight() != nextH) {
+                        popup.setHeight(nextH);
+                        popup.setTextureScale(popup.getTextureScale());
+                    }
+                    int maxScroll = Math.max(0, choices.size() - rows);
+                    if (scroll.intValue() > maxScroll) {
+                        scroll.setValue(maxScroll);
+                    }
                     paintChoices(context, element, choices, scroll.intValue(), rows, mainDx, dy, mouseX, mouseY, hovered);
                 },
                 null,
@@ -141,7 +155,7 @@ public final class AttrKeyValueDropdownWidget {
                 hovered.setValue(index);
             }
             context.fill(0, rowY, width, rowY + rowH, hot ? 0x60FFFFFF : 0x40000000);
-            String shown = ellipsis(drawer, choices.get(index), width - 8);
+            String shown = UiText.ellipsis(choices.get(index), width - 8);
             context.drawText(drawer, shown, 4, rowY + (rowH - textH) / 2, 0xFFFFFFFF, false);
         }
         // 宿主 drawTooltip 走延迟回调，执行时层级栈已清空会被 priority 1 浮层遮挡，故同步抬层绘制原版 tooltip
@@ -185,25 +199,5 @@ public final class AttrKeyValueDropdownWidget {
     /** 说明框的字体：跟随当前文字绘制器；自造字体（画在自己贴图上的）退回原版字体。 */
     private static Font tooltipFont() {
         return HostControls.tooltipFont();
-    }
-
-    /** 按像素宽度裁成省略号；放得下就原样返回。 */
-    private static String ellipsis(TextDrawer drawer, String text, int maxWidth) {
-        if (text == null || text.isEmpty() || drawer.getWidth(text) <= maxWidth) {
-            return text;
-        }
-        String dots = "...";
-        int limit = maxWidth - drawer.getWidth(dots);
-        StringBuilder out = new StringBuilder();
-        int used = 0;
-        for (int i = 0; i < text.length(); i++) {
-            int w = drawer.getWidth(String.valueOf(text.charAt(i)));
-            if (used + w > limit) {
-                break;
-            }
-            out.append(text.charAt(i));
-            used += w;
-        }
-        return out + dots;
     }
 }
