@@ -797,8 +797,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         int rowH = ROW_H * RecordFieldOps.rowParts(ref.ref().getValue());
         // 浮层盖住的行不算悬停：下拉/名单面板/调色盘打开时，鼠标下面是浮层，不是这一行
         boolean covered = isCovered();
-        int bodyTop = bodyTop();
-        int bodyBottom = bodyTop + bodyHeight();
+        int bodyTop = bodyTop() + toolHeight();
+        int bodyBottom = bodyTop() + bodyHeight();
         boolean hover = !covered
                 && mouseY >= Math.max(y, bodyTop) && mouseY < Math.min(y + rowH, bodyBottom)
                 && mouseX >= contentLeft - 4 && mouseX <= contentLeft + contentWidth + 4;
@@ -1269,8 +1269,8 @@ public class EndfieldModuleConfigScreen extends GenericScreen {
         if (my < bodyTop() || my > bodyTop() + bodyHeight()) {
             return false;
         }
-        if (toolHeight() > 0 && clickTool(mx, my, button)) {
-            return true;
+        if (toolHeight() > 0 && my < bodyTop() + toolHeight()) {
+            return clickTool(mx, my, button);
         }
         if (button == 0) {
             for (ActionRow row : actionRows) {

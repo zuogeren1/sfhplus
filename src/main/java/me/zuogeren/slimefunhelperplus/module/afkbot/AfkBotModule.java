@@ -159,7 +159,7 @@ public final class AfkBotModule extends BaseModule {
     @Override
     public void onDisableModule() {
         super.onDisableModule();
-        manager.stopAll(false);
+        manager.stopAll(manager.runningCount() == 0);
     }
 
     private void onPreGameTick() {

@@ -1030,12 +1030,14 @@ public class ConfigPage extends GenericScreen {
         } else if (raw instanceof EntityTypeEntrySet set) {
             EndfieldWidgets.paintCountChip(ctx, p, y, right, set.set().size() + " 项", p.cut(), false);
         } else if (raw instanceof ItemStackTemplate template) {
+            int maxFieldW = Math.max(48, readOnlyWidth() - (EndfieldConfigRows.BTN + 2));
             EndfieldConfigRows.paintItemTemplate(
-                    ctx, p, ix, right, readOnlyWidth(), 48, y,
+                    ctx, p, ix, right, maxFieldW, 48, y,
                     template, editor.isOpenFor(editorKey(item)), mouseX, mouseY, rowHover);
         } else if (raw instanceof RegistryRegex<?> || raw instanceof WeakRegistryRegex<?>) {
+            int maxFieldW = Math.max(48, readOnlyWidth() - (EndfieldConfigRows.BTN + 2));
             EndfieldConfigRows.paintRegistryRegex(
-                    ctx, p, ix, right, readOnlyWidth(), 48, y,
+                    ctx, p, ix, right, maxFieldW, 48, y,
                     ref, editor.isOpenFor(editorKey(item)), mouseX, mouseY, rowHover);
         } else if (raw instanceof StringFormat format) {
             EndfieldConfigRows.StringFormatGeometry geo = EndfieldConfigRows.stringFormatGeometry(
@@ -1735,13 +1737,15 @@ public class ConfigPage extends GenericScreen {
             return false;
         }
         if (raw instanceof ItemStackTemplate template) {
+            int maxFieldW = Math.max(48, readOnlyWidth() - (EndfieldConfigRows.BTN + 2));
             return EndfieldConfigRows.hitItemTemplate(
-                    itemsX(), right, readOnlyWidth(), 48, rowY, ref, template, mx, my, button,
+                    itemsX(), right, maxFieldW, 48, rowY, ref, template, mx, my, button,
                     slot -> beginTextEdit(item, slot, template.itemId().toString()));
         }
         if (raw instanceof RegistryRegex<?> || raw instanceof WeakRegistryRegex<?>) {
+            int maxFieldW = Math.max(48, readOnlyWidth() - (EndfieldConfigRows.BTN + 2));
             return EndfieldConfigRows.hitRegistryRegex(
-                    itemsX(), right, readOnlyWidth(), 48, rowY, ref, item.path(), settings, mx, my, button,
+                    itemsX(), right, maxFieldW, 48, rowY, ref, item.path(), settings, mx, my, button,
                     slot -> beginTextEdit(item, slot, ValueCodec.editableTextOf(raw)));
         }
         if (raw instanceof StringFormat format) {

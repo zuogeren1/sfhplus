@@ -343,8 +343,7 @@ public final class ShopTaskContext {
     }
 
     public boolean requiresOpenScreenInWait() {
-        return pendingOpenTradeClick
-                || state == State.EXTRACTING_TAKE
+        return state == State.EXTRACTING_TAKE
                 || state == State.PACKING_DEPOSIT
                 || state == State.COLLECTING_OPEN_CHEST
                 || state == State.SCAN_CHEST_OPEN

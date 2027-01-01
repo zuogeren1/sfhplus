@@ -28,6 +28,7 @@ final class AfkBotLogView {
 
     private final SmoothScroll logScrollFromBottom = new SmoothScroll();
     private int lastLogMaxScrollPx = 0;
+    private @Nullable AfkBotSession cachedLogSession;
     private @Nullable String cachedLogBotId;
     private long cachedLogVersion = -1L;
     private int cachedLogSize = -1;
@@ -44,7 +45,8 @@ final class AfkBotLogView {
         int logSize = sel.chatSize();
         int wrapW = LOG_W - 14;
         List<FormattedCharSequence> wrapped;
-        if (botId.equals(cachedLogBotId)
+        if (cachedLogSession == sel
+                && botId.equals(cachedLogBotId)
                 && logVersion == cachedLogVersion
                 && logSize == cachedLogSize
                 && wrapW == cachedLogWrapW) {
@@ -59,6 +61,7 @@ final class AfkBotLogView {
                         .append(Component.empty().withStyle(ChatFormatting.WHITE).append(line.component().copy()));
                 built.addAll(mcFont.split(full, wrapW));
             }
+            cachedLogSession = sel;
             cachedLogBotId = botId;
             cachedLogVersion = logVersion;
             cachedLogSize = chatLines.size();

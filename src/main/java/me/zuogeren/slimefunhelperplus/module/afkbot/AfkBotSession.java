@@ -97,7 +97,10 @@ public final class AfkBotSession {
     private volatile long onlineSinceMillis;
     private final AtomicInteger joinCommandCooldownTicks = new AtomicInteger();
     private final AtomicInteger reconnectTicksLeft = new AtomicInteger();
+    private static final int MAX_CONSECUTIVE_FAILURES = 5;
+
     private final AtomicInteger queuedStartTicksLeft = new AtomicInteger();
+    private int consecutiveFailures = 0;
     private volatile @Nullable PositionSnapshot position;
     private volatile float lastHealth = 20.0F;
     private volatile int entityId;
@@ -239,6 +242,7 @@ public final class AfkBotSession {
             gen = ++generation;
             activeAddress = address.trim();
             lastError = null;
+            consecutiveFailures = 0;
             reconnectTicksLeft.set(0);
             queuedStartTicksLeft.set(clampedDelay);
             pendingJoinCommands.clear();
@@ -388,9 +392,15 @@ public final class AfkBotSession {
             activeCredentials = credentials;
 
             ServerAddress parsed = ServerAddress.parseString(rawAddress);
+            if (parsed.getHost() == null
+                    || parsed.getHost().isBlank()
+                    || parsed.getPort() <= 0
+                    || parsed.getPort() > 65535) {
+                throw new IllegalArgumentException("无效的服务器地址: " + rawAddress);
+            }
             Optional<ResolvedServerAddress> resolvedOpt = ServerNameResolver.DEFAULT.resolveAddress(parsed);
             if (resolvedOpt.isEmpty()) {
-                throw new IllegalStateException("无法解析服务器地址: " + rawAddress);
+                throw new IllegalArgumentException("无法解析服务器地址: " + rawAddress);
             }
             InetSocketAddress socketAddr = resolvedOpt.get().asInetSocketAddress();
             if (!isCurrentGen(gen)) {
@@ -433,6 +443,7 @@ public final class AfkBotSession {
             }
         } catch (Throwable t) {
             String msg = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+            boolean nonRetryable = isNonRetryableConnectError(t);
             boolean current;
             synchronized (lock) {
                 current = isCurrentGen(gen);
@@ -442,9 +453,13 @@ public final class AfkBotSession {
             }
             if (current) {
                 notifyMainChat("§c" + prefix() + " 连接失败: " + msg);
-                scheduleReconnectOrIdle(gen, msg);
+                scheduleReconnectOrIdle(gen, msg, !nonRetryable);
             }
         }
+    }
+
+    private static boolean isNonRetryableConnectError(Throwable t) {
+        return t instanceof IllegalArgumentException || t instanceof IllegalStateException;
     }
 
     private AfkBotIasHelper.BotCredentials resolveCredentials() throws Exception {
@@ -530,6 +545,10 @@ public final class AfkBotSession {
     }
 
     private void scheduleReconnectOrIdle(int gen, @Nullable String reason) {
+        scheduleReconnectOrIdle(gen, reason, true);
+    }
+
+    private void scheduleReconnectOrIdle(int gen, @Nullable String reason, boolean allowRetry) {
         Connection prev;
         synchronized (lock) {
             if (generation != gen) {
@@ -541,18 +560,31 @@ public final class AfkBotSession {
             onlineSinceMillis = 0L;
             pendingJoinCommands.clear();
             position = null;
-            if (wantRunning && module.autoReconnect.get()) {
-                int delaySec = Math.max(3, module.reconnectDelaySeconds.get());
-                reconnectTicksLeft.set(delaySec * 20);
-                state = State.RECONNECTING;
-                notifyMainChat("§e" + prefix() + " 已断开"
-                        + (reason != null && !reason.isBlank() ? "（" + reason + "）" : "")
-                        + "，" + delaySec + " 秒后自动重连");
+            String reasonSuffix = reason != null && !reason.isBlank() ? "（" + reason + "）" : "";
+            if (!allowRetry) {
+                wantRunning = false;
+                state = State.IDLE;
+                notifyMainChat("§e" + prefix() + " 已停止自动重连" + reasonSuffix);
+            } else if (wantRunning && module.autoReconnect.get()) {
+                consecutiveFailures++;
+                if (consecutiveFailures > MAX_CONSECUTIVE_FAILURES) {
+                    wantRunning = false;
+                    state = State.IDLE;
+                    notifyMainChat("§e" + prefix() + " 连续失败已达 " + MAX_CONSECUTIVE_FAILURES
+                            + " 次，已停止自动重连" + reasonSuffix);
+                } else {
+                    int baseDelay = Math.max(3, module.reconnectDelaySeconds.get());
+                    int delaySec = baseDelay * Math.min(4, consecutiveFailures);
+                    reconnectTicksLeft.set(delaySec * 20);
+                    state = State.RECONNECTING;
+                    notifyMainChat("§e" + prefix() + " 已断开" + reasonSuffix
+                            + "，" + delaySec + " 秒后自动重连（第 "
+                            + consecutiveFailures + "/" + MAX_CONSECUTIVE_FAILURES + " 次）");
+                }
             } else {
                 wantRunning = false;
                 state = State.IDLE;
-                notifyMainChat("§e" + prefix() + " 已断开"
-                        + (reason != null && !reason.isBlank() ? "（" + reason + "）" : ""));
+                notifyMainChat("§e" + prefix() + " 已断开" + reasonSuffix);
             }
         }
         safeDisconnect(
@@ -599,6 +631,7 @@ public final class AfkBotSession {
             onlineSinceMillis = System.currentTimeMillis();
             state = State.ONLINE;
             lastError = null;
+            consecutiveFailures = 0;
         }
         queueJoinCommands();
         notifyMainChat("§a" + prefix() + " 小号已上线并开始挂机（" + accountSummary() + "）");

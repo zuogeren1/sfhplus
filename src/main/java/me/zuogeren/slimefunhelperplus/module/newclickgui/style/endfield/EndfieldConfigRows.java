@@ -201,7 +201,7 @@ public final class EndfieldConfigRows {
 
     public static boolean hitResetButton(int rowRight, int rowY, int mouseX, int mouseY) {
         int resetX = rowRight - 14;
-        return mouseX >= resetX && mouseX <= rowRight && mouseY < rowY + 16;
+        return mouseX >= resetX && mouseX <= rowRight && mouseY >= rowY && mouseY < rowY + 16;
     }
 
     public static Rect optionalTextBox(int innerRight, int width, int rowY) {
@@ -912,7 +912,12 @@ public final class EndfieldConfigRows {
             paintOptionalBadge(ctx, p, y, innerRight, false, cut);
             return;
         }
-        if (inner instanceof WrapEnum<?> || inner instanceof Enum<?> || inner instanceof ConfigEnum) {
+        if (inner instanceof WrapEnum<?> wrap) {
+            Object unwrapped = wrap.value != null ? wrap.value : wrap;
+            enumPainter.paint(y, innerRight, "", OPTIONAL_PART, unwrapped);
+            return;
+        }
+        if (inner instanceof Enum<?> || inner instanceof ConfigEnum) {
             enumPainter.paint(y, innerRight, "", OPTIONAL_PART, inner);
             return;
         }

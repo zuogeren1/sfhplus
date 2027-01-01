@@ -227,6 +227,9 @@ public final class ValueCodec {
     }
 
     public static String enumLabel(Object option) {
+        if (option instanceof WrapEnum<?> wrap) {
+            return enumLabel(wrap.value);
+        }
         if (option instanceof Enum<?> e) {
             String key = "configenum." + enumType(e) + "." + e.name().toLowerCase(Locale.ROOT);
             return Component.translatableWithFallback(key, e.name()).getString();

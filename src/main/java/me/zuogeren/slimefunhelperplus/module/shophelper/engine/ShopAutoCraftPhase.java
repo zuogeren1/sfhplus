@@ -66,6 +66,28 @@ public final class ShopAutoCraftPhase {
         ctx.state = ShopTaskContext.State.CRAFTING_PREPARE;
     }
 
+    /** 3×3 自动合成期间工作台容器被服务端意外关闭时的恢复入口。 */
+    public void onCraftingTableClosed() {
+        CraftStep step = ctx.currentCraftStep();
+        if (step != null && step.recipe().fits2x2()) {
+            return;
+        }
+        ctx.waitKind = ShopTaskContext.WaitKind.NONE;
+        ctx.sawOpenScreenInWait = false;
+        ctx.craftTablePlaceRetries++;
+        if (ctx.craftTablePlaceRetries <= 2) {
+            ctx.craftCooldownUntilTick = Tasks.getTick() + 2;
+            ctx.state = ShopTaskContext.State.CRAFTING_PREPARE;
+            return;
+        }
+        if (ctx.activeTablePos != null) {
+            ctx.failedCraftTables.add(ctx.activeTablePos);
+        }
+        Debug.chat("§e[ShopHelper] 工作台窗口被服务端反复关闭，将跳过 3×3 合成步骤并保留原料");
+        ctx.skipThreeByThreeSteps = true;
+        ctx.state = ShopTaskContext.State.CRAFTING_PREPARE;
+    }
+
     public void tickCraftingPrepare() {
         if (Tasks.getTick() < ctx.craftCooldownUntilTick) {
             return;
@@ -119,6 +141,8 @@ public final class ShopAutoCraftPhase {
             BlockPos nearbyTable = AutoCrafter.findNearbyCraftingTable(ctx.mc, ctx.failedCraftTables);
             if (nearbyTable != null) {
                 ctx.activeTablePos = nearbyTable;
+                ctx.craftDeadlineTick =
+                        Tasks.getTick() + Math.max(20, ctx.module.responseTimeoutTicks.get());
                 ctx.state = ShopTaskContext.State.CRAFTING_OPEN_TABLE;
                 host.beginWait(
                         ShopTaskContext.WaitKind.OPEN_AND_CONTENT,
@@ -172,6 +196,8 @@ public final class ShopAutoCraftPhase {
             ctx.activeTablePos = resolved;
             ctx.pendingTablePos = null;
             ctx.craftTablePlaceRetries = 0;
+            ctx.craftDeadlineTick =
+                    Tasks.getTick() + Math.max(20, ctx.module.responseTimeoutTicks.get());
             ctx.state = ShopTaskContext.State.CRAFTING_OPEN_TABLE;
             host.beginWait(
                     ShopTaskContext.WaitKind.OPEN_AND_CONTENT,
@@ -200,6 +226,10 @@ public final class ShopAutoCraftPhase {
         if (ctx.mc.player.containerMenu instanceof CraftingMenu) {
             ctx.state = ShopTaskContext.State.CRAFTING_FILL;
             tickCraftingFill();
+            return;
+        }
+        if (ctx.waitKind == ShopTaskContext.WaitKind.NONE && Tasks.getTick() >= ctx.craftDeadlineTick) {
+            onOpenTableTimeout();
         }
     }
 
@@ -214,6 +244,10 @@ public final class ShopAutoCraftPhase {
         }
         AbstractContainerMenu menu =
                 step.recipe().fits2x2() ? ctx.mc.player.inventoryMenu : ctx.mc.player.containerMenu;
+        if (!step.recipe().fits2x2() && !(menu instanceof CraftingMenu)) {
+            onCraftingTableClosed();
+            return;
+        }
         if (!step.recipe().fits2x2() && !(menu instanceof CraftingMenu)) {
             ctx.state = ShopTaskContext.State.CRAFTING_PREPARE;
             return;
@@ -270,6 +304,10 @@ public final class ShopAutoCraftPhase {
         }
         AbstractContainerMenu menu =
                 step.recipe().fits2x2() ? ctx.mc.player.inventoryMenu : ctx.mc.player.containerMenu;
+        if (!step.recipe().fits2x2() && !(menu instanceof CraftingMenu)) {
+            onCraftingTableClosed();
+            return;
+        }
         if (!menu.getSlot(0).getItem().isEmpty()) {
             int outPerCraft = Math.max(1, step.recipe().output().getCount());
             host.sendClick(menu, 0, 0, ContainerInput.QUICK_MOVE);

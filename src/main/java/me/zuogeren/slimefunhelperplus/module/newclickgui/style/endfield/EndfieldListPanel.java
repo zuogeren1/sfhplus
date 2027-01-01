@@ -20,6 +20,7 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.effect.MobEffect;
@@ -131,6 +132,8 @@ public final class EndfieldListPanel {
                 searchBox = null;
             }
             startSearch(screen, box);
+        } else {
+            syncSearchBox(screen, box);
         }
     }
 
@@ -153,7 +156,7 @@ public final class EndfieldListPanel {
         EndfieldWidgets.paintPopupSurface(ctx, p, box.x(), box.y(), box.w(), box.h(), Ef.CUT_PANEL, EfCanvas.Corner.BR);
 
         int headY = box.y() + LIST_PAD - 3;
-        Ef.trackedWide(ctx, "// ENTITIES", box.x() + LIST_PAD, headY, p.ink2(), 1, 1.2F);
+        Ef.trackedWide(ctx, headerLabel(set.registry()), box.x() + LIST_PAD, headY, p.ink2(), 1, 1.2F);
         String stats = "已选 " + set.set().size() + " / 共 " + sortedIds(set).size();
         Ef.text(ctx, stats, box.x() + box.w() - LIST_PAD - Ef.textWidth(stats), headY, p.ink());
         Ef.rule(ctx, box.x() + LIST_PAD, box.searchY() - 4, box.w() - LIST_PAD * 2, Ef.alpha(p.rule(), 0.55F));
@@ -162,7 +165,7 @@ public final class EndfieldListPanel {
                 box.searchX(), box.searchY(), box.searchW(), LIST_SEARCH_H, mouseX, mouseY);
         EndfieldSearchBox.paint(
                 ctx, p, box.searchX(), box.searchY(), box.searchW(), LIST_SEARCH_H,
-                p.paper(), searchBox, searchHover, filter.isEmpty() ? "搜索生物" : null);
+                p.paper(), searchBox, searchHover, filter.isEmpty() ? searchPlaceholder(set.registry()) : null);
 
         List<Identifier> shown = shown(set);
         int contentH = shown.size() * LIST_ROW;
@@ -325,6 +328,54 @@ public final class EndfieldListPanel {
         });
         HostScreens.addChild(screen, created);
         screen.setFocused(created);
+    }
+
+    /** 面板在同 tick 关闭重开或平滑滚动重排时，恢复搜索框可见性与最新坐标。 */
+    private void syncSearchBox(GenericScreen screen, ListBox box) {
+        EditBox existing = this.searchBox;
+        if (existing == null) {
+            return;
+        }
+        existing.setX(EndfieldSearchBox.editX(box.searchX()));
+        existing.setY(EndfieldSearchBox.editY(box.searchY(), LIST_SEARCH_H));
+        existing.setWidth(EndfieldSearchBox.editWidth(box.searchW()));
+        if (!existing.isVisible() || !existing.active) {
+            existing.setVisible(true);
+            existing.active = true;
+            HostControls.setValueQuietly(existing, filter, text -> {
+                if (existing == this.searchBox) {
+                    this.filter = text;
+                    this.scroll.reset();
+                }
+            });
+            screen.setFocused(existing);
+        }
+    }
+
+    private static String headerLabel(Registry<?> registry) {
+        if (registry == BuiltInRegistries.ENTITY_TYPE) {
+            return "// ENTITIES";
+        }
+        if (registry == BuiltInRegistries.ITEM) {
+            return "// ITEMS";
+        }
+        if (registry == BuiltInRegistries.BLOCK) {
+            return "// BLOCKS";
+        }
+        return "// LIST";
+    }
+
+    private static String searchPlaceholder(Registry<?> registry) {
+        if (registry == BuiltInRegistries.ENTITY_TYPE) {
+            return "搜索生物";
+        }
+        if (registry == BuiltInRegistries.ITEM) {
+            return "搜索物品";
+        }
+        if (registry == BuiltInRegistries.BLOCK) {
+            return "搜索方块";
+        }
+        return "搜索条目";
     }
 
     private int rowAt(ListBox box, int mouseX, int mouseY) {

@@ -473,6 +473,12 @@ public final class SilentShopEngine {
             nearbyScanner.onClosePacket();
             return;
         }
+        if (ctx.state == State.CRAFTING_OPEN_TABLE
+                || ctx.state == State.CRAFTING_FILL
+                || ctx.state == State.CRAFTING_TAKE) {
+            autoCraft.onCraftingTableClosed();
+            return;
+        }
         if (ctx.isCollectingState() || ctx.isTempDropState() || ctx.isNearbyScanState()) {
             return;
         }
