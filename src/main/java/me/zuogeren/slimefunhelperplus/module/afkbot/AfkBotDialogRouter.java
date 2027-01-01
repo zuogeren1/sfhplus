@@ -95,18 +95,20 @@ final class AfkBotDialogRouter {
             AfkBotSession session,
             Holder<Dialog> dialogHolder,
             @Nullable Screen explicitPrevious) {
+        Screen previous = explicitPrevious;
         try {
             Screen current = HostScreens.current();
-            Screen previous = explicitPrevious != null ? explicitPrevious : current;
+            previous = explicitPrevious != null ? explicitPrevious : current;
             if (previous != null && previous == activeScreen) {
                 previous = baseRestoreScreen != null ? baseRestoreScreen : unwrapDialogPrevious(previous);
             } else if (activeScreen == null) {
                 baseRestoreScreen = previous;
             }
+            int openedGen = session.currentGeneration();
             DialogConnectionAccess access = new DialogConnectionAccess() {
                 @Override
                 public void disconnect(Component reason) {
-                    session.onRemoteDisconnect(session.currentGeneration(), reason);
+                    session.onRemoteDisconnect(openedGen, reason);
                 }
 
                 @Override
@@ -165,6 +167,14 @@ final class AfkBotDialogRouter {
             }
         } catch (Throwable t) {
             Debug.info("[SFH+]" + session.prefix() + " 打开服务器弹窗失败: " + t.getMessage());
+            Screen restore = (previous != null && previous == activeScreen) ? baseRestoreScreen : previous;
+            if (activeOwner == session) {
+                activeOwner = null;
+                activeScreen = null;
+                lastActionMillis = 0L;
+                lastActionPrevious = null;
+            }
+            openNextQueuedOrRestore(mc, restore);
         }
     }
 

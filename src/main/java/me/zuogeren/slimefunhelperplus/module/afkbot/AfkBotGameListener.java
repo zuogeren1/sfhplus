@@ -1,5 +1,6 @@
 package me.zuogeren.slimefunhelperplus.module.afkbot;
 
+import me.matl114.utils.Debug;
 import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.protocol.Packet;
@@ -239,7 +240,7 @@ final class AfkBotGameListener implements ClientGamePacketListener, AfkBotConnec
 
     @Override
     public void handleLogin(net.minecraft.network.protocol.game.ClientboundLoginPacket p0) {
-        session.onPlayLogin(p0.playerId());
+        session.onPlayLogin(gen, p0.playerId());
     }
 
     @Override
@@ -538,7 +539,17 @@ final class AfkBotGameListener implements ClientGamePacketListener, AfkBotConnec
 
     @Override
     public void handleBundlePacket(net.minecraft.network.protocol.game.ClientboundBundlePacket p0) {
-        for (var sub : p0.subPackets()) { sub.handle(this); }
+        for (var sub : p0.subPackets()) {
+            if (!isAcceptingMessages()) {
+                break;
+            }
+            try {
+                sub.handle(this);
+            } catch (Throwable t) {
+                Debug.info("[SFH+]" + session.prefix() + " Bundle 子包处理异常("
+                        + (sub == null ? "null" : sub.getClass().getSimpleName()) + "): " + t.getMessage());
+            }
+        }
     }
 
     @Override
@@ -618,7 +629,11 @@ final class AfkBotGameListener implements ClientGamePacketListener, AfkBotConnec
     //$$ @Override
     //$$ public void handleAddEntityMotion(net.minecraft.network.protocol.game.ClientboundAddEntityMotionPacket p0) {}
     //$$ @Override
-    //$$ public void onPacketError(net.minecraft.network.protocol.Packet<?> packet, Exception exception) {}
+    //$$ public void onPacketError(net.minecraft.network.protocol.Packet<?> packet, Exception exception) {
+    //$$     Debug.info("[SFH+]" + session.prefix() + " 游戏阶段包处理异常("
+    //$$             + (packet == null ? "null" : packet.getClass().getSimpleName()) + "): "
+    //$$             + (exception == null ? "null" : exception.getMessage()));
+    //$$ }
     //#endif
 
 }
