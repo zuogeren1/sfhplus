@@ -9,8 +9,22 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import me.matl114.gui.GenericScreen;
-import me.matl114.hacks.api.WrapperConfigRef;
-import me.matl114.utils.Debug;
+import me.matl114.hacks.utils.config.EntityTypeEntrySet;
+import me.matl114.hacks.utils.config.EntrySet;
+import me.matl114.hacks.utils.config.GuiSetting;
+import me.matl114.hacks.utils.config.ItemStackTemplate;
+import me.matl114.hacks.utils.config.LabelVec2;
+import me.matl114.hacks.utils.config.LabelVec3;
+import me.matl114.hacks.utils.config.OptionalPrimitive;
+import me.matl114.hacks.utils.config.Regex;
+import me.matl114.hacks.utils.config.RegistryRegex;
+import me.matl114.hacks.utils.config.StringEnum;
+import me.matl114.hacks.utils.config.StringFormat;
+import me.matl114.hacks.utils.config.Vec2;
+import me.matl114.hacks.utils.config.WeakRegistryRegex;
+import me.matl114.hacks.utils.config.WidgetPos;
+import me.matl114.hacks.utils.config.WrapColor;
+import me.matl114.hacks.utils.config.WrapRGBA;
 import me.matl114.managers.config.Config;
 import me.matl114.managers.config.ConfigEnum;
 import me.matl114.managers.config.EnumRef;
@@ -21,52 +35,26 @@ import me.matl114.managers.config.Ref;
 import me.matl114.managers.config.StringRef;
 import me.matl114.managers.input.KeyCode;
 import me.matl114.managers.input.MultiKeyBind;
-import me.matl114.managers.input.SimpleHotKey;
-import me.matl114.hacks.utils.config.EntrySet;
-import me.matl114.hacks.utils.config.Holder;
-import me.matl114.hacks.utils.config.ItemStackTemplate;
-import me.matl114.hacks.utils.config.OptionalPrimitive;
-import me.matl114.hacks.utils.config.PrimitiveList;
-import me.matl114.hacks.utils.config.PrimitiveMap;
-import me.matl114.hacks.utils.config.RegexList;
-import me.matl114.hacks.utils.config.BoundedPrimitiveMap;
-import me.matl114.hacks.utils.config.EntityTypeEntrySet;
-import me.matl114.hacks.utils.config.EnumPrimitiveList;
-import me.matl114.hacks.utils.config.GuiSetting;
-import me.matl114.hacks.utils.config.LabelVec2;
-import me.matl114.hacks.utils.config.LabelVec3;
-import me.matl114.hacks.utils.config.PrimitivePairList;
-import me.matl114.hacks.utils.config.RegistryRegex;
-import me.matl114.hacks.utils.config.StringEnum;
-import me.matl114.hacks.utils.config.Vec2;
-import me.matl114.hacks.utils.config.Vec3;
-import me.matl114.hacks.utils.config.WeakHolder;
-import me.matl114.hacks.utils.config.WeakRegistryRegex;
-import me.matl114.hacks.utils.config.WidgetPos;
-import me.matl114.managers.config.ListRef;
-import me.matl114.hacks.utils.config.Regex;
-import me.matl114.hacks.utils.config.StringFormat;
-import me.matl114.hacks.utils.config.WrapColor;
-import me.matl114.hacks.utils.config.WrapRGBA;
+import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.hostgui.HostControls;
 import me.zuogeren.slimefunhelperplus.hostgui.HostEditors;
-import me.zuogeren.slimefunhelperplus.hostgui.HostScreens;
 import me.zuogeren.slimefunhelperplus.hostgui.StringChoicesRegistry;
-import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.RecordFieldOps;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.core.ValueCodec;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EfCanvas;
-import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldColorPalette;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldConfigRows;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldDropdown;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldSearchBox;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldTabBar;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldWidgets;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.FieldEditor;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.GuiStyles;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
-import me.zuogeren.slimefunhelperplus.ui.UiWidget;
 import me.zuogeren.slimefunhelperplus.ui.SmoothScroll;
+import me.zuogeren.slimefunhelperplus.ui.UiWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
@@ -92,19 +80,13 @@ public class ConfigPage extends GenericScreen {
     private static final int RAIL_CHIP_H = 15;
     private static final int RAIL_STEP = 19;
     /** 数值行两侧加减键的边长。 */
-    private static final int BTN = 13;
+    private static final int BTN = EndfieldConfigRows.BTN;
     /** 值槽（就地编辑的那一格）的宽度：右沿正好让到减号左边，与 ± 两键不重叠。 */
     private static final int VALUE_W = 56;
-    /** 枚举下拉里一行候选的高度与最大可见行数。 */
-    private static final int DROP_ROW_H = 13;
-    private static final int DROP_MAX_ROWS = 12;
-    private static final int ARROW_W = 14;
-    private static final int OPTIONAL_RECORD_BASE = 100;
+    private static final int OPTIONAL_RECORD_BASE = EndfieldConfigRows.OPTIONAL_RECORD_BASE;
 
-    /** GUI 设置入口块上的字：与模块配置页同一个词。 */
+    /** GUI 设置入口块上的字。 */
     private static final String GUI_SETTING_CHIP = "详细设置";
-    private static final String TITLE = "全配置";
-    private static final String LATIN = "CONFIG";
 
     private final Settings settings;
 
@@ -139,20 +121,16 @@ public class ConfigPage extends GenericScreen {
 
     /** 下拉盖住的是记录里的第几格；不是记录型时为 -1。 */
     private int dropdownPart = -1;
-    private final SmoothScroll dropScroll = new SmoothScroll();
+    private final EndfieldDropdown dropdownView = new EndfieldDropdown();
 
     /** 打开中的调色盘浮层（WrapColor / WrapRGBA / 可选 TextColor 共用）。 */
     private final EndfieldColorPalette palettePanel = new EndfieldColorPalette();
 
-    /** 行内辅助按钮悬停信息（每帧重算，优先于普通项说明）。 */
-    private StringFormat formatArgumentHover;
-    private StringFormat editorHover;
-    private boolean itemTemplateHover;
-    private String regexPreviewHover;
+    /** 行内辅助按钮与截断文本悬停信息（每帧重算，优先于普通项说明）。 */
+    private final EndfieldConfigRows.RowHover rowHover = new EndfieldConfigRows.RowHover();
 
     /** 正在等按键的那一条：记路径，列表重建后仍是同一项。 */
     private String keyTarget;
-    private boolean hotkeyRunHover;
 
     private int winX;
     private int winY;
@@ -180,9 +158,6 @@ public class ConfigPage extends GenericScreen {
 
     /** 分节标题行（item 为 null）或一条设置行。 */
     private record Line(int y, int height, Config owner, String section, Item item) {}
-
-    /** 一块矩形：值槽与下拉面板共用，绘制与命中取同一份几何。 */
-    private record Rect(int x, int y, int w, int h) {}
 
     public ConfigPage(Settings settings) {
         super(Component.empty(), 0, 0);
@@ -213,9 +188,7 @@ public class ConfigPage extends GenericScreen {
         this.itemScroll.reset();
         // 行要按新尺寸重排：贴行的输入框与下拉都按旧坐标算，先收起来（文本顺手提交）
         editor.close();
-        dropdownKey = null;
-        dropdownPart = -1;
-        dropScroll.reset();
+        closeDropdown();
         palettePanel.close();
         this.roots.clear();
         this.itemCache.clear();
@@ -254,11 +227,11 @@ public class ConfigPage extends GenericScreen {
 
         // 搜索框交给原版 EditBox：输入法、退格、粘贴都由 MC 自己处理
         int boxX = winX + 8;
-        int prefixW = Ef.trackedWidth("//", 1) + 4;
+        int boxY = searchTop() + 4;
         EditBox box = HostControls.editBox(
-                boxX + 4 + prefixW,
-                searchTop() + 6,
-                Math.max(24, searchWidth() - 8 - prefixW),
+                EndfieldSearchBox.editX(boxX),
+                EndfieldSearchBox.editY(boxY, EndfieldSearchBox.DEFAULT_H),
+                EndfieldSearchBox.editWidth(searchWidth()),
                 48,
                 "搜索配置项");
         HostControls.setValueQuietly(box, query, text -> {
@@ -456,54 +429,8 @@ public class ConfigPage extends GenericScreen {
 
     // ------------------------------------------------------------------ 值
 
-    private static boolean isNumeric(Ref<?> ref) {
-        return ValueCodec.isNumericRef(ref);
-    }
-
-    /** 这一页真正给了控件的类型；其余只显示当前值。 */
     private static boolean writable(Ref<?> ref) {
-        Object val = ref.getValue();
-        return ref instanceof FlagRef
-                || isNumeric(ref)
-                || ref instanceof EnumRef<?>
-                || ref instanceof StringRef
-                || ref instanceof KeyBindRef
-                || val instanceof WrapColor
-                || val instanceof WrapRGBA
-                || val instanceof Regex
-                || val instanceof RegistryRegex<?>
-                || val instanceof WeakRegistryRegex<?>
-                || val instanceof StringFormat
-                || val instanceof OptionalPrimitive<?>
-                || val instanceof EntrySet<?>
-                || ref instanceof ListRef
-                || val instanceof RegexList
-                || val instanceof PrimitiveList<?>
-                || val instanceof PrimitivePairList<?, ?>
-                || val instanceof PrimitiveMap<?, ?>
-                || val instanceof EnumPrimitiveList<?, ?>
-                || val instanceof ItemStackTemplate
-                || val instanceof Holder<?>
-                || val instanceof WeakHolder<?>
-                || val instanceof StringEnum
-                || val instanceof WidgetPos
-                || val instanceof GuiSetting
-                || val instanceof EntityTypeEntrySet
-                || val instanceof BoundedPrimitiveMap<?, ?>
-                || val instanceof LabelVec2
-                || val instanceof LabelVec3
-                || booleanParts(val) != null
-                || recordParts(val) != null;
-    }
-
-    /** 值框里写一段文本的那几类：注册表条目写「注册表|条目」。 */
-    private static boolean textValueRow(Ref<?> ref) {
-        return ref.getValue() instanceof Holder<?> || ref.getValue() instanceof WeakHolder<?>;
-    }
-
-    /** 值框里的原文：与宿主存盘格式一致，写回时再解析。 */
-    private static String textValueRowOf(Ref<?> ref) {
-        return ValueCodec.editableTextOf(ref.getValue());
+        return EndfieldConfigRows.isEditableValue(ref);
     }
 
     /** 按 Ref 找回它的配置路径：计数块的编辑屏要用它当键名。 */
@@ -516,145 +443,19 @@ public class ConfigPage extends GenericScreen {
         return "";
     }
 
-    /** 计数块那几类：值本身是一串条目或映射，点开交给宿主的编辑屏。 */
-    private static boolean countRow(Ref<?> ref) {
-        Object val = ref.getValue();
-        return ref instanceof ListRef
-                || val instanceof RegexList
-                || val instanceof PrimitiveList<?>
-                || val instanceof PrimitivePairList<?, ?>
-                || val instanceof PrimitiveMap<?, ?>
-                || val instanceof EnumPrimitiveList<?, ?>
-                || val instanceof BoundedPrimitiveMap<?, ?>;
-    }
-
-    /** 计数块上的文字：条目数。 */
-    private static int countOf(Ref<?> ref) {
-        int count = ValueCodec.listCountOf(ref, ref.getValue());
-        return Math.max(0, count);
-    }
-
-    private static Object[] recordParts(Object value) {
-        return RecordFieldOps.recordParts(value);
-    }
-
-    private static int rowParts(Ref<?> ref) {
-        return ref == null ? 1 : RecordFieldOps.rowParts(ref.getValue());
-    }
-
-    private static boolean[] booleanParts(Object value) {
-        return RecordFieldOps.booleanParts(value);
-    }
-
-    private static String[] componentNames(Object value) {
-        return RecordFieldOps.componentNames(value);
-    }
-
-    private static Object withPart(Object value, int index, Object next) {
-        return RecordFieldOps.withPart(value, index, next);
-    }
-
-    private static Object withNumericPart(Object value, int index, double next) {
-        return RecordFieldOps.withNumericPart(value, index, next);
-    }
-
-    /** 可选值：行尾一个开关决定这一项是否生效，左边是内层值自己的控件。 */
-    private static boolean optionalRow(Ref<?> ref) {
-        return ref.getValue() instanceof OptionalPrimitive<?>;
-    }
-
-    /** 可选值的内层：没启用或取不到时返回 null。 */
     private static Object optionalInner(Ref<?> ref) {
         return RecordFieldOps.optionalPresentInner(ref.getValue());
     }
 
-    /** 就地文本编辑的那几类：值本身就是一段可读写的字符串，不需要另开编辑器。 */
-    private static boolean textEditable(Ref<?> ref) {
-        return ref instanceof StringRef
-                || ref.getValue() instanceof Regex
-                || ref.getValue() instanceof StringFormat;
-    }
-
-    /** 文本类配置的原文：显示会截断，回填与写回都必须拿完整值。 */
-    private static String editableTextOf(Ref<?> ref) {
-        return ValueCodec.editableTextOf(ref.getValue());
-    }
-
-    private static double numericOf(Ref<?> ref) {
-        return ValueCodec.numericOf(ref.getValue());
-    }
-
-    private static double stepOf(Ref<?> ref) {
-        return ValueCodec.stepOf(ref);
-    }
-
-    private static void setNumber(Ref<?> ref, double value) {
-        ValueCodec.setNumeric(ref, value);
-    }
-
     private static void nudge(Ref<?> ref, double delta) {
-        setNumber(ref, numericOf(ref) + delta);
+        ValueCodec.setNumeric(ref, ValueCodec.numericOf(ref.getValue()) + delta);
     }
 
     private static void commitNumber(Ref<?> ref, String text) {
         Double value = ValueCodec.tryParseNumber(text);
         if (value != null) {
-            setNumber(ref, value);
+            ValueCodec.setNumeric(ref, value);
         }
-    }
-
-    private static void commitText(Ref<?> ref, String text) {
-        ValueCodec.commitText(ref, text);
-    }
-
-    private static void setOptionalPresent(Ref<?> ref, boolean present) {
-        RecordFieldOps.setOptionalPresent(ref, present);
-    }
-
-    private static void writeOptionalNumber(Ref<?> ref, double value) {
-        RecordFieldOps.writeOptionalNumber(ref, value);
-    }
-
-    private static void writeOptionalOption(Ref<?> ref, Object option) {
-        RecordFieldOps.writeOptionalOption(ref, option);
-    }
-
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private static void commitColor(Ref<?> ref, String text) {
-        TextColor nextColor = ValueCodec.tryParseTextColor(text);
-        if (nextColor == null) {
-            return;
-        }
-        Object current = ref.getValue();
-        if (current instanceof WrapColor) {
-            ((Ref) ref).setValue(new WrapColor(nextColor));
-        } else if (current instanceof WrapRGBA rgba) {
-            ((Ref) ref).setValue(rgba.withTextColor(nextColor));
-        } else if (current instanceof OptionalPrimitive<?> opt && opt.getValue() instanceof TextColor) {
-            RecordFieldOps.writeOptionalTextColor(ref, nextColor.getValue());
-        }
-    }
-
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private static void commitAlpha(Ref<?> ref, String text) {
-        Integer alpha = ValueCodec.tryParseAlpha(text);
-        if (alpha != null && ref.getValue() instanceof WrapRGBA rgba) {
-            ((Ref) ref).setValue(rgba.withAlpha(alpha));
-        }
-    }
-
-    /** 文本行的原文：显示会截断，回填与写回都必须拿完整值。 */
-    private static String textValueOf(Ref<?> ref) {
-        try {
-            Object value = ref.getValue();
-            return value == null ? "" : String.valueOf(value);
-        } catch (Throwable e) {
-            return "";
-        }
-    }
-
-    private static String enumLabel(Object value) {
-        return ValueCodec.enumLabel(value);
     }
 
     /** 枚举取值可能没注册完成，读不到就画一个占位，别让整页因为一格坏掉。 */
@@ -664,7 +465,7 @@ public class ConfigPage extends GenericScreen {
             if (value instanceof StringEnum choice) {
                 return choice.value();
             }
-            return value == null ? "—" : enumLabel(value);
+            return value == null ? "—" : ValueCodec.enumLabel(value);
         } catch (Throwable e) {
             return "—";
         }
@@ -693,14 +494,13 @@ public class ConfigPage extends GenericScreen {
             }
             if (part >= OPTIONAL_RECORD_BASE) {
                 Object inner = optionalInner(ref);
-                Object[] parts = recordParts(inner);
+                Object[] parts = RecordFieldOps.recordParts(inner);
                 int index = part - OPTIONAL_RECORD_BASE;
                 value = parts != null && index < parts.length ? parts[index] : null;
             } else if (part >= 0) {
-                Object[] parts = recordParts(value);
+                Object[] parts = RecordFieldOps.recordParts(value);
                 value = parts != null && part < parts.length ? parts[part] : null;
             } else if (value instanceof OptionalPrimitive<?>) {
-                // 可选值：候选取内层枚举，不是外层那个 OptionalPrimitive
                 value = optionalInner(ref);
             }
             if (value instanceof ConfigEnum configEnum) {
@@ -732,11 +532,11 @@ public class ConfigPage extends GenericScreen {
             Object value = ref.getValue();
             if (part >= OPTIONAL_RECORD_BASE) {
                 Object inner = optionalInner(ref);
-                Object[] parts = recordParts(inner);
+                Object[] parts = RecordFieldOps.recordParts(inner);
                 int index = part - OPTIONAL_RECORD_BASE;
                 value = parts != null && index < parts.length ? parts[index] : null;
             } else if (part >= 0) {
-                Object[] parts = recordParts(value);
+                Object[] parts = RecordFieldOps.recordParts(value);
                 value = parts != null && part < parts.length ? parts[part] : null;
             } else if (value instanceof OptionalPrimitive<?>) {
                 value = optionalInner(ref);
@@ -763,7 +563,7 @@ public class ConfigPage extends GenericScreen {
         List<ConfigEnum> enums = enumOptions(ref, part);
         List<String> out = new ArrayList<>(enums.size());
         for (ConfigEnum option : enums) {
-            out.add(enumLabel(option));
+            out.add(ValueCodec.enumLabel(option));
         }
         return out;
     }
@@ -782,7 +582,7 @@ public class ConfigPage extends GenericScreen {
             }
         }
         ConfigEnum current = currentEnum(ref, part);
-        return current == null ? null : enumLabel(current);
+        return current == null ? null : ValueCodec.enumLabel(current);
     }
 
     /** 写回下拉里选中的那一项：字符串候选、记录分量与普通枚举各走各的写入口。 */
@@ -813,37 +613,30 @@ public class ConfigPage extends GenericScreen {
             if (part >= OPTIONAL_RECORD_BASE) {
                 RecordFieldOps.writeOptionalRecordPart(ref, part - OPTIONAL_RECORD_BASE, enums.get(index));
             } else if (part >= 0) {
-                ((Ref) ref).setValue(withPart(ref.getValue(), part, enums.get(index)));
+                EndfieldConfigRows.setRefUnchecked(ref, RecordFieldOps.withPart(ref.getValue(), part, enums.get(index)));
             } else {
                 selectEnum(ref, enums.get(index));
             }
         }
     }
 
-    /** 写回选中的枚举：走 Ref 自己的写入口，校验器与更新监听照旧生效。 */
-    @SuppressWarnings({"rawtypes", "unchecked"})
     private void selectEnum(Ref<?> ref, ConfigEnum value) {
         if (ref.getValue() instanceof OptionalPrimitive<?>) {
-            writeOptionalOption(ref, value);
+            RecordFieldOps.writeOptionalOption(ref, value);
             return;
         }
-        if (recordParts(ref.getValue()) != null) {
-            // 记录型：下拉身份里带着分量号，按它换掉那一格
+        if (RecordFieldOps.recordParts(ref.getValue()) != null) {
             int part = recordPartOf(ref, dropdownKey);
             if (part >= 0) {
-                ((Ref) ref).setValue(withPart(ref.getValue(), part, value));
+                EndfieldConfigRows.setRefUnchecked(ref, RecordFieldOps.withPart(ref.getValue(), part, value));
             }
             return;
         }
         try {
-            ((Ref) ref).setValue(value);
+            EndfieldConfigRows.setRefUnchecked(ref, value);
         } catch (Throwable e) {
             // 类型不符或校验器拒绝：保持原值
         }
-    }
-
-    private static String formatNumber(double value) {
-        return ValueCodec.formatNumber(value);
     }
 
     private static String valueText(Ref<?> ref) {
@@ -856,13 +649,13 @@ public class ConfigPage extends GenericScreen {
                 return "—";
             }
             if (value instanceof Float || value instanceof Double) {
-                return formatNumber(((Number) value).doubleValue());
+                return ValueCodec.formatNumber(((Number) value).doubleValue());
             }
             if (value instanceof Boolean flag) {
                 return flag ? "开" : "关";
             }
             if (value instanceof ConfigEnum) {
-                return enumLabel(value);
+                return ValueCodec.enumLabel(value);
             }
             if (value instanceof MultiKeyBind bind) {
                 String keys = bind.isEmpty() ? "" : bind.getKeyStr();
@@ -898,7 +691,7 @@ public class ConfigPage extends GenericScreen {
                 lines.add(new Line(y, SECTION_H, currentOwner, current, null));
                 y += SECTION_H;
             }
-            int height = ROW_H * rowParts(item.ref());
+            int height = ROW_H * (item.ref() == null ? 1 : RecordFieldOps.rowParts(item.ref().getValue()));
             lines.add(new Line(y, height, currentOwner, current, item));
             y += height;
         }
@@ -925,14 +718,14 @@ public class ConfigPage extends GenericScreen {
         if (ref instanceof FlagRef) {
             return right - 20;
         }
-        if (isNumeric(ref)) {
+        if (ValueCodec.isNumericRef(ref)) {
             return right - BTN * 2 - 4 - VALUE_W;
         }
         if (ref instanceof EnumRef<?>) {
             return right - enumWidth(ref);
         }
         if (ref instanceof KeyBindRef bindRef) {
-            return right - (Ef.textWidth(keyText(bindRef)) + 12);
+            return right - (Ef.textWidth(ValueCodec.keyBindText(bindRef.get())) + 12);
         }
         Object raw = ref.getValue();
         if (raw instanceof WrapColor) {
@@ -946,7 +739,7 @@ public class ConfigPage extends GenericScreen {
                 return EndfieldWidgets.colorGeometry(right - 28).chipX();
             }
             if (opt.isPresent() && opt.getValue() instanceof CharSequence) {
-                return optionalTextSlot(right - 28, 0).x();
+                return EndfieldConfigRows.optionalTextBox(right - 28, optionalTextW(), 0).x();
             }
             return right - 28 - readOnlyWidth() / 2;
         }
@@ -954,63 +747,53 @@ public class ConfigPage extends GenericScreen {
     }
 
     private int enumWidth(Ref<?> ref) {
-        return Ef.textWidth(enumText(ref) + " ▾") + 10;
+        return Ef.textWidth(enumText(ref) + "   ▾") + 10;
     }
 
     private int readOnlyWidth() {
         return Math.min(180, Math.max(40, itemsWidth() / 3));
     }
 
-    /**
-     * 值槽：点一下就能原地改的那一格。
-     *
-     * <p>数值让开 ± 两键，槽右沿正好落在减号左边；文本没有键要让，占住只读区原本那一段。
-     * 绘制、悬停与命中共用这一份几何，不会出现"看着在格子里却点不到"。
-     */
-    private Rect valueSlot(Item item, int rowY) {
+    private int optionalTextW() {
+        return Math.max(60, Math.min(160, readOnlyWidth()));
+    }
+
+    private EndfieldConfigRows.Rect valueSlot(Item item, int rowY) {
         Ref<?> ref = item.ref();
-        int w = isNumeric(ref) ? VALUE_W : readOnlyWidth();
-        return new Rect(controlLeft(item), rowY + FieldEditor.FIELD_TOP, w, FieldEditor.FIELD_H);
+        int w = ValueCodec.isNumericRef(ref) ? VALUE_W : readOnlyWidth();
+        return new EndfieldConfigRows.Rect(controlLeft(item), rowY + FieldEditor.FIELD_TOP, w, FieldEditor.FIELD_H);
     }
 
     private boolean inValueSlot(Item item, int rowY, int mx, int my) {
-        Rect slot = valueSlot(item, rowY);
-        return mx >= slot.x() && mx < slot.x() + slot.w() && my >= slot.y() && my < slot.y() + slot.h();
+        return valueSlot(item, rowY).contains(mx, my);
     }
 
-    private Rect optionalTextSlot(int innerRight, int rowY) {
-        int w = Math.max(60, Math.min(160, readOnlyWidth()));
-        return new Rect(innerRight - w, rowY + FieldEditor.FIELD_TOP, w, FieldEditor.FIELD_H);
+    private void closeDropdown() {
+        dropdownKey = null;
+        dropdownPart = -1;
+        dropdownView.reset();
     }
 
-    /** 带右侧按钮行的文本框矩形（物品模板 / 注册表正则共用）。 */
-    private Rect trailingBtnSlot(int right, int rowY, int trailingCount) {
-        int tailW = trailingCount * (BTN + 2);
-        int w = Math.max(48, readOnlyWidth() - tailW);
-        return new Rect(right - tailW - w, rowY + FieldEditor.FIELD_TOP, w, FieldEditor.FIELD_H);
-    }
-
-    /**
-     * 枚举下拉的矩形：贴在行下方，放不下翻到行上方，最后夹进窗口。
-     *
-     * <p>宽度跟着候选文本走但不超过设置列，右沿对到 {@link #itemsRight()}，与芯片同一条线；
-     * 绘制与命中都用这一份，翻上翻下不会各算一套。
-     */
-    private Rect dropdownRect(Line line, int count) {
+    private EndfieldDropdown.Bounds dropdownRect(Line line, int count) {
         int w = Math.min(itemsWidth(), Math.max(120, enumWidth(line.item().ref())));
-        int visible = Math.min(count, DROP_MAX_ROWS);
-        int h = visible * DROP_ROW_H + 4;
-        int x = Math.max(winX + 4, Math.min(winX + winW - 4 - w, itemsRight() - w));
-        // 记录与可选记录的下拉：面板贴到具体那一子行下面
-        int rowOffset = dropdownPart >= OPTIONAL_RECORD_BASE
-                ? (dropdownPart - OPTIONAL_RECORD_BASE + 1)
-                : Math.max(0, dropdownPart);
-        int y = line.y() + rowOffset * ROW_H + ROW_H + 2;
-        if (y + h > winY + winH - 4) {
-            y = line.y() + rowOffset * ROW_H - h - 2;
+        int rowOffset = EndfieldConfigRows.partRowOffset(dropdownPart);
+        return EndfieldDropdown.layoutRightAligned(
+                itemsRight(), line.y() + rowOffset * ROW_H, ROW_H, w, count,
+                winX, winW, winY + 4, winY + winH - 4);
+    }
+
+    private boolean isCovered() {
+        return dropdownKey != null || palettePanel.isOpen();
+    }
+
+    private void shiftLines(int dy) {
+        if (dy == 0) {
+            return;
         }
-        y = Math.max(winY + 4, Math.min(winY + winH - 4 - h, y));
-        return new Rect(x, y, w, h);
+        for (int i = 0; i < lines.size(); i++) {
+            Line line = lines.get(i);
+            lines.set(i, new Line(line.y() + dy, line.height(), line.owner(), line.section(), line.item()));
+        }
     }
 
     // ------------------------------------------------------------------ 绘制
@@ -1020,15 +803,10 @@ public class ConfigPage extends GenericScreen {
         railScroll.update(maxRailScroll(), NewClickGui.animations());
         buildLines();
         int prevItemScroll = itemScroll.intValue();
-        if (itemScroll.update(maxItemScroll(), NewClickGui.animations()) || itemScroll.intValue() != prevItemScroll) {
-            buildLines();
-        }
+        itemScroll.update(maxItemScroll(), NewClickGui.animations());
+        shiftLines(prevItemScroll - itemScroll.intValue());
         hovered = null;
-        formatArgumentHover = null;
-        editorHover = null;
-        itemTemplateHover = false;
-        regexPreviewHover = null;
-        hotkeyRunHover = false;
+        rowHover.clear();
         // 输入框默认白字，浅色主题的 panel 底上看不见
         editor.setTextColor(p.ink());
 
@@ -1055,17 +833,7 @@ public class ConfigPage extends GenericScreen {
 
         int boxX = winX + 8;
         int boxW = searchWidth();
-        boolean focused = searchBox != null && searchBox.isFocused();
-        Ef.cutFill(ctx, boxX, y + 4, boxW, 13, p.paper(), p.cut());
-        Ef.cutOutline(ctx, boxX, y + 4, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
-        if (focused) {
-            // 聚焦时下沿换 2px 的当前位置线，颜色跟主题走
-            Ef.fill(ctx, boxX + 1, y + 15, boxW - 2, 2, p.trace());
-        }
-        Ef.tracked(ctx, "//", boxX + 4, y + 6, p.ink2(), 1);
-        if (searchBox != null) {
-            searchBox.setTextColor(p.ink());
-        }
+        EndfieldSearchBox.paint(ctx, p, boxX, y + 4, boxW, EndfieldSearchBox.DEFAULT_H, p.paper(), searchBox);
 
         int avail = winX + winW - 8 - (boxX + boxW + 12);
         if (avail > 48) {
@@ -1125,7 +893,9 @@ public class ConfigPage extends GenericScreen {
         if (y + RAIL_CHIP_H < bodyTop() || y > bodyBottom()) {
             return;
         }
-        boolean hover = mouseX >= chipX && mouseX <= chipX + chipW && mouseY >= y && mouseY < y + RAIL_CHIP_H;
+        boolean hover = !isCovered()
+                && mouseX >= chipX && mouseX <= chipX + chipW
+                && mouseY >= Math.max(y, railRowsTop()) && mouseY < Math.min(y + RAIL_CHIP_H, bodyBottom());
         int bg = current ? p.signal() : (hover ? Ef.mix(p.chip(), p.ink(), 0.12F) : p.chip());
         int fg = current ? p.onSignal() : p.ink();
         Ef.cutFill(ctx, chipX, y, chipW, RAIL_CHIP_H, bg, p.cutWide());
@@ -1194,8 +964,8 @@ public class ConfigPage extends GenericScreen {
         String title = allSelected && line.owner() != null
                 ? (section.isEmpty()
                         ? rootName(line.owner())
-                        : rootName(line.owner()) + " · " + sectionTitle(section))
-                : sectionTitle(section);
+                        : rootName(line.owner()) + " · " + ValueCodec.sectionTitle(section))
+                : ValueCodec.sectionTitle(section);
         Ef.marqueeText(ctx, title, titleX, line.y() + 7, titleW, p.ink());
         Ef.rule(ctx, ix, line.y() + SECTION_H - 5, itemsWidth(), p.rule());
     }
@@ -1207,8 +977,9 @@ public class ConfigPage extends GenericScreen {
         Item item = line.item();
         Ref<?> ref = item.ref();
 
-        boolean hover = mouseY >= Math.max(y, listTop())
-                && mouseY < y + line.height()
+        boolean hover = !isCovered()
+                && mouseY >= Math.max(y, listTop())
+                && mouseY < Math.min(y + line.height(), bodyBottom())
                 && mouseX >= ix - 4
                 && mouseX <= right + 4;
         if (hover) {
@@ -1221,63 +992,111 @@ public class ConfigPage extends GenericScreen {
         Ef.marqueeText(ctx, labelOf(item), ix, y + 5, labelW, p.ink());
         Ef.rule(ctx, ix - 4, y + line.height() - 1, itemsWidth() + 8, Ef.alpha(p.rule(), 0.55F));
 
+        Object raw = ref.getValue();
+        boolean covered = isCovered();
         if (ref instanceof FlagRef flag) {
             EndfieldWidgets.paintSwitch(ctx, p, y, ROW_H, right, flag.get());
-        } else if (isNumeric(ref)) {
+        } else if (ValueCodec.isNumericRef(ref)) {
             int minusX = right - BTN * 2 - 4;
             int plusX = right - BTN;
             paintValue(ctx, p, item, y, mouseX, mouseY);
             paintStep(ctx, p, minusX, y, "-", mouseX, mouseY);
             paintStep(ctx, p, plusX, y, "+", mouseX, mouseY);
         } else if (ref instanceof EnumRef<?>) {
-            String text = enumText(ref) + " ▾";
-            int width = enumWidth(ref);
-            int chipX = right - width;
-            boolean open = enumKey(item).equals(dropdownKey);
-            boolean hot = open || (mouseX >= chipX && mouseX <= right && mouseY >= y + 3 && mouseY < y + 15);
-            Ef.cutFill(ctx, chipX, y + 3, width, 12, hot ? Ef.mix(p.chip(), p.ink(), 0.14F) : p.chip(), p.cut());
-            Ef.text(ctx, text, chipX + 5, y + 5, p.ink());
-        } else if (ref.getValue() instanceof EntrySet<?> set) {
-            paintEntrySet(ctx, p, y, right, ref, set);
-        } else if (textValueRow(ref)) {
-            paintTextValueRow(ctx, p, item, y, mouseX, mouseY);
-        } else if (countRow(ref)) {
-            paintCount(ctx, p, y, right, ref);
-        } else if (booleanParts(ref.getValue()) != null) {
-            paintBooleanRecord(ctx, p, y, right, ref);
-        } else if (recordParts(ref.getValue()) != null) {
+            int chipX = right - enumWidth(ref);
+            boolean hot = mouseX >= chipX && mouseX <= right && mouseY >= y + 3 && mouseY < y + 15;
+            EndfieldConfigRows.paintEnumChip(
+                    ctx, p, y, right, enumText(ref), enumKey(item).equals(dropdownKey), hot, p.cut(), false);
+        } else if (raw instanceof EntrySet<?> set) {
+            EndfieldWidgets.paintCountChip(ctx, p, y, right, set.set().size() + " 项", Ef.CUT, false);
+        } else if (EndfieldConfigRows.isHolderValue(ref)) {
+            EndfieldConfigRows.paintTextSlot(
+                    ctx, p, valueSlot(item, y), editor.isOpenFor(editorKey(item)),
+                    ValueCodec.editableTextOf(raw), mouseX, mouseY, covered, rowHover);
+        } else if (EndfieldConfigRows.isCountChipValue(ref)) {
+            EndfieldWidgets.paintCountChip(
+                    ctx, p, y, right, EndfieldConfigRows.countChipValueOf(ref) + " 项", p.cut(), false);
+        } else if (RecordFieldOps.booleanParts(raw) != null) {
+            EndfieldConfigRows.paintBooleanParts(ctx, p, ix, y, right, raw, p.ink2());
+        } else if (RecordFieldOps.recordParts(raw) != null) {
             paintRecord(ctx, p, y, right, ref, mouseX, mouseY);
-        } else if (ref.getValue() instanceof WidgetPos pos) {
+        } else if (raw instanceof WidgetPos pos) {
             paintWidgetPos(ctx, p, y, right, ref, pos, mouseX, mouseY);
-        } else if (ref.getValue() instanceof GuiSetting) {
-            paintGuiSetting(ctx, p, y, right);
-        } else if (ref.getValue() instanceof StringEnum choice) {
-            paintStringEnum(ctx, p, y, right, ref, choice);
-        } else if (ref.getValue() instanceof EntityTypeEntrySet set) {
-            paintCountChip(ctx, p, y, right, set.set().size() + " 项");
-        } else if (ref.getValue() instanceof ItemStackTemplate template) {
-            paintItemTemplate(ctx, p, y, right, item, template, mouseX, mouseY);
-        } else if (ref.getValue() instanceof RegistryRegex<?> || ref.getValue() instanceof WeakRegistryRegex<?>) {
-            paintRegistryRegex(ctx, p, y, right, item, mouseX, mouseY);
-        } else if (ref.getValue() instanceof StringFormat format) {
-            paintStringFormat(ctx, p, y, right, item, format, mouseX, mouseY);
+        } else if (raw instanceof GuiSetting) {
+            EndfieldConfigRows.paintGuiSettingChip(ctx, p, right, y, GUI_SETTING_CHIP, p.cut());
+        } else if (raw instanceof StringEnum choice) {
+            EndfieldConfigRows.paintEnumChip(
+                    ctx, p, y, right, choice.value(), enumKeyOf(ref).equals(dropdownKey), false, p.cut(), false);
+        } else if (raw instanceof EntityTypeEntrySet set) {
+            EndfieldWidgets.paintCountChip(ctx, p, y, right, set.set().size() + " 项", p.cut(), false);
+        } else if (raw instanceof ItemStackTemplate template) {
+            EndfieldConfigRows.paintItemTemplate(
+                    ctx, p, ix, right, readOnlyWidth(), 48, y,
+                    template, editor.isOpenFor(editorKey(item)), mouseX, mouseY, rowHover);
+        } else if (raw instanceof RegistryRegex<?> || raw instanceof WeakRegistryRegex<?>) {
+            EndfieldConfigRows.paintRegistryRegex(
+                    ctx, p, ix, right, readOnlyWidth(), 48, y,
+                    ref, editor.isOpenFor(editorKey(item)), mouseX, mouseY, rowHover);
+        } else if (raw instanceof StringFormat format) {
+            EndfieldConfigRows.StringFormatGeometry geo = EndfieldConfigRows.stringFormatGeometry(
+                    ix, right, readOnlyWidth(), y, format, true);
+            EndfieldConfigRows.paintStringFormat(
+                    ctx, p, geo, format, editor.isOpenFor(editorKey(item)), mouseX, mouseY, rowHover);
         } else if (ref instanceof StringRef && !StringChoicesRegistry.ofPath(item.path()).isEmpty()) {
-            paintStringChoices(ctx, p, y, item, ((StringRef) ref).get(), mouseX, mouseY);
-        } else if (ref.getValue() instanceof LabelVec2 label2) {
-            paintLabelVec(ctx, p, y, right, ref, label2.xLabel(), label2.yLabel(), null,
-                    label2.data().x(), label2.data().y(), 0, mouseX, mouseY);
-        } else if (ref.getValue() instanceof LabelVec3 label3) {
-            paintLabelVec(ctx, p, y, right, ref, label3.xLabel(), label3.yLabel(), label3.zLabel(),
-                    label3.data().x(), label3.data().y(), label3.data().z(), mouseX, mouseY);
-        } else if (optionalRow(ref)) {
-            paintOptional(ctx, p, y, right, item, mouseX, mouseY);
+            EndfieldConfigRows.paintStringChoices(
+                    ctx, p, valueSlot(item, y), editor.isOpenFor(editorKey(item)),
+                    choicesKey(item).equals(dropdownKey), ((StringRef) ref).get(), mouseX, mouseY, covered, rowHover);
+        } else if (raw instanceof LabelVec2 label2) {
+            EndfieldConfigRows.paintLabelVec(
+                    ctx, p, ix, right, y, VALUE_W, label2.xLabel(), label2.yLabel(), null,
+                    label2.data().x(), label2.data().y(), 0,
+                    i -> editor.isOpenFor(labelVecKey(ref, i)), mouseX, mouseY);
+        } else if (raw instanceof LabelVec3 label3) {
+            EndfieldConfigRows.paintLabelVec(
+                    ctx, p, ix, right, y, VALUE_W, label3.xLabel(), label3.yLabel(), label3.zLabel(),
+                    label3.data().x(), label3.data().y(), label3.data().z(),
+                    i -> editor.isOpenFor(labelVecKey(ref, i)), mouseX, mouseY);
+        } else if (raw instanceof OptionalPrimitive<?> optional) {
+            EndfieldConfigRows.paintOptional(
+                    ctx, p, ix, y, right, p.ink2(), p.cut(), optional, optionalTextW(),
+                    editor.isOpenFor(editorKey(item)), editor.isOpenFor(editorKey(item)),
+                    mouseX, mouseY, covered, rowHover,
+                    (py, r, name, partIdx, val) -> {
+                        String text = ValueCodec.formatNumber(val);
+                        int w = partIdx == EndfieldConfigRows.OPTIONAL_PART
+                                ? Math.max(VALUE_W, Ef.textWidth(text) + 12) : VALUE_W;
+                        String key = partIdx == EndfieldConfigRows.OPTIONAL_PART
+                                ? editorKey(ref, optionalKey(ref)) : recordKey(ref, partIdx);
+                        EndfieldConfigRows.Rect slot = new EndfieldConfigRows.Rect(
+                                r - w, py + FieldEditor.FIELD_TOP, w, FieldEditor.FIELD_H);
+                        EndfieldConfigRows.paintTextSlot(
+                                ctx, p, slot, editor.isOpenFor(key), text, mouseX, mouseY, true, null);
+                        if (!name.isEmpty()) {
+                            EndfieldWidgets.paintPartName(ctx, p, py, ix, r - VALUE_W - 12, name, p.ink2());
+                        }
+                    },
+                    (py, r, name, partIdx, enumVal) -> {
+                        String key = partIdx == EndfieldConfigRows.OPTIONAL_PART
+                                ? optionalKey(ref) : recordKey(ref, partIdx);
+                        EndfieldConfigRows.paintEnumChip(
+                                ctx, p, py, r, ValueCodec.enumLabel(enumVal),
+                                key.equals(dropdownKey), false, p.cut(), false);
+                        if (!name.isEmpty()) {
+                            EndfieldWidgets.paintPartName(ctx, p, py, ix, r - VALUE_W - 12, name, p.ink2());
+                        }
+                    });
         } else if (ref instanceof KeyBindRef bindRef) {
-            paintKeyBind(ctx, p, y, right, bindRef, item, mouseX, mouseY);
-        } else if (ref.getValue() instanceof WrapColor color) {
-            paintColor(ctx, p, y, right, item, color);
-        } else if (ref.getValue() instanceof WrapRGBA rgba) {
-            paintRgba(ctx, p, y, right, item, rgba, mouseX, mouseY);
-        } else if (textEditable(ref)) {
+            EndfieldConfigRows.paintKeyBind(
+                    ctx, p, y, right, bindRef, keyTarget != null && keyTarget.equals(item.uniqueKey()),
+                    false, mouseX, mouseY, rowHover);
+        } else if (raw instanceof WrapColor color) {
+            EndfieldWidgets.paintColorRow(
+                    ctx, p, right, y, ValueCodec.colorOf(color), editor.isOpenFor(editorKey(item)), Ef.CUT);
+        } else if (raw instanceof WrapRGBA rgba) {
+            EndfieldConfigRows.paintRgba(
+                    ctx, p, y, right, rgba,
+                    editor.isOpenFor(editorKey(item)), editor.isOpenFor(alphaKey(ref)), mouseX, mouseY, Ef.CUT);
+        } else if (EndfieldConfigRows.isTextEditable(ref)) {
             paintValue(ctx, p, item, y, mouseX, mouseY);
         } else {
             String text = Ef.ellipsis(valueText(ref), readOnlyWidth());
@@ -1285,205 +1104,63 @@ public class ConfigPage extends GenericScreen {
         }
     }
 
-    /** 值框：物品模板与注册表条目共用，静态态画虚线底边。 */
-    private void paintTextValueRow(VDrawContext ctx, EfCanvas.Palette p, Item item, int y, int mouseX, int mouseY) {
-        Rect slot = valueSlot(item, y);
-        boolean editing = editor.isOpenFor(editorKey(item));
-        boolean hot = !editing && mouseX >= slot.x() && mouseX < slot.x() + slot.w()
-                && mouseY >= slot.y() && mouseY < slot.y() + slot.h();
-        EndfieldWidgets.paintValueSlot(ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), editing, hot);
-        if (editing) {
-            return;
-        }
-        String text = textValueRowOf(item.ref());
-        String shown = Ef.ellipsis(text, slot.w() - 8);
-        Ef.text(ctx, shown, slot.x() + slot.w() - 6 - Ef.textWidth(shown), y + 5, p.ink());
-    }
-
-    /** 计数块：一个「N 项 ▾」切角块，点开宿主的列表/键值编辑屏。 */
-    private void paintCount(VDrawContext ctx, EfCanvas.Palette p, int y, int right, Ref<?> ref) {
-        EndfieldWidgets.paintCountChip(ctx, p, y, right, countOf(ref) + " 项", p.cut(), false);
-    }
-
-    /**
-     * 一条记录里的几格：每格占一行，行名用字段名；数值就地编辑，枚举点开下拉。
-     *
-     * <p>行高由 {@link #rowParts} 按分量数算，绘制与布局取同一个数，下一行不会压上来。
-     */
     private void paintRecord(VDrawContext ctx, EfCanvas.Palette p, int y, int right, Ref<?> ref, int mouseX, int mouseY) {
-        Object[] parts = recordParts(ref.getValue());
+        Object[] parts = RecordFieldOps.recordParts(ref.getValue());
         if (parts == null) {
             return;
         }
-        String[] names = componentNames(ref.getValue());
+        String[] names = RecordFieldOps.componentNames(ref.getValue());
         for (int i = 0; i < parts.length; i++) {
             int partY = y + i * ROW_H;
             Object part = parts[i];
             if (part instanceof Number number) {
-                double numeric = number.doubleValue();
-                String text = formatNumber(numeric);
-                Rect slot = new Rect(right - VALUE_W, partY + FieldEditor.FIELD_TOP, VALUE_W, FieldEditor.FIELD_H);
-                boolean editing = editor.isOpenFor(recordKey(ref, i));
-                boolean hot = !editing && mouseX >= slot.x() && mouseX < slot.x() + slot.w()
-                        && mouseY >= slot.y() && mouseY < slot.y() + slot.h();
-                EndfieldWidgets.paintValueSlot(ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), editing, hot);
-                if (!editing) {
-                    Ef.text(ctx, text, slot.x() + slot.w() - 6 - Ef.textWidth(text), partY + 5, p.ink());
-                }
+                EndfieldConfigRows.Rect slot = new EndfieldConfigRows.Rect(
+                        right - VALUE_W, partY + FieldEditor.FIELD_TOP, VALUE_W, FieldEditor.FIELD_H);
+                EndfieldConfigRows.paintTextSlot(
+                        ctx, p, slot, editor.isOpenFor(recordKey(ref, i)),
+                        ValueCodec.formatNumber(number.doubleValue()), mouseX, mouseY, true, null);
             } else if (part instanceof ConfigEnum configEnum) {
-                String text = enumLabel(configEnum) + " ▾";
-                int width = Ef.textWidth(text) + 10;
-                boolean open = recordKey(ref, i).equals(dropdownKey);
-                Ef.cutFill(ctx, right - width, partY + 3, width, 12,
-                        open ? Ef.mix(p.chip(), p.ink(), 0.14F) : p.chip(), p.cut());
-                Ef.text(ctx, text, right - width + 5, partY + 5, p.ink());
+                EndfieldConfigRows.paintEnumChip(
+                        ctx, p, partY, right, ValueCodec.enumLabel(configEnum),
+                        recordKey(ref, i).equals(dropdownKey), false, p.cut(), false);
             }
-            paintPartName(ctx, p, partY, right - VALUE_W - 12, names[i]);
+            EndfieldWidgets.paintPartName(ctx, p, partY, itemsX(), right - VALUE_W - 12, names[i], p.ink2());
         }
     }
 
-    /**
-     * 一条记录里的几格开关：每格占一行，行名用字段名，开关贴着行尾。
-     *
-     * <p>行高由 {@link #rowParts} 按分量数算，绘制与布局取同一个数，下一行不会压上来。
-     */
-    private void paintBooleanRecord(VDrawContext ctx, EfCanvas.Palette p, int y, int right, Ref<?> ref) {
-        boolean[] bools = booleanParts(ref.getValue());
-        if (bools == null) {
-            return;
-        }
-        String[] names = componentNames(ref.getValue());
-        for (int i = 0; i < bools.length; i++) {
-            int partY = y + i * ROW_H;
-            paintPartName(ctx, p, partY, right - 28, names[i]);
-            paintSwitch(ctx, p, partY, right, bools[i]);
-        }
-    }
-
-    /** 分量行名：右对齐贴着控件，宽度按可用空间截断，长字段名不会压到行名上。 */
-    private void paintPartName(VDrawContext ctx, EfCanvas.Palette p, int y, int rightEdge, String name) {
-        EndfieldWidgets.paintPartName(ctx, p, y, itemsX(), rightEdge, name, p.ink2());
-    }
-
-    /** 行尾那个小开关：开是实心块加纸色缺口，关是虚线框加小方块。 */
-    private void paintSwitch(VDrawContext ctx, EfCanvas.Palette p, int y, int right, boolean on) {
-        EndfieldWidgets.paintSwitch(ctx, p, y, ROW_H, right, on);
-    }
-
-    /**
-     * 位置配置：行尾一个 type 切换块，下面两行滑杆。
-     *
-     * <p>{@code type} 决定哪两个字段生效（0 = 百分比、1 = 绝对长度），
-     * 所以只画当前生效的那一对——四个字段全摆出来会让人以为都能调。
-     */
     private void paintWidgetPos(
             VDrawContext ctx, EfCanvas.Palette p, int y, int right, Ref<?> ref, WidgetPos pos,
             int mouseX, int mouseY) {
+        int modeW = EndfieldConfigRows.paintWidgetPosMode(ctx, p, right, y, pos, mouseX, mouseY, p.cut());
         boolean percent = pos.getType() == 0;
-        String mode = percent ? "百分比" : "绝对";
-        int modeW = Ef.textWidth(mode) + 10;
-        int modeX = right - modeW;
-        boolean hot = mouseX >= modeX && mouseX < modeX + modeW && mouseY >= y + 3 && mouseY < y + 15;
-        Ef.cutFill(ctx, modeX, y + 3, modeW, 12, hot ? p.ink() : p.chip(), p.cut());
-        Ef.text(ctx, mode, modeX + 5, y + 5, hot ? p.paper() : p.ink());
-
         Vec2 pair = percent ? pos.toPercentage() : pos.toLength();
         String[] names = percent ? new String[] {"X 比例", "Y 比例"} : new String[] {"X 长度", "Y 长度"};
         double[] values = {pair.x(), pair.y()};
-        // 滑杆与数值要让开行尾那个 type 块：两者都右对齐到 itemsRight() 会叠在一起
         int sliderRight = right - modeW - 6;
         for (int i = 0; i < 2; i++) {
             int rowY = y + i * ROW_H;
-            String text = formatNumber(values[i]);
+            String text = ValueCodec.formatNumber(values[i]);
             int width = Math.max(VALUE_W, Ef.textWidth(text) + 12);
-            Rect slot = new Rect(sliderRight - width, rowY + FieldEditor.FIELD_TOP, width, FieldEditor.FIELD_H);
-            paintPartName(ctx, p, rowY, slot.x() - 8, names[i]);
-            boolean editing = editor.isOpenFor(widgetPosKey(ref, i));
-            boolean slotHot = !editing && mouseX >= slot.x() && mouseX < slot.x() + slot.w()
-                    && mouseY >= slot.y() && mouseY < slot.y() + slot.h();
-            EndfieldWidgets.paintValueSlot(ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), editing, slotHot);
-            if (!editing) {
-                Ef.text(ctx, text, slot.x() + slot.w() - 6 - Ef.textWidth(text), rowY + 5, p.ink());
-            }
+            EndfieldConfigRows.Rect slot = new EndfieldConfigRows.Rect(
+                    sliderRight - width, rowY + FieldEditor.FIELD_TOP, width, FieldEditor.FIELD_H);
+            EndfieldWidgets.paintPartName(ctx, p, rowY, itemsX(), slot.x() - 8, names[i], p.ink2());
+            EndfieldConfigRows.paintTextSlot(
+                    ctx, p, slot, editor.isOpenFor(widgetPosKey(ref, i)), text, mouseX, mouseY, true, null);
         }
     }
 
-    /** 位置配置里某一格的身份：绘制、命中与编辑共用。 */
     private static String widgetPosKey(Ref<?> ref, int part) {
         return "widgetpos:" + System.identityHashCode(ref) + ":" + part;
     }
 
-    /** GUI 设置：行里一个自绘入口块，点开本界面自己的详细页。 */
-    private void paintGuiSetting(VDrawContext ctx, EfCanvas.Palette p, int y, int right) {
-        int width = Ef.textWidth(GUI_SETTING_CHIP) + 10;
-        int x = right - width;
-        Ef.cutFill(ctx, x, y + 3, width, 12, p.chip(), p.cut());
-        Ef.text(ctx, GUI_SETTING_CHIP, x + 5, y + 5, p.ink());
-    }
-
-    /** 计数块：一个「N 项 ▾」切角块，点开宿主的编辑屏。 */
-    private void paintCountChip(VDrawContext ctx, EfCanvas.Palette p, int y, int right, String text) {
-        EndfieldWidgets.paintCountChip(ctx, p, y, right, text, p.cut(), false);
-    }
-
-    /**
-     * 带标签的向量：每格占一行，行名取记录里自带的标签。
-     *
-     * <p>标签是数据的一部分（{@code LabelVec2} 的 {@code xLabel}），不是字段名，
-     * 所以不能走 {@link #componentNames}——那个读的是记录分量名，会画成「X LABEL」。
-     */
-    private void paintLabelVec(
-            VDrawContext ctx, EfCanvas.Palette p, int y, int right, Ref<?> ref,
-            String xLabel, String yLabel, String zLabel, double x, double y2, double z,
-            int mouseX, int mouseY) {
-        String[] labels = {xLabel, yLabel, zLabel};
-        double[] values = {x, y2, z};
-        int count = zLabel == null ? 2 : 3;
-        for (int i = 0; i < count; i++) {
-            int partY = y + i * ROW_H;
-            String text = formatNumber(values[i]);
-            int width = Math.max(VALUE_W, Ef.textWidth(text) + 12);
-            Rect slot = new Rect(right - width, partY + FieldEditor.FIELD_TOP, width, FieldEditor.FIELD_H);
-            paintPartName(ctx, p, partY, slot.x() - 8, labelText(labels[i]));
-            boolean editing = editor.isOpenFor(labelVecKey(ref, i));
-            boolean hot = !editing && mouseX >= slot.x() && mouseX < slot.x() + slot.w()
-                    && mouseY >= slot.y() && mouseY < slot.y() + slot.h();
-            EndfieldWidgets.paintValueSlot(ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), editing, hot);
-            if (!editing) {
-                Ef.text(ctx, text, slot.x() + slot.w() - 6 - Ef.textWidth(text), partY + 5, p.ink());
-            }
-        }
-    }
-
-    /** 标签是翻译键：取不到就原样显示，别让一格坏掉整行。 */
-    private static String labelText(String key) {
-        if (key == null || key.isEmpty()) {
-            return "";
-        }
-        return Component.translatableWithFallback(key, key).getString();
-    }
-
-    /** 带标签向量里某一格的身份：绘制、命中与编辑共用。 */
     private static String labelVecKey(Ref<?> ref, int part) {
         return "labelvec:" + System.identityHashCode(ref) + ":" + part;
     }
 
-    /** 有限字符串候选：与枚举同一套下拉，值框显示当前项。 */
-    private void paintStringEnum(VDrawContext ctx, EfCanvas.Palette p, int y, int right, Ref<?> ref, StringEnum choice) {
-        String text = choice.value() + " ▾";
-        int width = Ef.textWidth(text) + 10;
-        int x = right - width;
-        boolean open = enumKeyOf(ref).equals(dropdownKey);
-        Ef.cutFill(ctx, x, y + 3, width, 12, open ? Ef.mix(p.chip(), p.ink(), 0.14F) : p.chip(), p.cut());
-        Ef.text(ctx, text, x + 5, y + 5, p.ink());
-    }
-
-    /** 记录里某一格的身份：绘制、命中与编辑共用。 */
     private static String recordKey(Ref<?> ref, int part) {
         return "record:" + System.identityHashCode(ref) + ":" + part;
     }
 
-    /** 当前打开的下拉属于记录里的第几格；不是记录型返回 -1。 */
     private static int recordPartOf(Ref<?> ref, String key) {
         String prefix = "record:" + System.identityHashCode(ref) + ":";
         if (key == null || !key.startsWith(prefix)) {
@@ -1496,279 +1173,6 @@ public class ConfigPage extends GenericScreen {
         }
     }
 
-    /**
-     * 名单：一个「N 项 ▾」切角块，点开宿主的注册表选择屏。
-     *
-     * <p>增删要遍历注册表、要按 id 反查条目，自绘一份等于重写宿主的 {@code RegistrySelectScreen}；
-     * 这里只摆入口，编辑能力借宿主的——与模块配置页同一个思路。
-     */
-    private void paintEntrySet(VDrawContext ctx, EfCanvas.Palette p, int y, int right, Ref<?> ref, EntrySet<?> set) {
-        EndfieldWidgets.paintCountChip(ctx, p, y, right, set.set().size() + " 项", Ef.CUT, false);
-    }
-
-    /**
-     * 可选值：行尾一个开关决定这一项是否生效，左边是内层值自己的控件。
-     *
-     * <p>没启用时值区写一块「未启用」，留空会被当成坏掉的控件。
-     * 内层可以是数值（就地编辑）或枚举（下拉），与模块配置页同一套画法。
-     */
-    private void paintOptional(
-            VDrawContext ctx, EfCanvas.Palette p, int y, int right, Item item, int mouseX, int mouseY) {
-        Ref<?> ref = item.ref();
-        OptionalPrimitive<?> optional = (OptionalPrimitive<?>) ref.getValue();
-        EndfieldWidgets.paintSwitch(ctx, p, y, ROW_H, right, optional.isPresent());
-
-        int innerRight = right - 28;
-        Object inner = optionalInner(ref);
-        if (inner == null) {
-            String off = "未启用";
-            int offW = Ef.textWidth(off) + 10;
-            Ef.dashedOutline(ctx, innerRight - offW, y + 3, offW, 11, p.ink2());
-            Ef.text(ctx, off, innerRight - offW + 5, y + 5, p.ink2());
-            return;
-        }
-        if (inner instanceof ConfigEnum configEnum) {
-            String text = enumLabel(configEnum) + " ▾";
-            int width = Ef.textWidth(text) + 10;
-            boolean open = optionalKey(ref).equals(dropdownKey);
-            Ef.cutFill(ctx, innerRight - width, y + 3, width, 12,
-                    open ? Ef.mix(p.chip(), p.ink(), 0.14F) : p.chip(), p.cut());
-            Ef.text(ctx, text, innerRight - width + 5, y + 5, p.ink());
-            return;
-        }
-        if (inner instanceof Number number) {
-            double numeric = number.doubleValue();
-            String text = formatNumber(numeric);
-            int width = Math.max(VALUE_W, Ef.textWidth(text) + 12);
-            Rect slot = new Rect(innerRight - width, y + FieldEditor.FIELD_TOP, width, FieldEditor.FIELD_H);
-            boolean editing = editor.isOpenFor(editorKey(ref, optionalKey(ref)));
-            boolean hot = !editing && inRect(slot, mouseX, mouseY);
-            EndfieldWidgets.paintValueSlot(ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), editing, hot);
-            if (!editing) {
-                Ef.text(ctx, text, slot.x() + slot.w() - 6 - Ef.textWidth(text), y + 5, p.ink());
-            }
-            return;
-        }
-        if (inner instanceof Boolean flag) {
-            paintSwitch(ctx, p, y, innerRight, flag);
-            return;
-        }
-        if (inner instanceof TextColor) {
-            EndfieldWidgets.paintColorRow(
-                    ctx, p, innerRight, y, ValueCodec.colorOf(optional), editor.isOpenFor(editorKey(item)), Ef.CUT);
-            return;
-        }
-        if (inner instanceof CharSequence text) {
-            Rect slot = optionalTextSlot(innerRight, y);
-            paintSimpleSlot(ctx, p, slot, editor.isOpenFor(editorKey(item)), text.toString(), mouseX, mouseY);
-            return;
-        }
-        Object[] parts = recordParts(inner);
-        if (parts != null) {
-            String on = "已启用";
-            int onW = Ef.textWidth(on) + 10;
-            Ef.cutFill(ctx, innerRight - onW, y + 3, onW, 12, p.chip(), p.cut());
-            Ef.text(ctx, on, innerRight - onW + 5, y + 5, p.ink2());
-            String[] names = componentNames(inner);
-            for (int i = 0; i < parts.length; i++) {
-                int partY = y + (i + 1) * ROW_H;
-                int partIdx = OPTIONAL_RECORD_BASE + i;
-                Object part = parts[i];
-                if (part instanceof Number number) {
-                    String text = formatNumber(number.doubleValue());
-                    Rect slot = new Rect(right - VALUE_W, partY + FieldEditor.FIELD_TOP, VALUE_W, FieldEditor.FIELD_H);
-                    boolean editing = editor.isOpenFor(recordKey(ref, partIdx));
-                    EndfieldWidgets.paintValueSlot(
-                            ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), editing, !editing && inRect(slot, mouseX, mouseY));
-                    if (!editing) {
-                        Ef.text(ctx, text, slot.x() + slot.w() - 6 - Ef.textWidth(text), partY + 5, p.ink());
-                    }
-                } else if (part instanceof ConfigEnum configEnum) {
-                    String text = enumLabel(configEnum) + " ▾";
-                    int width = Ef.textWidth(text) + 10;
-                    boolean open = recordKey(ref, partIdx).equals(dropdownKey);
-                    Ef.cutFill(ctx, right - width, partY + 3, width, 12,
-                            open ? Ef.mix(p.chip(), p.ink(), 0.14F) : p.chip(), p.cut());
-                    Ef.text(ctx, text, right - width + 5, partY + 5, p.ink());
-                }
-                paintPartName(ctx, p, partY, right - VALUE_W - 12, names[i]);
-            }
-            return;
-        }
-        boolean[] bools = booleanParts(inner);
-        if (bools != null) {
-            String on = "已启用";
-            int onW = Ef.textWidth(on) + 10;
-            Ef.cutFill(ctx, innerRight - onW, y + 3, onW, 12, p.chip(), p.cut());
-            Ef.text(ctx, on, innerRight - onW + 5, y + 5, p.ink2());
-            String[] names = componentNames(inner);
-            for (int i = 0; i < bools.length; i++) {
-                int partY = y + (i + 1) * ROW_H;
-                paintPartName(ctx, p, partY, right - 28, names[i]);
-                paintSwitch(ctx, p, partY, right, bools[i]);
-            }
-        }
-    }
-
-    /** 按键绑定：等待按键时整块换成强调色，其余时候是描边块；已注册回调时右侧附「运行一次」按钮。 */
-    private void paintKeyBind(
-            VDrawContext ctx, EfCanvas.Palette p, int y, int right, KeyBindRef ref, Item item, int mouseX, int mouseY) {
-        boolean listening = keyTarget != null && keyTarget.equals(item.uniqueKey());
-        SimpleHotKey registered = EndfieldModuleConfigScreen.findRegisteredHotkey(ref);
-        int chipRight = registered != null
-                ? right - EndfieldModuleConfigScreen.RUN_BTN_W - EndfieldModuleConfigScreen.RUN_BTN_GAP
-                : right;
-        String text = listening ? "按任意键…" : keyText(ref);
-        int width = Ef.textWidth(text) + 12;
-        int x = chipRight - width;
-        if (listening) {
-            Ef.cutFill(ctx, x, y + 3, width, 12, p.trace(), Ef.CUT);
-            Ef.text(ctx, text, x + 6, y + 5, p.onTrace());
-        } else {
-            Ef.cutOutline(ctx, x, y + 3, width, 12, p.rule(), Ef.CUT);
-            Ef.text(ctx, text, x + 6, y + 5, p.ink());
-        }
-        if (registered != null
-                && EndfieldModuleConfigScreen.paintHotkeyRunButton(ctx, p, right, y, mouseX, mouseY)) {
-            hotkeyRunHover = true;
-        }
-    }
-
-    private static String keyText(KeyBindRef ref) {
-        MultiKeyBind bind = ref.get();
-        if (bind == null || bind.isEmpty()) {
-            return "未绑定";
-        }
-        String keys = bind.getKeyStr();
-        return keys == null || keys.isEmpty() ? "未绑定" : keys;
-    }
-
-    /** 颜色：切角块里一块色块加它的十六进制值，色块开调色盘、十六进制开输入框。 */
-    private void paintColor(VDrawContext ctx, EfCanvas.Palette p, int y, int right, Item item, WrapColor color) {
-        int rgb = ValueCodec.colorOf(color);
-        EndfieldWidgets.paintColorRow(ctx, p, right, y, rgb, editor.isOpenFor(editorKey(item)), Ef.CUT);
-    }
-
-    /** RGBA 颜色：色块 + #RRGGBB + 右侧 A:0..255 不透明度槽。 */
-    private void paintRgba(
-            VDrawContext ctx, EfCanvas.Palette p, int y, int right, Item item, WrapRGBA rgba,
-            int mouseX, int mouseY) {
-        EndfieldWidgets.RgbaGeometry geo = EndfieldWidgets.rgbaGeometry(right);
-        boolean editingAlpha = editor.isOpenFor(alphaKey(item.ref()));
-        boolean hotAlpha = !editingAlpha && mouseX >= geo.alphaFieldX()
-                && mouseX < geo.alphaFieldX() + geo.alphaFieldW()
-                && mouseY >= y + FieldEditor.FIELD_TOP && mouseY < y + FieldEditor.FIELD_TOP + FieldEditor.FIELD_H;
-        EndfieldWidgets.paintRgbaRow(
-                ctx, p, right, y, ValueCodec.colorOf(rgba), rgba.alpha(),
-                editor.isOpenFor(editorKey(item)), editingAlpha, hotAlpha, Ef.CUT);
-    }
-
-    /** 带候选值的字符串：左边值框手输，右端箭头展开注册候选下拉。 */
-    private void paintStringChoices(
-            VDrawContext ctx, EfCanvas.Palette p, int y, Item item, String current, int mouseX, int mouseY) {
-        Rect slot = valueSlot(item, y);
-        boolean editing = editor.isOpenFor(editorKey(item));
-        boolean open = choicesKey(item).equals(dropdownKey);
-        if (editing) {
-            EndfieldWidgets.paintFieldFrame(ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), true, false);
-            return;
-        }
-        boolean hot = inRect(slot, mouseX, mouseY);
-        EndfieldWidgets.paintFieldFrame(ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), open, hot);
-        boolean blank = current == null || current.isEmpty();
-        String label = blank ? "空" : current;
-        String shown = Ef.ellipsis(label, slot.w() - FieldEditor.FIELD_PAD * 2 - ARROW_W);
-        Ef.text(ctx, shown, slot.x() + FieldEditor.FIELD_PAD, slot.y() + FieldEditor.FIELD_PAD,
-                blank ? p.ink2() : p.ink());
-        String arrow = "▾";
-        Ef.text(ctx, arrow, slot.x() + slot.w() - ARROW_W + (ARROW_W - Ef.textWidth(arrow)) / 2,
-                slot.y() + FieldEditor.FIELD_PAD, open ? p.ink() : p.ink2());
-    }
-
-    /** 物品模板：值框编辑 id，行尾按钮开宿主物品编辑器。 */
-    private void paintItemTemplate(
-            VDrawContext ctx, EfCanvas.Palette p, int y, int right, Item item, ItemStackTemplate template,
-            int mouseX, int mouseY) {
-        int btnX = right - BTN;
-        Rect slot = trailingBtnSlot(right, y, 1);
-        paintSimpleSlot(ctx, p, slot, editor.isOpenFor(editorKey(item)), template.itemId().toString(), mouseX, mouseY);
-        boolean hot = mouseX >= btnX && mouseX < btnX + BTN && mouseY >= y + 2 && mouseY < y + 2 + BTN;
-        if (hot) {
-            Ef.cutFill(ctx, btnX, y + 2, BTN, BTN, p.chip(), Ef.CUT);
-            itemTemplateHover = true;
-        }
-        Ef.icon(ctx, HostControls.editorIcon(), btnX, y + 2, BTN, hot ? p.ink() : p.ink2());
-    }
-
-    /** 注册表正则：值框编辑正则原文，行尾按钮开实时匹配的注册表预览屏。 */
-    private void paintRegistryRegex(
-            VDrawContext ctx, EfCanvas.Palette p, int y, int right, Item item, int mouseX, int mouseY) {
-        int btnX = right - BTN;
-        Rect slot = trailingBtnSlot(right, y, 1);
-        paintSimpleSlot(ctx, p, slot, editor.isOpenFor(editorKey(item)), editableTextOf(item.ref()), mouseX, mouseY);
-        boolean available = HostEditors.canPreviewRegistryRegex(item.ref().getValue());
-        boolean hot = mouseX >= btnX && mouseX < btnX + BTN && mouseY >= y + 2 && mouseY < y + 2 + BTN;
-        if (hot && available) {
-            Ef.cutFill(ctx, btnX, y + 2, BTN, BTN, p.chip(), Ef.CUT);
-        }
-        int fg = available ? (hot ? p.ink() : p.ink2()) : Ef.alpha(p.ink2(), 0.45F);
-        Ef.icon(ctx, HostControls.listTagIcon(), btnX, y + 2, BTN, fg);
-        if (hot) {
-            regexPreviewHover = available ? "预览匹配列表：按正则实时筛选注册表条目" : "需先进入世界才能预览该注册表";
-        }
-    }
-
-    /** 格式化串：值框 + 占位符说明图标 + 颜色代码百科图标。 */
-    private void paintStringFormat(
-            VDrawContext ctx, EfCanvas.Palette p, int y, int right, Item item, StringFormat format,
-            int mouseX, int mouseY) {
-        int cursor = right;
-        int editX = -1;
-        int argX = -1;
-        if (format.colorString()) {
-            editX = cursor - BTN;
-            cursor = editX - 2;
-        }
-        if (!format.formattingArgument().isEmpty()) {
-            argX = cursor - BTN;
-        }
-        int tailCount = (editX >= 0 ? 1 : 0) + (argX >= 0 ? 1 : 0);
-        Rect slot = trailingBtnSlot(right, y, tailCount);
-        paintSimpleSlot(ctx, p, slot, editor.isOpenFor(editorKey(item)), format.formatString(), mouseX, mouseY);
-        if (argX >= 0) {
-            boolean hot = mouseX >= argX && mouseX < argX + BTN && mouseY >= y + 2 && mouseY < y + 2 + BTN;
-            if (hot) {
-                Ef.cutFill(ctx, argX, y + 2, BTN, BTN, p.chip(), Ef.CUT);
-                formatArgumentHover = format;
-            }
-            Ef.icon(ctx, HostControls.formattingIcon(), argX, y + 2, BTN, hot ? p.ink() : p.ink2());
-        }
-        if (editX >= 0) {
-            boolean hot = mouseX >= editX && mouseX < editX + BTN && mouseY >= y + 2 && mouseY < y + 2 + BTN;
-            if (hot) {
-                Ef.cutFill(ctx, editX, y + 2, BTN, BTN, p.chip(), Ef.CUT);
-                editorHover = format;
-            }
-            Ef.icon(ctx, HostControls.editorIcon(), editX, y + 2, BTN, hot ? p.ink() : p.ink2());
-        }
-    }
-
-    private void paintSimpleSlot(
-            VDrawContext ctx, EfCanvas.Palette p, Rect slot, boolean editing, String raw, int mouseX, int mouseY) {
-        boolean hot = !editing && inRect(slot, mouseX, mouseY);
-        EndfieldWidgets.paintValueSlot(ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), editing, hot);
-        if (editing) {
-            return;
-        }
-        boolean blank = raw == null || raw.isEmpty();
-        String shown = Ef.ellipsis(blank ? "空" : raw, slot.w() - 8);
-        Ef.text(ctx, shown, slot.x() + slot.w() - 6 - Ef.textWidth(shown), slot.y() + 4, blank ? p.ink2() : p.ink());
-    }
-
-    private static boolean inRect(Rect rect, int mx, int my) {
-        return mx >= rect.x() && mx < rect.x() + rect.w() && my >= rect.y() && my < rect.y() + rect.h();
-    }
-
     private void paintPalette(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
         if (!(palettePanel.target() instanceof Item target) || target.ref() == null) {
             return;
@@ -1779,107 +1183,34 @@ public class ConfigPage extends GenericScreen {
         }
     }
 
-    /**
-     * 值槽：编辑中只画框（字由输入框自己画），其余时候值右对齐到槽内沿。
-     *
-     * <p>悬停补一圈 1px 的框——这一格能点开，是点之前就该看出来的事。
-     * 值右对齐到槽内沿而不是行尾，框出现时字不会横向跳一格。
-     */
     private void paintValue(VDrawContext ctx, EfCanvas.Palette p, Item item, int rowY, int mouseX, int mouseY) {
         Ref<?> ref = item.ref();
-        Rect slot = valueSlot(item, rowY);
-        boolean editing = editor.isOpenFor(editorKey(item));
-        boolean hot = !editing
-                && mouseX >= slot.x()
-                && mouseX < slot.x() + slot.w()
-                && mouseY >= slot.y()
-                && mouseY < slot.y() + slot.h();
-        EndfieldWidgets.paintValueSlot(ctx, p, slot.x(), slot.y(), slot.w(), slot.h(), editing, hot);
-        if (editing) {
-            return;
-        }
-        boolean blank = false;
-        String text;
-        if (textEditable(ref)) {
-            // 文本族（字符串 / 正则 / 格式化串）取的是原文：String.valueOf 会输出类名
-            text = editableTextOf(ref);
-            blank = text.isEmpty();
-        } else {
-            text = valueText(ref);
-        }
-        String shown = Ef.ellipsis(blank ? "空" : text, slot.w() - 8);
-        Ef.text(ctx, shown, slot.x() + slot.w() - 6 - Ef.textWidth(shown), rowY + 5, blank ? p.ink2() : p.ink());
+        String text = EndfieldConfigRows.isTextEditable(ref) ? ValueCodec.editableTextOf(ref.getValue()) : valueText(ref);
+        EndfieldConfigRows.paintTextSlot(
+                ctx, p, valueSlot(item, rowY), editor.isOpenFor(editorKey(item)),
+                text, mouseX, mouseY, true, null);
     }
 
-    /**
-     * 枚举下拉：panel 底、切角边，一行一个候选，当前项左侧压一条 3px 的当前位置线。
-     *
-     * <p>画在帧之后：它是浮层，可以越过正文裁剪与页脚；指在面板上时不再顺带出底下那一行的说明。
-     */
     private void paintDropdown(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
         Line line = lineOfKey(dropdownKey);
         if (line == null) {
-            dropdownKey = null;
-            dropdownPart = -1;
-            dropScroll.reset();
+            closeDropdown();
             return;
         }
         int part = dropdownPartOf(line.item().ref(), dropdownKey);
         List<String> labels = optionLabels(line.item(), part);
         if (labels.isEmpty()) {
-            dropdownKey = null;
-            dropdownPart = -1;
-            dropScroll.reset();
+            closeDropdown();
             return;
         }
-        int visible = Math.min(labels.size(), DROP_MAX_ROWS);
-        int viewH = visible * DROP_ROW_H;
-        int totalH = labels.size() * DROP_ROW_H;
-        int maxDrop = Math.max(0, totalH - viewH);
-        dropScroll.update(maxDrop, NewClickGui.animations());
-        int scrollPx = dropScroll.intValue();
-        Rect box = dropdownRect(line, labels.size());
-        EndfieldWidgets.paintPopupSurface(ctx, p, box.x(), box.y(), box.w(), box.h(), p.cut(), EfCanvas.Corner.BR);
-
+        EndfieldDropdown.Bounds box = dropdownRect(line, labels.size());
         String current = currentOptionLabel(line.item(), part);
-        int listTopY = box.y() + 2;
-        int listBottomY = listTopY + viewH;
-        ctx.enableScissor(box.x() + 1, listTopY, box.x() + box.w() - 1, listBottomY);
-        try {
-            int first = Math.max(0, scrollPx / DROP_ROW_H);
-            for (int index = first; index < labels.size(); index++) {
-                int oy = listTopY + index * DROP_ROW_H - scrollPx;
-                if (oy >= listBottomY) {
-                    break;
-                }
-                if (oy + DROP_ROW_H <= listTopY) {
-                    continue;
-                }
-                boolean hot = mouseX >= box.x() && mouseX <= box.x() + box.w()
-                        && mouseY >= Math.max(oy, listTopY) && mouseY < Math.min(oy + DROP_ROW_H, listBottomY);
-                boolean active = labels.get(index).equals(current);
-                if (hot) {
-                    Ef.fill(ctx, box.x() + 1, oy, box.w() - 2, DROP_ROW_H, Ef.mix(p.panel(), p.ink(), 0.08F));
-                }
-                if (active) {
-                    Ef.fill(ctx, box.x() + 1, oy, 3, DROP_ROW_H, p.trace());
-                }
-                Ef.marqueeText(ctx, labels.get(index), box.x() + 8, oy + 3, box.w() - 14,
-                        active ? p.ink() : p.ink2());
-            }
-        } finally {
-            ctx.disableScissor();
+        int activeIndex = current == null ? -1 : labels.indexOf(current);
+        String truncated = dropdownView.paint(ctx, p, box, labels, activeIndex, mouseX, mouseY);
+        if (truncated != null) {
+            rowHover.truncated = truncated;
         }
-        if (maxDrop > 0) {
-            int trackX = box.x() + box.w() - 3;
-            int trackH = box.h() - 4;
-            Ef.fill(ctx, trackX, box.y() + 2, 2, trackH, Ef.mix(p.panel(), p.ink(), 0.12F));
-            int thumbH = Math.max(8, trackH * visible / labels.size());
-            int thumbY = box.y() + 2 + (int) Math.round((trackH - thumbH) * (scrollPx / (double) Math.max(1, maxDrop)));
-            Ef.fill(ctx, trackX, thumbY, 2, thumbH, p.ink2());
-        }
-
-        if (mouseX >= box.x() && mouseX <= box.x() + box.w() && mouseY >= box.y() && mouseY <= box.y() + box.h()) {
+        if (box.contains(mouseX, mouseY)) {
             hovered = null;
         }
     }
@@ -1908,18 +1239,7 @@ public class ConfigPage extends GenericScreen {
 
     /** 悬停说明：按钮说明优先，其次显示完整路径与恢复默认提示。 */
     private void paintTip(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
-        boolean hkHover = hotkeyRunHover;
-        StringFormat fmtHover = formatArgumentHover;
-        boolean itemHover = itemTemplateHover;
-        String rxHover = regexPreviewHover;
-        StringFormat edHover = editorHover;
-        hotkeyRunHover = false;
-        formatArgumentHover = null;
-        itemTemplateHover = false;
-        regexPreviewHover = null;
-        editorHover = null;
-        if (EndfieldWidgets.paintCommonControlTooltip(
-                ctx, p, hkHover, fmtHover, itemHover, rxHover, edHover, mouseX, mouseY, this.width, this.height)) {
+        if (rowHover.paintTooltip(ctx, p, mouseX, mouseY, this.width, this.height)) {
             return;
         }
         if (hovered == null) {
@@ -1958,7 +1278,7 @@ public class ConfigPage extends GenericScreen {
                         || val instanceof WrapRGBA
                         || (val instanceof OptionalPrimitive<?> opt && opt.getValue() instanceof TextColor)
                 ? "color:"
-                : (textEditable(ref) ? "text:" : "num:");
+                : (EndfieldConfigRows.isTextEditable(ref) ? "text:" : "num:");
         return kind + path;
     }
 
@@ -2034,14 +1354,14 @@ public class ConfigPage extends GenericScreen {
 
         if (dropdownKey != null) {
             boolean picked = clickDropdown(mx, my, button);
-            dropdownKey = null;
-            dropdownPart = -1;
-            dropScroll.reset();
+            closeDropdown();
             if (picked) {
                 return true;
             }
-            // 面板外的一击只关面板，不穿透到下面的控件；命令栏是例外，照旧切页
-            return my >= winY && my < winY + barH && clickTabBar(mx, my);
+            if (my >= winY && my < winY + barH) {
+                clickTabBar(mx, my, button);
+            }
+            return true;
         }
         if (palettePanel.target() instanceof Item target && target.ref() != null) {
             if (palettePanel.click(winX, winY, winW, winH, ROW_H, ValueCodec.colorOf(target.ref().getValue()),
@@ -2049,10 +1369,13 @@ public class ConfigPage extends GenericScreen {
                 return true;
             }
             palettePanel.close();
-            return my >= winY && my < winY + barH && clickTabBar(mx, my);
+            if (my >= winY && my < winY + barH) {
+                clickTabBar(mx, my, button);
+            }
+            return true;
         }
         if (my >= winY && my < winY + barH) {
-            return clickTabBar(mx, my);
+            return clickTabBar(mx, my, button);
         }
         // 搜索框那一行留给原版输入框，否则点不进焦点
         if (my >= searchTop() && my < bodyTop()) {
@@ -2076,7 +1399,7 @@ public class ConfigPage extends GenericScreen {
             if (line.item() == null || !dropdownKeyMatches(line.item(), key)) {
                 continue;
             }
-            if (line.y() + ROW_H < bodyTop() || line.y() > bodyBottom()) {
+            if (line.y() + line.height() < listTop() || line.y() > bodyBottom()) {
                 return null;
             }
             return line;
@@ -2108,11 +1431,7 @@ public class ConfigPage extends GenericScreen {
         return recordPartOf(item.ref(), key) >= 0;
     }
 
-    /** 下拉里的一击：落在候选行上才写回，面板空白处只收面板。 */
     private boolean clickDropdown(int mx, int my, int button) {
-        if (button != 0) {
-            return false;
-        }
         Line line = lineOfKey(dropdownKey);
         if (line == null) {
             return false;
@@ -2122,18 +1441,8 @@ public class ConfigPage extends GenericScreen {
         if (labels.isEmpty()) {
             return false;
         }
-        int visible = Math.min(labels.size(), DROP_MAX_ROWS);
-        Rect box = dropdownRect(line, labels.size());
-        if (mx < box.x() || mx > box.x() + box.w()) {
-            return false;
-        }
-        int top = box.y() + 2;
-        int viewH = visible * DROP_ROW_H;
-        if (my < top || my >= top + viewH) {
-            return false;
-        }
-        int index = (my - top + dropScroll.intValue()) / DROP_ROW_H;
-        if (index < 0 || index >= labels.size()) {
+        int index = dropdownView.hitIndex(dropdownRect(line, labels.size()), mx, my, button);
+        if (index < 0) {
             return false;
         }
         selectOption(line.item(), index, part);
@@ -2141,7 +1450,10 @@ public class ConfigPage extends GenericScreen {
     }
 
     /** 分类条：点当前项什么都不做，点别的项当场换页，点右侧切深浅。 */
-    private boolean clickTabBar(int mx, int my) {
+    private boolean clickTabBar(int mx, int my, int button) {
+        if (button != 0) {
+            return false;
+        }
         String hit = tabBar.click(winX, winY, winW, "Config", light(), mx, my);
         if (EndfieldTabBar.THEME.equals(hit)) {
             if (settings != null) {
@@ -2202,218 +1514,81 @@ public class ConfigPage extends GenericScreen {
         return false;
     }
 
-    /**
-     * 点开一格的输入框：这里只登记目标与几何，原版控件要等 tick 才建。
-     *
-     * <p>数值逐字写回（解析不了的半截输入由 {@link #commitNumber} 忽略）；文本等 Enter 或点到别处
-     * 才交一次——每敲一个字就写一次配置，宿主的更新监听会被打成筛子。
-     */
     private void openEditor(Item item, int rowY) {
         Ref<?> ref = item.ref();
-        Rect slot = valueSlot(item, rowY);
+        EndfieldConfigRows.Rect slot = valueSlot(item, rowY);
         boolean color = ref.getValue() instanceof WrapColor;
-        boolean text = textEditable(ref);
-        String seed;
-        if (color) {
-            seed = ValueCodec.hexOf(ValueCodec.colorOf(ref.getValue()));
-        } else if (text) {
-            seed = editableTextOf(ref);
-        } else {
-            seed = valueText(ref);
-        }
+        boolean text = EndfieldConfigRows.isTextEditable(ref);
+        String seed = color
+                ? ValueCodec.hexOf(ValueCodec.colorOf(ref.getValue()))
+                : (text ? ValueCodec.editableTextOf(ref.getValue()) : valueText(ref));
         editor.open(this, editorKey(item), slot.x(), slot.y(), slot.w(), seed, !text, text ? 1024 : 24, value -> {
             if (color) {
-                commitColor(ref, value);
+                EndfieldConfigRows.commitColor(ref, value);
             } else if (text) {
-                commitText(ref, value);
+                ValueCodec.commitText(ref, value);
             } else {
                 commitNumber(ref, value);
             }
         });
     }
 
-    /**
-     * 打开宿主的注册表选择屏。
-     *
-     * <p>回调里重建一份 {@code EntrySet} 再写回：宿主按 {@code (registry, set)} 判等，
-     * 原地改那个 {@code set} 不会触发更新监听。
-     */
     @SuppressWarnings({"rawtypes", "unchecked"})
     private void openEntrySet(Ref<?> ref, EntrySet<?> set) {
         HostEditors.openEntrySet(
                 set, next -> ((Ref) ref).setValue(next), NewClickGui.popupFactory(settings), "名单选择屏打开失败");
     }
 
-    /**
-     * 打开宿主的列表 / 键值 / 有界表编辑屏。
-     *
-     * <p>具体类型包装与实时写回适配器统一收口在 {@link HostEditors}。
-     */
-    private void openCountEditor(Ref<?> ref, String path) {
-        Object raw = ref.getValue();
-        if (raw instanceof PrimitiveMap<?, ?>
-                || raw instanceof PrimitivePairList<?, ?>
-                || raw instanceof EnumPrimitiveList<?, ?>
-                || raw instanceof BoundedPrimitiveMap<?, ?>) {
-            HostEditors.openValueWidgetScreen(ref, path, NewClickGui.popupFactory(settings), "列表或映射编辑器打开失败");
-            return;
-        }
-        HostEditors.openListEditor(ref, path, NewClickGui.popupFactory(settings));
-    }
-
-    /** 物品模板与注册表条目的就地编辑：非即时模式，Enter 或点到别处才交一次。 */
     private void openTextValueEditor(Item item, int rowY) {
         Ref<?> ref = item.ref();
-        Rect slot = valueSlot(item, rowY);
-        editor.open(this, editorKey(item), slot.x(), slot.y(), slot.w(), textValueRowOf(ref), false,
-                text -> commitTextValue(ref, text));
+        EndfieldConfigRows.Rect slot = valueSlot(item, rowY);
+        editor.open(this, editorKey(item), slot.x(), slot.y(), slot.w(), ValueCodec.editableTextOf(ref.getValue()), false,
+                text -> ValueCodec.commitText(ref, text));
     }
 
-    /**
-     * 值框写回：物品模板只换类型（数据组件原样保留），注册表条目按「注册表|条目」解析。
-     *
-     * <p>解析不出来就不落配置：打到一半的 id 不该把这一项变成空气。
-     */
-    private static void commitTextValue(Ref<?> ref, String text) {
-        ValueCodec.commitText(ref, text);
-    }
-
-    /** 位置行的一击：行尾切 type，两行数值槽各管一格。 */
-    @SuppressWarnings({"rawtypes", "unchecked"})
     private boolean applyWidgetPos(Ref<?> ref, WidgetPos pos, int rowY, int mx, int my, int button) {
         if (button != 0) {
             return false;
         }
         int right = itemsRight();
-        String mode = pos.getType() == 0 ? "百分比" : "绝对";
-        int modeW = Ef.textWidth(mode) + 10;
-        if (mx >= right - modeW && mx <= right && my >= rowY + 3 && my < rowY + 15) {
-            ((Ref) ref).setValue(pos.withType((pos.getType() + 1) % 2));
+        if (EndfieldConfigRows.hitWidgetPosMode(ref, pos, right, rowY, mx, my)) {
             return true;
         }
+        int modeW = EndfieldConfigRows.widgetPosModeWidth(pos);
         int index = Math.max(0, Math.min(1, (my - rowY) / ROW_H));
         Vec2 pair = pos.getType() == 0 ? pos.toPercentage() : pos.toLength();
         double current = index == 0 ? pair.x() : pair.y();
-        String text = formatNumber(current);
+        String text = ValueCodec.formatNumber(current);
         int width = Math.max(VALUE_W, Ef.textWidth(text) + 12);
         int slotX = right - modeW - 6 - width;
         int slotY = rowY + index * ROW_H + FieldEditor.FIELD_TOP;
-        if (mx >= slotX && mx < slotX + width && my >= slotY && my < slotY + FieldEditor.FIELD_H) {
-            openWidgetPosEditor(ref, pos, index, slotX, slotY, width, current);
+        if (EndfieldConfigRows.inRect(slotX, slotY, width, FieldEditor.FIELD_H, mx, my)) {
+            editor.open(this, widgetPosKey(ref, index), slotX, slotY, width, text, true, value -> {
+                Double next = ValueCodec.tryParseNumber(value);
+                if (next != null) {
+                    EndfieldConfigRows.writeWidgetPos(ref, pos, index, next);
+                }
+            });
             return true;
         }
         return false;
     }
 
-    /** 位置配置里某一格的数值编辑：几何与绘制共用同一份。 */
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private void openWidgetPosEditor(
-            Ref<?> ref, WidgetPos pos, int part, int x, int y, int w, double current) {
-        editor.open(this, widgetPosKey(ref, part), x, y, w, formatNumber(current), true, value -> {
-            try {
-                double next = Double.parseDouble(value.trim().replace(',', '.'));
-                if (!Double.isFinite(next)) {
-                    return;
-                }
-                Vec2 pair = pos.getType() == 0 ? pos.toPercentage() : pos.toLength();
-                Vec2 updated = part == 0 ? new Vec2(next, pair.y()) : new Vec2(pair.x(), next);
-                ((Ref) ref).setValue(pos.getType() == 0 ? pos.withPercentage(updated) : pos.withLength(updated));
-            } catch (NumberFormatException ignored) {
-                // 半截输入不是错误，继续等下一个字
-            }
-        });
-    }
-
-    /** 带标签向量的一击：每格一个数值槽，点开就地编辑。 */
-    private boolean applyLabelVec(
-            Ref<?> ref, int rowY, int mx, int my, int button, int count, double x, double y2, double z) {
-        if (button != 0) {
-            return false;
-        }
-        int right = itemsRight();
-        double[] values = {x, y2, z};
-        int index = Math.max(0, Math.min(count - 1, (my - rowY) / ROW_H));
-        String text = formatNumber(values[index]);
-        int width = Math.max(VALUE_W, Ef.textWidth(text) + 12);
-        int slotX = right - width;
-        int slotY = rowY + index * ROW_H + FieldEditor.FIELD_TOP;
-        if (mx >= slotX && mx < slotX + width && my >= slotY && my < slotY + FieldEditor.FIELD_H) {
-            openLabelVecEditor(ref, index, slotX, slotY, width, values[index]);
-            return true;
-        }
-        return false;
-    }
-
-    /** 带标签向量里某一格的数值编辑：几何与绘制共用同一份。 */
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private void openLabelVecEditor(Ref<?> ref, int part, int x, int y, int w, double current) {
-        editor.open(this, labelVecKey(ref, part), x, y, w, formatNumber(current), true, value -> {
-            try {
-                double next = Double.parseDouble(value.trim().replace(',', '.'));
-                if (!Double.isFinite(next)) {
-                    return;
-                }
-                Object raw = ref.getValue();
-                if (raw instanceof LabelVec2 label2) {
-                    Vec2 data = part == 0
-                            ? new Vec2(next, label2.data().y())
-                            : new Vec2(label2.data().x(), next);
-                    ((Ref) ref).setValue(label2.withData(data));
-                } else if (raw instanceof LabelVec3 label3) {
-                    Vec3 data = switch (part) {
-                        case 0 -> new Vec3(next, label3.data().y(), label3.data().z());
-                        case 1 -> new Vec3(label3.data().x(), next, label3.data().z());
-                        default -> new Vec3(label3.data().x(), label3.data().y(), next);
-                    };
-                    ((Ref) ref).setValue(label3.withData(data));
-                }
-            } catch (NumberFormatException ignored) {
-                // 半截输入不是错误，继续等下一个字
-            }
-        });
-    }
-
-    /** 打开实体类型集合编辑屏。 */
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private void openEntityTypeSet(Ref<?> ref, EntityTypeEntrySet set) {
-        HostEditors.openEntityTypeSet(set, next -> ((Ref) ref).setValue(next), NewClickGui.popupFactory(settings));
-    }
-
-    /** 打开 GUI 设置的详细页：本界面自己的屏，不是宿主那一套。 */
-    @SuppressWarnings("unchecked")
-    private void openGuiSetting(Ref<?> ref) {
-        try {
-            WrapperConfigRef<GuiSetting> target =
-                    new WrapperConfigRef<>((Ref<GuiSetting>) ref, null, new String[] {"gui-setting"});
-            HostScreens.open(new GuiSettingPage(target, settings));
-        } catch (Throwable e) {
-            Debug.info("[SFH+] GUI 设置页打开失败: " + e);
-        }
-    }
-
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private static void setRefUnchecked(Ref<?> ref, Object value) {
-        ((Ref) ref).setValue(value);
-    }
-
-    /** 记录里某一格的数值编辑：几何与绘制共用同一份。 */
-    @SuppressWarnings({"rawtypes", "unchecked"})
     private void openRecordEditor(Ref<?> ref, int part, int rowY, double current) {
         editor.open(this, recordKey(ref, part), itemsRight() - VALUE_W,
-                rowY + part * ROW_H + FieldEditor.FIELD_TOP, VALUE_W, formatNumber(current), true, value -> {
+                rowY + part * ROW_H + FieldEditor.FIELD_TOP, VALUE_W, ValueCodec.formatNumber(current), true, value -> {
                     Double next = ValueCodec.tryParseNumber(value);
                     if (next != null) {
-                        ((Ref) ref).setValue(withNumericPart(ref.getValue(), part, next));
+                        EndfieldConfigRows.setRefUnchecked(ref, RecordFieldOps.withNumericPart(ref.getValue(), part, next));
                     }
                 });
     }
 
-    /** 可选记录里某一格的数值编辑：几何与绘制共用同一份。 */
     private void openOptionalRecordEditor(Ref<?> ref, int subIndex, int rowY, double current) {
         int partIdx = OPTIONAL_RECORD_BASE + subIndex;
         int partY = rowY + (subIndex + 1) * ROW_H;
         editor.open(this, recordKey(ref, partIdx), itemsRight() - VALUE_W,
-                partY + FieldEditor.FIELD_TOP, VALUE_W, formatNumber(current), true, value -> {
+                partY + FieldEditor.FIELD_TOP, VALUE_W, ValueCodec.formatNumber(current), true, value -> {
                     Double next = ValueCodec.tryParseNumber(value);
                     if (next != null) {
                         RecordFieldOps.writeOptionalRecordNumber(ref, subIndex, next);
@@ -2421,35 +1596,28 @@ public class ConfigPage extends GenericScreen {
                 });
     }
 
-    /** 可选值内层的数值编辑：几何由调用方算好，与绘制共用同一份。 */
     private void openOptionalEditor(Ref<?> ref, int rowY, int x, int w, double current) {
         editor.open(this, editorKey(ref, optionalKey(ref)), x, rowY + FieldEditor.FIELD_TOP, w,
-                formatNumber(current), true, value -> {
+                ValueCodec.formatNumber(current), true, value -> {
                     Double next = ValueCodec.tryParseNumber(value);
                     if (next != null) {
-                        writeOptionalNumber(ref, next);
+                        RecordFieldOps.writeOptionalNumber(ref, next);
                     }
                 });
     }
 
-    /** RGB / RGBA / 可选颜色共用的色块与十六进制点击命中。 */
     private boolean hitColorBox(Item item, int anchorRight, int mx, int my, int button, int rowY) {
-        if (button != 0 || my < rowY + FieldEditor.FIELD_TOP || my >= rowY + FieldEditor.FIELD_TOP + FieldEditor.FIELD_H) {
-            return false;
-        }
         Ref<?> ref = item.ref();
-        EndfieldWidgets.ColorGeometry box = EndfieldWidgets.colorGeometry(anchorRight);
-        if (mx >= box.chipX() && mx < box.chipX() + box.swatchHitW()) {
-            palettePanel.open(item, box.swatchX(), box.swatchW(), rowY);
-            return true;
-        }
-        if (mx >= box.hexFieldX() && mx < box.hexFieldX() + box.hexFieldW()) {
-            palettePanel.close();
-            editor.open(this, editorKey(item), box.hexFieldX(), rowY + FieldEditor.FIELD_TOP, box.hexFieldW(),
-                    ValueCodec.hexOf(ValueCodec.colorOf(ref.getValue())), true, 16, text -> commitColor(ref, text));
-            return true;
-        }
-        return false;
+        return EndfieldConfigRows.hitColorBox(
+                anchorRight, rowY, mx, my, button,
+                (swatchX, swatchW) -> palettePanel.open(item, swatchX, swatchW, rowY),
+                () -> {
+                    palettePanel.close();
+                    EndfieldWidgets.ColorGeometry box = EndfieldWidgets.colorGeometry(anchorRight);
+                    editor.open(this, editorKey(item), box.hexFieldX(), rowY + FieldEditor.FIELD_TOP,
+                            box.hexFieldW(), ValueCodec.hexOf(ValueCodec.colorOf(ref.getValue())), true, 16,
+                            text -> EndfieldConfigRows.commitColor(ref, text));
+                });
     }
 
     private boolean hitRgba(Item item, WrapRGBA rgba, int right, int mx, int my, int button, int rowY) {
@@ -2461,10 +1629,17 @@ public class ConfigPage extends GenericScreen {
             palettePanel.close();
             editor.open(this, alphaKey(item.ref()), geo.alphaFieldX(), rowY + FieldEditor.FIELD_TOP,
                     geo.alphaFieldW(), Integer.toString(rgba.alpha()), true, 8,
-                    text -> commitAlpha(item.ref(), text));
+                    text -> EndfieldConfigRows.commitAlpha(item.ref(), text));
             return true;
         }
         return hitColorBox(item, geo.alphaFieldX() - 4, mx, my, button, rowY);
+    }
+
+    private boolean beginTextEdit(Item item, EndfieldConfigRows.Rect field, String seed) {
+        Ref<?> ref = item.ref();
+        editor.open(this, editorKey(item), field.x(), field.y(), field.w(), seed, false, 1024,
+                text -> ValueCodec.commitText(ref, text));
+        return true;
     }
 
     private boolean apply(Item item, int rowY, int mx, int my, int button) {
@@ -2479,28 +1654,27 @@ public class ConfigPage extends GenericScreen {
             }
             return false;
         }
+        Object raw = ref.getValue();
         int right = itemsRight();
         if (ref instanceof FlagRef flag) {
-            int sx = right - 20;
-            if (mx >= sx - 2 && mx <= sx + 22) {
+            if (EndfieldConfigRows.hitSwitch(right, mx)) {
                 flag.toggle();
                 return true;
             }
             return false;
         }
-        if (isNumeric(ref)) {
+        if (ValueCodec.isNumericRef(ref)) {
             boolean band = my >= rowY + 2 && my < rowY + 2 + BTN;
             int minusX = right - BTN * 2 - 4;
             int plusX = right - BTN;
             if (band && mx >= minusX && mx < minusX + BTN) {
-                nudge(ref, -stepOf(ref));
+                nudge(ref, -ValueCodec.stepOf(ref));
                 return true;
             }
             if (band && mx >= plusX && mx < plusX + BTN) {
-                nudge(ref, stepOf(ref));
+                nudge(ref, ValueCodec.stepOf(ref));
                 return true;
             }
-            // 两个键之外还有值槽：槽右沿正好让到减号左边，点谁是谁
             if (inValueSlot(item, rowY, mx, my)) {
                 openEditor(item, rowY);
                 return true;
@@ -2511,150 +1685,77 @@ public class ConfigPage extends GenericScreen {
             int chipX = right - enumWidth(ref);
             if (mx >= chipX && mx <= right && my >= rowY + 3 && my < rowY + 15) {
                 dropdownKey = enumKey(item);
+                dropdownView.reset();
                 return true;
             }
             return false;
         }
-        if (textValueRow(ref)) {
+        if (EndfieldConfigRows.isHolderValue(ref)) {
             if (button == 0 && inValueSlot(item, rowY, mx, my)) {
                 openTextValueEditor(item, rowY);
                 return true;
             }
             return false;
         }
-        if (countRow(ref)) {
-            String label = countOf(ref) + " 项   ▾";
-            int width = Ef.textWidth(label) + 10;
-            if (button == 0 && mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
-                openCountEditor(ref, itemPath(ref));
+        if (EndfieldConfigRows.isCountChipValue(ref)) {
+            if (EndfieldConfigRows.hitCountChip(
+                    right, rowY, EndfieldConfigRows.countChipValueOf(ref), mx, my, button)) {
+                EndfieldConfigRows.openHostCollectionEditor(ref, itemPath(ref), settings);
                 return true;
             }
             return false;
         }
-        if (booleanParts(ref.getValue()) != null) {
-            // 开关只吃行尾那一段：与单值开关同一块命中区，留白里的点击不算
-            if (button != 0 || mx < right - 24 || mx > right) {
-                return false;
-            }
-            boolean[] bools = booleanParts(ref.getValue());
-            int index = Math.max(0, Math.min(bools.length - 1, (my - rowY) / ROW_H));
-            setRefUnchecked(ref, withPart(ref.getValue(), index, !bools[index]));
-            return true;
+        if (RecordFieldOps.booleanParts(raw) != null) {
+            return EndfieldConfigRows.hitBooleanParts(ref, raw, right, rowY, mx, my, button);
         }
-        if (ref.getValue() instanceof WidgetPos pos) {
+        if (raw instanceof WidgetPos pos) {
             return applyWidgetPos(ref, pos, rowY, mx, my, button);
         }
-        if (ref.getValue() instanceof GuiSetting) {
-            if (button != 0) {
-                return false;
-            }
-            int width = Ef.textWidth(GUI_SETTING_CHIP) + 10;
-            if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
-                openGuiSetting(ref);
+        if (raw instanceof GuiSetting) {
+            if (EndfieldConfigRows.hitGuiSettingChip(right, rowY, GUI_SETTING_CHIP, mx, my, button)) {
+                EndfieldConfigRows.openGuiSetting(ref, settings);
                 return true;
             }
             return false;
         }
-        if (ref.getValue() instanceof StringEnum choice) {
-            if (button != 0) {
-                return false;
-            }
-            String text = choice.value() + " ▾";
-            int width = Ef.textWidth(text) + 10;
-            if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
+        if (raw instanceof StringEnum choice) {
+            int width = Ef.textWidth(choice.value() + "   ▾") + 10;
+            if (button == 0 && mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
                 dropdownKey = enumKeyOf(ref);
+                dropdownView.reset();
                 return true;
             }
             return false;
         }
-        if (ref.getValue() instanceof EntityTypeEntrySet set) {
-            if (button != 0) {
-                return false;
-            }
-            String label = set.set().size() + " 项   ▾";
-            int width = Ef.textWidth(label) + 10;
-            if (mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
-                openEntityTypeSet(ref, set);
+        if (raw instanceof EntityTypeEntrySet set) {
+            if (EndfieldConfigRows.hitCountChip(right, rowY, set.set().size(), mx, my, button)) {
+                EndfieldConfigRows.openEntityTypeSet(ref, set, settings);
                 return true;
             }
             return false;
         }
-        if (ref.getValue() instanceof ItemStackTemplate template) {
-            if (button != 0) {
-                return false;
-            }
-            int btnX = right - BTN;
-            if (mx >= btnX && mx < btnX + BTN && my >= rowY + 2 && my < rowY + 2 + BTN) {
-                HostEditors.openItemStackEditor(template.itemStack(), edited -> {
-                    template.setItemStack(edited);
-                    setRefUnchecked(ref, template);
-                });
-                return true;
-            }
-            Rect slot = trailingBtnSlot(right, rowY, 1);
-            if (inRect(slot, mx, my)) {
-                editor.open(this, editorKey(item), slot.x(), slot.y(), slot.w(),
-                        template.itemId().toString(), false, 1024, text -> commitTextValue(ref, text));
-                return true;
-            }
-            return false;
+        if (raw instanceof ItemStackTemplate template) {
+            return EndfieldConfigRows.hitItemTemplate(
+                    itemsX(), right, readOnlyWidth(), 48, rowY, ref, template, mx, my, button,
+                    slot -> beginTextEdit(item, slot, template.itemId().toString()));
         }
-        if (ref.getValue() instanceof RegistryRegex<?> || ref.getValue() instanceof WeakRegistryRegex<?>) {
-            if (button != 0) {
-                return false;
-            }
-            int btnX = right - BTN;
-            if (mx >= btnX && mx < btnX + BTN && my >= rowY + 2 && my < rowY + 2 + BTN) {
-                HostEditors.openRegistryRegexPreview(ref, item.path(), NewClickGui.popupFactory(settings));
-                return true;
-            }
-            Rect slot = trailingBtnSlot(right, rowY, 1);
-            if (inRect(slot, mx, my)) {
-                editor.open(this, editorKey(item), slot.x(), slot.y(), slot.w(),
-                        editableTextOf(ref), false, 1024, text -> commitTextValue(ref, text));
-                return true;
-            }
-            return false;
+        if (raw instanceof RegistryRegex<?> || raw instanceof WeakRegistryRegex<?>) {
+            return EndfieldConfigRows.hitRegistryRegex(
+                    itemsX(), right, readOnlyWidth(), 48, rowY, ref, item.path(), settings, mx, my, button,
+                    slot -> beginTextEdit(item, slot, ValueCodec.editableTextOf(raw)));
         }
-        if (ref.getValue() instanceof StringFormat format) {
-            if (button != 0) {
-                return false;
-            }
-            int cursor = right;
-            int editX = -1;
-            int argX = -1;
-            if (format.colorString()) {
-                editX = cursor - BTN;
-                cursor = editX - 2;
-            }
-            if (!format.formattingArgument().isEmpty()) {
-                argX = cursor - BTN;
-            }
-            if (argX >= 0 && mx >= argX && mx < argX + BTN && my >= rowY + 2 && my < rowY + 2 + BTN) {
-                return true;
-            }
-            if (editX >= 0 && mx >= editX && mx < editX + BTN && my >= rowY + 2 && my < rowY + 2 + BTN) {
-                HostEditors.openFormattingWiki();
-                return true;
-            }
-            int tailCount = (editX >= 0 ? 1 : 0) + (argX >= 0 ? 1 : 0);
-            Rect slot = trailingBtnSlot(right, rowY, tailCount);
-            if (inRect(slot, mx, my)) {
-                editor.open(this, editorKey(item), slot.x(), slot.y(), slot.w(),
-                        format.formatString(), false, 1024, text -> commitText(ref, text));
-                return true;
-            }
-            return false;
+        if (raw instanceof StringFormat format) {
+            EndfieldConfigRows.StringFormatGeometry geo = EndfieldConfigRows.stringFormatGeometry(
+                    itemsX(), right, readOnlyWidth(), rowY, format, true);
+            return EndfieldConfigRows.hitStringFormat(
+                    geo, mx, my, button, slot -> beginTextEdit(item, slot, format.formatString()));
         }
         if (ref instanceof StringRef && !StringChoicesRegistry.ofPath(item.path()).isEmpty()) {
-            if (button != 0) {
-                return false;
-            }
-            Rect slot = valueSlot(item, rowY);
-            if (inRect(slot, mx, my)) {
-                if (mx >= slot.x() + slot.w() - ARROW_W) {
+            EndfieldConfigRows.Rect slot = valueSlot(item, rowY);
+            if (button == 0 && slot.contains(mx, my)) {
+                if (EndfieldConfigRows.hitStringChoicesArrow(slot, mx)) {
                     dropdownKey = choicesKey(item);
-                    dropScroll.reset();
+                    dropdownView.reset();
                 } else {
                     openEditor(item, rowY);
                 }
@@ -2662,16 +1763,30 @@ public class ConfigPage extends GenericScreen {
             }
             return false;
         }
-        if (ref.getValue() instanceof LabelVec2 label2) {
-            return applyLabelVec(ref, rowY, mx, my, button, 2,
-                    label2.data().x(), label2.data().y(), 0);
+        if (raw instanceof LabelVec2 label2) {
+            return EndfieldConfigRows.hitLabelVec(
+                    right, rowY, VALUE_W, 2, label2.data().x(), label2.data().y(), 0, mx, my, button,
+                    (idx, slot, cur, text) -> editor.open(
+                            this, labelVecKey(ref, idx), slot.x(), slot.y(), slot.w(), text, true, value -> {
+                                Double next = ValueCodec.tryParseNumber(value);
+                                if (next != null) {
+                                    EndfieldConfigRows.writeLabelVec(ref, idx, next);
+                                }
+                            }));
         }
-        if (ref.getValue() instanceof LabelVec3 label3) {
-            return applyLabelVec(ref, rowY, mx, my, button, 3,
-                    label3.data().x(), label3.data().y(), label3.data().z());
+        if (raw instanceof LabelVec3 label3) {
+            return EndfieldConfigRows.hitLabelVec(
+                    right, rowY, VALUE_W, 3, label3.data().x(), label3.data().y(), label3.data().z(), mx, my, button,
+                    (idx, slot, cur, text) -> editor.open(
+                            this, labelVecKey(ref, idx), slot.x(), slot.y(), slot.w(), text, true, value -> {
+                                Double next = ValueCodec.tryParseNumber(value);
+                                if (next != null) {
+                                    EndfieldConfigRows.writeLabelVec(ref, idx, next);
+                                }
+                            }));
         }
-        if (recordParts(ref.getValue()) != null) {
-            Object[] parts = recordParts(ref.getValue());
+        Object[] parts = RecordFieldOps.recordParts(raw);
+        if (parts != null) {
             int index = Math.max(0, Math.min(parts.length - 1, (my - rowY) / ROW_H));
             Object part = parts[index];
             if (part instanceof Number number) {
@@ -2685,133 +1800,77 @@ public class ConfigPage extends GenericScreen {
             if (part instanceof ConfigEnum && button == 0) {
                 dropdownKey = recordKey(ref, index);
                 dropdownPart = index;
+                dropdownView.reset();
                 return true;
             }
             return false;
         }
-        if (ref.getValue() instanceof EntrySet<?> set) {
-            String label = set.set().size() + " 项   ▾";
-            int width = Ef.textWidth(label) + 10;
-            if (button == 0 && mx >= right - width && mx <= right && my >= rowY + 3 && my < rowY + 15) {
+        if (raw instanceof EntrySet<?> set) {
+            if (EndfieldConfigRows.hitCountChip(right, rowY, set.set().size(), mx, my, button)) {
                 openEntrySet(ref, set);
                 return true;
             }
             return false;
         }
-        if (optionalRow(ref)) {
-            OptionalPrimitive<?> optional = (OptionalPrimitive<?>) ref.getValue();
-            Object inner = optionalInner(ref);
-            if (my < rowY + ROW_H) {
-                // 行尾开关：只切「这一项是否生效」，不碰内层值
-                if (mx >= right - 22 && mx <= right + 2) {
-                    setOptionalPresent(ref, !optional.isPresent());
-                    return true;
-                }
-                if (inner == null) {
-                    return false;
-                }
-                int innerRight = right - 28;
-                if (inner instanceof ConfigEnum) {
-                    String text = enumLabel((ConfigEnum) inner) + " ▾";
-                    int width = Ef.textWidth(text) + 10;
-                    if (mx >= innerRight - width && mx <= innerRight && my >= rowY + 3 && my < rowY + 15) {
-                        dropdownKey = optionalKey(ref);
-                        dropScroll.reset();
+        if (raw instanceof OptionalPrimitive<?> optional) {
+            return EndfieldConfigRows.hitOptional(
+                    ref, optional, right, rowY, optionalTextW(), mx, my, button,
+                    innerRight -> hitColorBox(item, innerRight, mx, my, button, rowY),
+                    (slot, seed) -> editor.open(this, editorKey(item), slot.x(), slot.y(), slot.w(), seed, false, 1024,
+                            draft -> RecordFieldOps.writeOptionalString(ref, draft.trim())),
+                    (py, r, partIdx, val, x, y, btn) -> {
+                        if (btn != 0) {
+                            return false;
+                        }
+                        if (partIdx == EndfieldConfigRows.OPTIONAL_PART) {
+                            String text = ValueCodec.formatNumber(val);
+                            int width = Math.max(VALUE_W, Ef.textWidth(text) + 12);
+                            if (x >= r - width && x < r && y >= py + 3 && y < py + 15) {
+                                openOptionalEditor(ref, py, r - width, width, val);
+                                return true;
+                            }
+                            return false;
+                        }
+                        if (x >= r - VALUE_W && x <= r && y >= py + 3 && y < py + 15) {
+                            openOptionalRecordEditor(ref, partIdx - OPTIONAL_RECORD_BASE, rowY, val);
+                            return true;
+                        }
+                        return false;
+                    },
+                    (py, r, partIdx, enumVal, x, y, btn) -> {
+                        if (partIdx == EndfieldConfigRows.OPTIONAL_PART) {
+                            String text = ValueCodec.enumLabel(enumVal) + "   ▾";
+                            int width = Ef.textWidth(text) + 10;
+                            if (x >= r - width && x <= r && y >= py + 3 && y < py + 15) {
+                                dropdownKey = optionalKey(ref);
+                                dropdownView.reset();
+                                return true;
+                            }
+                            return false;
+                        }
+                        dropdownKey = recordKey(ref, partIdx);
+                        dropdownPart = partIdx;
+                        dropdownView.reset();
                         return true;
-                    }
-                    return false;
-                }
-                if (inner instanceof Number number) {
-                    String text = formatNumber(number.doubleValue());
-                    int width = Math.max(VALUE_W, Ef.textWidth(text) + 12);
-                    if (mx >= innerRight - width && mx < innerRight && my >= rowY + 3 && my < rowY + 15) {
-                        openOptionalEditor(ref, rowY, innerRight - width, width, number.doubleValue());
-                        return true;
-                    }
-                    return false;
-                }
-                if (inner instanceof Boolean flag) {
-                    if (button == 0 && mx >= innerRight - 24 && mx <= innerRight) {
-                        RecordFieldOps.writeOptionalBoolean(ref, !flag);
-                        return true;
-                    }
-                    return false;
-                }
-                if (inner instanceof TextColor) {
-                    return hitColorBox(item, innerRight, mx, my, button, rowY);
-                }
-                if (inner instanceof CharSequence text) {
-                    Rect slot = optionalTextSlot(innerRight, rowY);
-                    if (button == 0 && inRect(slot, mx, my)) {
-                        editor.open(this, editorKey(item), slot.x(), slot.y(), slot.w(),
-                                text.toString(), false, 1024,
-                                draft -> RecordFieldOps.writeOptionalString(ref, draft.trim()));
-                        return true;
-                    }
-                    return false;
-                }
-                return false;
-            }
-            if (inner == null) {
-                return false;
-            }
-            int subIndex = (my - rowY - ROW_H) / ROW_H;
-            Object[] optParts = recordParts(inner);
-            if (optParts != null && subIndex >= 0 && subIndex < optParts.length) {
-                int partY = rowY + (subIndex + 1) * ROW_H;
-                Object subPart = optParts[subIndex];
-                if (subPart instanceof Number number) {
-                    if (button == 0 && mx >= right - VALUE_W && mx <= right && my >= partY + 3 && my < partY + 15) {
-                        openOptionalRecordEditor(ref, subIndex, rowY, number.doubleValue());
-                        return true;
-                    }
-                    return false;
-                }
-                if (subPart instanceof ConfigEnum && button == 0) {
-                    int partIdx = OPTIONAL_RECORD_BASE + subIndex;
-                    dropdownKey = recordKey(ref, partIdx);
-                    dropdownPart = partIdx;
-                    dropScroll.reset();
-                    return true;
-                }
-                return false;
-            }
-            boolean[] optBools = booleanParts(inner);
-            if (optBools != null && subIndex >= 0 && subIndex < optBools.length) {
-                if (button == 0 && mx >= right - 24 && mx <= right) {
-                    RecordFieldOps.writeOptionalRecordPart(ref, subIndex, !optBools[subIndex]);
-                    return true;
-                }
-            }
-            return false;
+                    });
         }
         if (ref instanceof KeyBindRef bindRef) {
-            SimpleHotKey registered = EndfieldModuleConfigScreen.findRegisteredHotkey(bindRef);
-            if (registered != null
-                    && button == 0
-                    && EndfieldModuleConfigScreen.hitHotkeyRunButton(right, rowY, mx, my)) {
-                EndfieldModuleConfigScreen.runHotkeyOnce(registered);
-                return true;
-            }
-            int chipRight = registered != null
-                    ? right - EndfieldModuleConfigScreen.RUN_BTN_W - EndfieldModuleConfigScreen.RUN_BTN_GAP
-                    : right;
-            int width = Ef.textWidth(keyText(bindRef)) + 12;
-            if (mx >= chipRight - width && mx <= chipRight && my >= rowY + 3 && my < rowY + 15) {
-                if (button == 0) {
+            return switch (EndfieldConfigRows.hitKeyBind(bindRef, right, rowY, mx, my, button, true)) {
+                case RUN -> true;
+                case BIND -> {
                     keyTarget = item.uniqueKey();
+                    yield true;
                 }
-                return true;
-            }
-            return false;
+                case CLEAR, NONE -> false;
+            };
         }
-        if (ref.getValue() instanceof WrapColor) {
+        if (raw instanceof WrapColor) {
             return hitColorBox(item, right, mx, my, button, rowY);
         }
-        if (ref.getValue() instanceof WrapRGBA rgba) {
+        if (raw instanceof WrapRGBA rgba) {
             return hitRgba(item, rgba, right, mx, my, button, rowY);
         }
-        if (textEditable(ref)) {
+        if (EndfieldConfigRows.isTextEditable(ref)) {
             if (inValueSlot(item, rowY, mx, my)) {
                 openEditor(item, rowY);
                 return true;
@@ -2827,23 +1886,18 @@ public class ConfigPage extends GenericScreen {
             if (line != null) {
                 int part = dropdownPartOf(line.item().ref(), dropdownKey);
                 List<String> labels = optionLabels(line.item(), part);
-                int visible = Math.min(labels.size(), DROP_MAX_ROWS);
-                if (labels.size() > visible) {
-                    int maxDrop = (labels.size() - visible) * DROP_ROW_H;
-                    dropScroll.scrollBy(-Math.signum(amount) * DROP_ROW_H * 2.0D, maxDrop);
+                if (!labels.isEmpty() && dropdownView.wheel(dropdownRect(line, labels.size()), mouseX, mouseY, amount)) {
                     return true;
                 }
             }
+            closeDropdown();
         }
         int my = (int) mouseY;
         if (my < bodyTop() || my >= bodyBottom()) {
             return false;
         }
-        // 滚动会挪行：贴行的输入框与下拉都按旧坐标算，先收起来（文本顺手提交）
         editor.close();
-        dropdownKey = null;
-        dropdownPart = -1;
-        dropScroll.reset();
+        closeDropdown();
         palettePanel.close();
         buildLines();
         double delta = -Math.signum(amount) * 28.0D;

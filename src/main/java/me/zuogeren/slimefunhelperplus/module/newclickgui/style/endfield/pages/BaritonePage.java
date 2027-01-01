@@ -28,6 +28,9 @@ import me.zuogeren.slimefunhelperplus.module.newclickgui.core.ValueCodec;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EfCanvas;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldColorPalette;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldConfigRows;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldDropdown;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldSearchBox;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldTabBar;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldWidgets;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.FieldEditor;
@@ -76,6 +79,10 @@ public class BaritonePage extends GenericScreen {
     private String query = "";
     private String shownQuery = "";
     private List<Entry> shownCache;
+    /** 页脚启用数短时缓存：写入时立即失效，避免每帧全表读取所有 Baritone 设置。 */
+    private static final long ENABLED_COUNT_TTL_MS = 250L;
+    private int cachedEnabledCount = -1;
+    private long enabledCountAt;
     /** 原版输入框，只负责收字与画字；框体由 paintSearch 画。 */
     private EditBox searchBox;
 
@@ -102,9 +109,11 @@ public class BaritonePage extends GenericScreen {
 
     /** 打开中的枚举下拉。 */
     private Entry dropdown;
+    private final EndfieldDropdown dropdownView = new EndfieldDropdown();
     private int dropX;
     private int dropY;
     private int dropW;
+    private String truncatedHover;
 
     /** 数值槽就地手输：开着的这一行让出自己的文本，交给原版输入框画。 */
     private final FieldEditor editor = new FieldEditor();
@@ -219,20 +228,9 @@ public class BaritonePage extends GenericScreen {
             ((ValueAccessor) entry.accessor()).setValue(value);
         } catch (Throwable ignored) {
             // 写不进去就保持原值，下一帧照旧显示真实状态
+        } finally {
+            cachedEnabledCount = -1;
         }
-    }
-
-    private static boolean integral(Object value) {
-        return RecordFieldOps.isIntegral(value);
-    }
-
-    /** 滑杆的取值区间：只在当前值跑出区间时按新数量级重算，拖动过程中不会跳档。 */
-    private double[] range(Entry entry, double current, boolean whole) {
-        return ranges.resolveUnbounded(entry.name(), current, whole);
-    }
-
-    private static Object coerce(Object current, double next) {
-        return RecordFieldOps.coerceValue(current, next);
     }
 
     private static String label(Entry entry) {
@@ -275,10 +273,6 @@ public class BaritonePage extends GenericScreen {
         return "不可编辑";
     }
 
-    private static String formatNumber(double value) {
-        return ValueCodec.formatNumber(value);
-    }
-
     // ------------------------------------------------------------------ 骨架
 
     private boolean light() {
@@ -303,6 +297,9 @@ public class BaritonePage extends GenericScreen {
         // 重建控件会把屏幕上的输入框全清掉，手里那一格跟着作废
         editor.close();
         palettePanel.close();
+        dropdown = null;
+        dropdownView.reset();
+        cachedEnabledCount = -1;
     }
 
     @Override
@@ -328,17 +325,17 @@ public class BaritonePage extends GenericScreen {
 
         if (available) {
             int boxX = winX + 8;
-            int prefixW = Ef.trackedWidth("//", 1) + 4;
+            int boxY = searchTop() + 4;
             EditBox box = HostControls.editBox(
-                    boxX + 4 + prefixW,
-                    searchTop() + 6,
-                    Math.max(24, searchWidth() - 8 - prefixW),
+                    EndfieldSearchBox.editX(boxX),
+                    EndfieldSearchBox.editY(boxY, EndfieldSearchBox.DEFAULT_H),
+                    EndfieldSearchBox.editWidth(searchWidth()),
                     48,
                     "搜索 Baritone 设置");
             HostControls.setValueQuietly(box, query, text -> {
                 query = text;
                 scroll.reset();
-                dropdown = null;
+                closeDropdown();
                 palettePanel.close();
                 editor.close();
             });
@@ -455,22 +452,32 @@ public class BaritonePage extends GenericScreen {
         return Math.max(0, totalHeight - bodyHeight() + 8);
     }
 
+    private void shiftRows(int dy) {
+        if (dy == 0) {
+            return;
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = rows.get(i);
+            rows.set(i, new Row(row.index(), row.y() + dy, row.entry()));
+        }
+    }
+
     // ------------------------------------------------------------------ 绘制
 
     private void paint(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EfCanvas.Palette p = pal();
         buildRows();
         int prevScroll = scroll.intValue();
-        if (scroll.update(maxScroll(), NewClickGui.animations()) || scroll.intValue() != prevScroll) {
-            buildRows();
-        }
+        scroll.update(maxScroll(), NewClickGui.animations());
+        shiftRows(prevScroll - scroll.intValue());
         hovered = null;
+        truncatedHover = null;
 
         paintBar(ctx, p, mouseX, mouseY);
         paintSearch(ctx, p);
         paintBody(ctx, p, mouseX, mouseY);
         paintFooter(ctx, p);
-        paintFrame(ctx, p);
+        EndfieldWidgets.paintWindowFrame(ctx, p, winX, winY, winW, winH);
         paintDropdown(ctx, p, mouseX, mouseY);
         paintPalette(ctx, p, mouseX, mouseY);
         paintTooltip(ctx, p, mouseX, mouseY);
@@ -491,16 +498,7 @@ public class BaritonePage extends GenericScreen {
 
         int boxX = winX + 8;
         int boxW = searchWidth();
-        boolean focused = searchBox != null && searchBox.isFocused();
-        Ef.cutFill(ctx, boxX, y + 4, boxW, 13, p.paper(), p.cut());
-        Ef.cutOutline(ctx, boxX, y + 4, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
-        if (focused) {
-            Ef.fill(ctx, boxX + 1, y + 15, boxW - 2, 2, p.trace());
-        }
-        Ef.tracked(ctx, "//", boxX + 4, y + 6, p.ink2(), 1);
-        if (searchBox != null) {
-            searchBox.setTextColor(p.ink());
-        }
+        EndfieldSearchBox.paint(ctx, p, boxX, y + 4, boxW, EndfieldSearchBox.DEFAULT_H, p.paper(), searchBox);
 
         int avail = winX + winW - 8 - (boxX + boxW + 12);
         if (avail > 48) {
@@ -573,41 +571,30 @@ public class BaritonePage extends GenericScreen {
 
         Object value = valueOf(row.entry());
         if (value instanceof Boolean flag) {
-            paintSwitch(ctx, p, y, flag);
+            EndfieldWidgets.paintSwitch(ctx, p, y, ROW_H, controlRight(), flag);
         } else if (value instanceof Number number) {
             double current = number.doubleValue();
-            double[] bounds = range(row.entry(), current, integral(value));
-            paintSlider(ctx, p, row, mouseX, mouseY, formatNumber(current), current, bounds[0], bounds[1]);
+            double[] bounds = ranges.resolveUnbounded(row.entry().name(), current, RecordFieldOps.isIntegral(value));
+            paintSlider(ctx, p, row, mouseX, mouseY, ValueCodec.formatNumber(current), current, bounds[0], bounds[1]);
         } else if (value instanceof Enum<?> option) {
-            paintEnum(ctx, p, y, dropdown == row.entry(), option.name());
+            EndfieldConfigRows.paintEnumChip(
+                    ctx, p, y, controlRight(),
+                    Ef.ellipsis(option.name(), Math.max(60, contentWidth / 3)),
+                    dropdown == row.entry(), false, p.cut(), true);
         } else if (value instanceof WrapColor color) {
-            paintColor(ctx, p, row.entry(), y, color);
+            EndfieldWidgets.paintColorRow(
+                    ctx, p, controlRight(), y, ValueCodec.colorOf(color), editor.isOpenFor(colorKey(row.entry())), p.cut());
         } else if (value instanceof EntrySet<?> set) {
-            paintEntrySet(ctx, p, y, set);
+            EndfieldWidgets.paintCountChip(ctx, p, y, controlRight(), set.set().size() + " 项", p.cut(), false);
         } else if (value instanceof PrimitiveMap<?, ?> map) {
-            paintPrimitiveMap(ctx, p, y, map);
+            EndfieldWidgets.paintCountChip(
+                    ctx, p, y, controlRight(), map.toPrimitiveMap().size() + " 项", p.cut(), false);
         } else if (value instanceof CharSequence text) {
             paintText(ctx, p, row, text.toString(), mouseX, mouseY);
         } else {
             String shown = Ef.ellipsis(preview(value), Math.min(200, Math.max(80, contentWidth / 2)));
             Ef.text(ctx, shown, controlRight() - Ef.textWidth(shown), y + 5, p.ink2());
         }
-    }
-
-    /** 颜色：切角块里一块色块加它的十六进制值，色块开调色盘、十六进制开输入框。 */
-    private void paintColor(VDrawContext ctx, EfCanvas.Palette p, Entry entry, int y, WrapColor color) {
-        EndfieldWidgets.paintColorRow(
-                ctx, p, controlRight(), y, ValueCodec.colorOf(color), editor.isOpenFor(colorKey(entry)), p.cut());
-    }
-
-    /** 名单：一个「N 项 ▾」切角块，点开宿主的注册表选择屏。 */
-    private void paintEntrySet(VDrawContext ctx, EfCanvas.Palette p, int y, EntrySet<?> set) {
-        EndfieldWidgets.paintCountChip(ctx, p, y, controlRight(), set.set().size() + " 项", p.cut(), false);
-    }
-
-    /** 映射：一个「N 项 ▾」切角块，点开宿主的方块替换表编辑器。 */
-    private void paintPrimitiveMap(VDrawContext ctx, EfCanvas.Palette p, int y, PrimitiveMap<?, ?> map) {
-        EndfieldWidgets.paintCountChip(ctx, p, y, controlRight(), map.toPrimitiveMap().size() + " 项", p.cut(), false);
     }
 
     /** 字符串：与数值槽同一套就地编辑，静态态画一条虚线底边说明这一格能点。 */
@@ -634,15 +621,10 @@ public class BaritonePage extends GenericScreen {
         }
         int y = row.y();
         int iconX = contentRight() - 13;
-        boolean hot = mouseX >= iconX - 2 && mouseX <= iconX + 12 && mouseY >= y && mouseY < y + 12;
+        boolean hot = mouseX >= iconX - 2 && mouseX <= iconX + 12 && mouseY >= y + 3 && mouseY < y + 15;
         // 值跑出厂值的那一行，图标铺当前位置色：一眼能看出哪一行动过
         boolean modified = !Objects.equals(valueOf(row.entry()), def);
         EndfieldWidgets.paintResetButton(ctx, p, iconX - 1, y + 3, 12, modified, hot);
-    }
-
-    /** 开关块：实心墨块 = 开，虚线框 = 关，点一下切一次。 */
-    private void paintSwitch(VDrawContext ctx, EfCanvas.Palette p, int y, boolean on) {
-        EndfieldWidgets.paintSwitch(ctx, p, y, ROW_H, controlRight(), on);
     }
 
     /** 数值滑杆：细线轨道 + 2px 手柄 + 右端数值槽。 */
@@ -671,22 +653,14 @@ public class BaritonePage extends GenericScreen {
         Ef.text(ctx, text, right - Ef.textWidth(text), y + 5, p.ink());
     }
 
-    /** 枚举是一个切角小块，打开时用墨底反白。 */
-    private void paintEnum(VDrawContext ctx, EfCanvas.Palette p, int y, boolean opened, String text) {
-        String chip = Ef.ellipsis(text, Math.max(60, contentWidth / 3)) + "   ▾";
-        int width = Ef.textWidth(chip);
-        int left = controlRight() - width - 10;
-        Ef.cutFill(ctx, left, y + 3, width + 10, 11, opened ? p.ink() : p.chip(), p.cut());
-        Ef.text(ctx, chip, left + 5, y + 5, opened ? p.paper() : p.ink());
+    private void closeDropdown() {
+        dropdown = null;
+        dropdownView.reset();
     }
 
-    /** 下拉面板的上沿：放不下就翻到行上方，绘制与命中共用同一个判断。 */
-    private int dropTop(int height) {
-        int top = dropY;
-        if (top + height > winY + winH - FOOT_H) {
-            top = Math.max(bodyTop(), dropY + ROW_H - height);
-        }
-        return top;
+    private EndfieldDropdown.Bounds dropdownBounds(int optionCount) {
+        return EndfieldDropdown.layout(
+                dropX, dropY, ROW_H, dropW, optionCount, bodyTop(), winY + winH - FOOT_H);
     }
 
     private void paintDropdown(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
@@ -695,26 +669,25 @@ public class BaritonePage extends GenericScreen {
         }
         Object[] options = enumOptions(dropdown);
         if (options.length == 0) {
-            dropdown = null;
+            closeDropdown();
             return;
         }
-        int rowH = 13;
-        int height = options.length * rowH + 4;
-        int top = dropTop(height);
-        EndfieldWidgets.paintPopupSurface(ctx, p, dropX, top, dropW, height, p.cut(), EfCanvas.Corner.BR);
-
+        List<String> labels = new ArrayList<>(options.length);
         Object current = valueOf(dropdown);
+        int activeIndex = -1;
         for (int i = 0; i < options.length; i++) {
-            int oy = top + 2 + i * rowH;
-            boolean hover = mouseX >= dropX && mouseX <= dropX + dropW && mouseY >= oy && mouseY < oy + rowH;
-            boolean active = options[i] == current;
-            if (hover) {
-                Ef.fill(ctx, dropX + 1, oy, dropW - 2, rowH, Ef.mix(p.panel(), p.ink(), 0.08F));
+            labels.add(enumLabel(options[i]));
+            if (options[i] == current) {
+                activeIndex = i;
             }
-            if (active) {
-                Ef.fill(ctx, dropX + 1, oy, 2, rowH, p.trace());
-            }
-            Ef.marqueeText(ctx, enumLabel(options[i]), dropX + 8, oy + 3, dropW - 14, active ? p.ink() : p.ink2());
+        }
+        EndfieldDropdown.Bounds box = dropdownBounds(options.length);
+        String truncated = dropdownView.paint(ctx, p, box, labels, activeIndex, mouseX, mouseY);
+        if (truncated != null) {
+            truncatedHover = truncated;
+        }
+        if (box.contains(mouseX, mouseY)) {
+            hovered = null;
         }
     }
 
@@ -744,19 +717,21 @@ public class BaritonePage extends GenericScreen {
         EndfieldWidgets.paintFooterBar(ctx, p, winX, winY, winW, winH, FOOT_H, left, hint);
     }
 
-    /** 页脚统计：真的去读，不按「应该开着」估算。 */
+    /** 页脚统计：短时缓存并在写入时立即失效，避免每帧全量遍历设置表。 */
     private int enabledCount() {
+        long now = System.currentTimeMillis();
+        if (cachedEnabledCount >= 0 && now - enabledCountAt < ENABLED_COUNT_TTL_MS) {
+            return cachedEnabledCount;
+        }
         int count = 0;
         for (Entry entry : entries) {
             if (Boolean.TRUE.equals(valueOf(entry))) {
                 count++;
             }
         }
+        cachedEnabledCount = count;
+        enabledCountAt = now;
         return count;
-    }
-
-    private void paintFrame(VDrawContext ctx, EfCanvas.Palette p) {
-        EndfieldWidgets.paintWindowFrame(ctx, p, winX, winY, winW, winH);
     }
 
     private void paintPalette(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
@@ -770,6 +745,10 @@ public class BaritonePage extends GenericScreen {
     }
 
     private void paintTooltip(VDrawContext ctx, EfCanvas.Palette p, int mouseX, int mouseY) {
+        if (truncatedHover != null) {
+            Ef.tooltip(ctx, p, Ef.wrap(truncatedHover, 230), mouseX, mouseY, this.width, this.height);
+            return;
+        }
         if (hovered == null) {
             return;
         }
@@ -797,15 +776,13 @@ public class BaritonePage extends GenericScreen {
 
         if (dropdown != null) {
             Object[] options = enumOptions(dropdown);
-            int rowH = 13;
-            int top = dropTop(options.length * rowH + 4);
-            if (mx >= dropX && mx <= dropX + dropW && my >= top && my <= top + options.length * rowH + 4) {
-                int index = (my - top - 2) / rowH;
-                if (index >= 0 && index < options.length) {
+            if (options.length > 0) {
+                int index = dropdownView.hitIndex(dropdownBounds(options.length), mx, my, button);
+                if (index >= 0) {
                     write(dropdown, options[index]);
                 }
             }
-            dropdown = null;
+            closeDropdown();
             return true;
         }
 
@@ -859,8 +836,8 @@ public class BaritonePage extends GenericScreen {
             boolean icon = button == 0
                     && mouseX >= contentRight() - 15
                     && mouseX <= contentRight() - 1
-                    && mouseY >= row.y()
-                    && mouseY < row.y() + 12;
+                    && mouseY >= row.y() + 3
+                    && mouseY < row.y() + 15;
             if (icon || button == 1) {
                 write(entry, defaults.get(entry.name()));
                 return true;
@@ -868,7 +845,7 @@ public class BaritonePage extends GenericScreen {
         }
         Object value = valueOf(entry);
         if (value instanceof Boolean flag) {
-            if (mouseX >= controlRight() - 24) {
+            if (EndfieldConfigRows.hitSwitch(controlRight(), mouseX)) {
                 write(entry, !flag);
                 return true;
             }
@@ -876,9 +853,8 @@ public class BaritonePage extends GenericScreen {
         }
         if (value instanceof Number number) {
             double current = number.doubleValue();
-            double[] bounds = range(entry, current, integral(value));
+            double[] bounds = ranges.resolveUnbounded(entry.name(), current, RecordFieldOps.isIntegral(value));
             int fx = fieldX();
-            // 数值槽与滑轨的命中区不重叠：槽从右端 TEXT_W 起，滑轨到它左边 8px 为止
             if (button == 0 && mouseX >= fx && mouseX <= fx + TEXT_W) {
                 openField(row, entry, value, current);
                 return true;
@@ -899,6 +875,7 @@ public class BaritonePage extends GenericScreen {
         if (value instanceof Enum<?>) {
             if (button == 0) {
                 dropdown = entry;
+                dropdownView.reset();
                 dropW = Math.min(180, Math.max(120, contentWidth / 3));
                 dropX = controlRight() - dropW;
                 dropY = row.y() + ROW_H;
@@ -910,21 +887,18 @@ public class BaritonePage extends GenericScreen {
             return hitColor(row, entry, color, mouseX, mouseY, button);
         }
         if (value instanceof EntrySet<?> set) {
-            String label = set.set().size() + " 项   ▾";
-            int width = Ef.textWidth(label) + 10;
-            if (button == 0 && mouseX >= controlRight() - width && mouseX <= controlRight()
-                    && mouseY >= row.y() + 3 && mouseY < row.y() + 15) {
-                openEntrySet(entry, set);
+            if (EndfieldConfigRows.hitCountChip(controlRight(), row.y(), set.set().size(), mouseX, mouseY, button)) {
+                HostEditors.openEntrySet(
+                        set, next -> write(entry, next), NewClickGui.popupFactory(settings), "Baritone 名单选择屏打开失败");
                 return true;
             }
             return false;
         }
         if (value instanceof PrimitiveMap<?, ?> map) {
-            String label = map.toPrimitiveMap().size() + " 项   ▾";
-            int width = Ef.textWidth(label) + 10;
-            if (button == 0 && mouseX >= controlRight() - width && mouseX <= controlRight()
-                    && mouseY >= row.y() + 3 && mouseY < row.y() + 15) {
-                openPrimitiveMap(entry);
+            if (EndfieldConfigRows.hitCountChip(
+                    controlRight(), row.y(), map.toPrimitiveMap().size(), mouseX, mouseY, button)) {
+                HostEditors.openPrimitiveMapAccessor(
+                        entry.accessor(), entry.name(), NewClickGui.popupFactory(settings), "Baritone 替换表打开失败");
                 return true;
             }
             return false;
@@ -955,47 +929,22 @@ public class BaritonePage extends GenericScreen {
      * 颜色命中：色块开调色盘，十六进制槽按 {@link EndfieldWidgets#colorGeometry} 开就地输入。
      */
     private boolean hitColor(Row row, Entry entry, WrapColor current, int mouseX, int mouseY, int button) {
-        if (button != 0 || mouseY < row.y() + FieldEditor.FIELD_TOP
-                || mouseY >= row.y() + FieldEditor.FIELD_TOP + FieldEditor.FIELD_H) {
-            return false;
-        }
-        EndfieldWidgets.ColorGeometry box = EndfieldWidgets.colorGeometry(controlRight());
-        if (mouseX >= box.chipX() && mouseX < box.chipX() + box.swatchHitW()) {
-            palettePanel.open(entry, box.swatchX(), box.swatchW(), row.y());
-            return true;
-        }
-        if (mouseX >= box.hexFieldX() && mouseX < box.hexFieldX() + box.hexFieldW()) {
-            palettePanel.close();
-            editor.open(this, colorKey(entry), box.hexFieldX(), row.y() + FieldEditor.FIELD_TOP, box.hexFieldW(),
-                    ValueCodec.hexOf(ValueCodec.colorOf(current)), true, 16, text -> {
-                        WrapColor parsed = ValueCodec.tryParseWrapColor(text);
-                        if (parsed != null) {
-                            write(entry, parsed);
-                        }
-                    });
-            return true;
-        }
-        return false;
+        return EndfieldConfigRows.hitColorBox(
+                controlRight(), row.y(), mouseX, mouseY, button,
+                (swatchX, swatchW) -> palettePanel.open(entry, swatchX, swatchW, row.y()),
+                () -> {
+                    palettePanel.close();
+                    EndfieldWidgets.ColorGeometry box = EndfieldWidgets.colorGeometry(controlRight());
+                    editor.open(this, colorKey(entry), box.hexFieldX(), row.y() + FieldEditor.FIELD_TOP,
+                            box.hexFieldW(), ValueCodec.hexOf(ValueCodec.colorOf(current)), true, 16, text -> {
+                                WrapColor parsed = ValueCodec.tryParseWrapColor(text);
+                                if (parsed != null) {
+                                    write(entry, parsed);
+                                }
+                            });
+                });
     }
 
-    /** 名单：打开宿主的注册表选择屏。 */
-    private void openEntrySet(Entry entry, EntrySet<?> set) {
-        HostEditors.openEntrySet(
-                set, next -> write(entry, next), NewClickGui.popupFactory(settings), "Baritone 名单选择屏打开失败");
-    }
-
-    /** 映射：打开宿主的方块替换表编辑器（单次点击直接进入列表编辑界面）。 */
-    private void openPrimitiveMap(Entry entry) {
-        HostEditors.openPrimitiveMapAccessor(
-                entry.accessor(), entry.name(), NewClickGui.popupFactory(settings), "Baritone 替换表打开失败");
-    }
-
-    /**
-     * 点数值槽：就地手输，逐字写回；"-"、"." 这类半截输入解析不了就保持原值。
-     *
-     * <p>写回类型取按下那一刻的运行时类型，经 {@link #coerce} 还原：Baritone 的 Setting
-     * 按泛型取值，类型不对下一次取值就会抛异常。
-     */
     private void openField(Row row, Entry entry, Object current, double value) {
         editor.open(
                 this,
@@ -1003,7 +952,7 @@ public class BaritonePage extends GenericScreen {
                 fieldX(),
                 row.y() + FieldEditor.FIELD_TOP,
                 TEXT_W,
-                formatNumber(value),
+                ValueCodec.formatNumber(value),
                 true,
                 text -> {
                     double next;
@@ -1016,7 +965,7 @@ public class BaritonePage extends GenericScreen {
                     if (!Double.isFinite(next)) {
                         return;
                     }
-                    Object coerced = coerce(current, next);
+                    Object coerced = RecordFieldOps.coerceValue(current, next);
                     if (coerced != null) {
                         write(entry, coerced);
                     }
@@ -1026,7 +975,7 @@ public class BaritonePage extends GenericScreen {
     private void applyRatio(Entry entry, Object current, double ratio) {
         double clamped = Math.max(0.0D, Math.min(1.0D, ratio));
         double next = dragMin + clamped * (dragMax - dragMin);
-        Object value = coerce(current, next);
+        Object value = RecordFieldOps.coerceValue(current, next);
         if (value != null) {
             write(entry, value);
         }
@@ -1042,11 +991,18 @@ public class BaritonePage extends GenericScreen {
     }
 
     private boolean wheel(UiWidget self, double mouseX, double mouseY, double amount) {
+        if (dropdown != null) {
+            Object[] options = enumOptions(dropdown);
+            if (options.length > 0 && dropdownView.wheel(dropdownBounds(options.length), mouseX, mouseY, amount)) {
+                return true;
+            }
+            closeDropdown();
+        }
         if (mouseY < bodyTop() || mouseY > bodyTop() + bodyHeight()) {
             return false;
         }
         // 滚动会挪动行，下拉、调色盘与输入框跟着旧坐标走就会错位，直接收起来
-        dropdown = null;
+        closeDropdown();
         palettePanel.close();
         editor.close();
         buildRows();

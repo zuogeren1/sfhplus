@@ -16,6 +16,7 @@ import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EfCanvas;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldModuleConfigScreen;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldSearchBox;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import net.minecraft.client.gui.components.EditBox;
 
@@ -40,6 +41,10 @@ public class HotkeysPage extends EndfieldModuleConfigScreen {
     /** 命中结果按配置项缓存：行名要过一遍拼音转换，每帧对全部键位重算会拖慢界面。 */
     private String acceptQuery = "";
     private final Map<WrapperConfigRef<?>, Boolean> acceptCache = new IdentityHashMap<>();
+    /** 同帧统计缓存：paintTool 先算一次并供随后的 extraStats 复用，避免每帧扫两遍。 */
+    private HotkeyStats frameStats;
+
+    private record HotkeyStats(int shown, int bound) {}
 
     private static List<WrapperConfigRef<?>> all() {
         if (all == null) {
@@ -66,11 +71,11 @@ public class HotkeysPage extends EndfieldModuleConfigScreen {
     protected void refreshWidgets() {
         super.refreshWidgets();
         int boxW = searchBoxWidth();
-        int prefixW = Ef.trackedWidth("//", 1) + 4;
+        int boxY = bodyTopPx() + 4;
         EditBox box = HostControls.editBox(
-                contentLeftPx() + 4 + prefixW,
-                bodyTopPx() + 7,
-                Math.max(24, boxW - 8 - prefixW),
+                EndfieldSearchBox.editX(contentLeftPx()),
+                EndfieldSearchBox.editY(boxY, EndfieldSearchBox.DEFAULT_H),
+                EndfieldSearchBox.editWidth(boxW),
                 32,
                 "搜索键名");
         HostControls.setValueQuietly(box, query, text -> query = text);
@@ -87,17 +92,10 @@ public class HotkeysPage extends EndfieldModuleConfigScreen {
     protected void paintTool(
             VDrawContext ctx, EfCanvas.Palette p, int x, int y, int width, int mouseX, int mouseY) {
         int boxW = searchBoxWidth();
-        if (searchBox != null) {
-            searchBox.setTextColor(p.ink());
-        }
-        boolean focused = searchBox != null && searchBox.isFocused();
-        Ef.cutFill(ctx, x, y + 4, boxW, 13, p.panel(), p.cut());
-        Ef.cutOutline(ctx, x, y + 4, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
-        if (focused) {
-            Ef.fill(ctx, x + 1, y + 15, boxW - 2, 2, p.trace());
-        }
-        Ef.tracked(ctx, "//", x + 4, y + 7, p.ink2(), 1);
-        String shown = shownCount() + " / " + all().size() + " 个键位";
+        EndfieldSearchBox.paint(ctx, p, x, y + 4, boxW, EndfieldSearchBox.DEFAULT_H, p.panel(), searchBox);
+        HotkeyStats stats = computeStats();
+        frameStats = stats;
+        String shown = stats.shown() + " / " + all().size() + " 个键位";
         Ef.text(ctx, shown, x + boxW + 12, y + 7, p.ink2());
     }
 
@@ -130,19 +128,7 @@ public class HotkeysPage extends EndfieldModuleConfigScreen {
         return hit;
     }
 
-    private int shownCount() {
-        int shown = 0;
-        for (WrapperConfigRef<?> ref : all()) {
-            if (ref.shouldShow() && accept(ref)) {
-                shown++;
-            }
-        }
-        return shown;
-    }
-
-    /** 页脚统计：当前搜到几个、其中几个已经绑上键；筛选时再把总数带上。 */
-    @Override
-    protected String extraStats() {
+    private HotkeyStats computeStats() {
         int bound = 0;
         int shown = 0;
         for (WrapperConfigRef<?> ref : all()) {
@@ -154,8 +140,16 @@ public class HotkeysPage extends EndfieldModuleConfigScreen {
                 bound++;
             }
         }
-        String text = "共 " + shown + " 个键位 │ 已绑 " + bound + " 个";
-        return shown == all().size() ? text : text + " │ 全部 " + all().size();
+        return new HotkeyStats(shown, bound);
+    }
+
+    /** 页脚统计：当前搜到几个、其中几个已经绑上键；筛选时再把总数带上。 */
+    @Override
+    protected String extraStats() {
+        HotkeyStats stats = frameStats != null ? frameStats : computeStats();
+        frameStats = null;
+        String text = "共 " + stats.shown() + " 个键位 │ 已绑 " + stats.bound() + " 个";
+        return stats.shown() == all().size() ? text : text + " │ 全部 " + all().size();
     }
 
     /** 键位项用空表表示「未绑定」，空表与 null 是同一件事。 */

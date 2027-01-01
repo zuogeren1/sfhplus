@@ -7,6 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
 import me.matl114.gui.GenericScreen;
@@ -67,6 +68,11 @@ public class EndfieldClickGuiScreen extends GenericScreen {
     private int cachedFavVersion = -1;
     private String group;
     private BaseModule selected;
+    /** 搜索过滤结果缓存：按分组、搜索词与底层模块列表实例（收藏变化时替换）失效。 */
+    private String shownGroup;
+    private String shownQuery;
+    private List<BaseModule> shownBase;
+    private List<BaseModule> shownCache;
     /** 搜索词；空串表示不过滤。 */
     private String query = "";
     /** 入场动画的起点：打开界面、切分组、改搜索词都会重来一次。 */
@@ -423,6 +429,8 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         this.extras = null;
         this.moduleCache.clear();
         this.tipCache.clear();
+        this.shownCache = null;
+        this.shownBase = null;
     }
 
     @Override
@@ -470,20 +478,15 @@ public class EndfieldClickGuiScreen extends GenericScreen {
 
         // 搜索框交给原版 EditBox：输入法、退格、粘贴都由 MC 自己处理
         int searchWidth = searchWidth(mainW);
-        // 输入框起点让开前缀 "//" 的渲染宽度，避免文字重叠
-        int prefixW = Ef.trackedWidth("//", 1) + 4;
+        int boxX = winX + railW + searchX(mainW);
+        int boxY = winY + barH + 2;
         EditBox box = HostControls.editBox(
-                winX + railW + searchX(mainW) + 4 + prefixW,
-                winY + barH + 4,
-                Math.max(24, searchWidth - 8 - prefixW),
+                EndfieldSearchBox.editX(boxX),
+                EndfieldSearchBox.editY(boxY, EndfieldSearchBox.DEFAULT_H),
+                EndfieldSearchBox.editWidth(searchWidth),
                 32,
                 "搜索模块");
-        HostControls.setValueQuietly(box, query, text -> {
-            query = text;
-            scrollTop.put(group, 0.0D);
-            mainScroll.reset();
-            animStart = System.currentTimeMillis();
-        });
+        HostControls.setValueQuietly(box, query, this::onSearchChanged);
         this.searchBox = box;
         this.addRenderableWidget(box);
 
@@ -491,8 +494,25 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         UiWidget.of(winX, winY, winW, winH, this::paintFrame).addTo(this);
     }
 
+    private void onSearchChanged(String text) {
+        query = text;
+        scrollTop.put(group, 0.0D);
+        mainScroll.reset();
+        animStart = System.currentTimeMillis();
+    }
+
     private void paintFrame(UiWidget self, VDrawContext ctx, int mouseX, int mouseY) {
         EndfieldWidgets.paintWindowFrame(ctx, pal(), 0, 0, self.getTextureWidth(), self.getTextureHeight());
+        if (hoveredModule != null) {
+            // 窗框是最后绘制的顶层控件，切回屏幕原点坐标后按全屏尺寸避让，避免说明框被右侧详情列遮挡或挤压
+            ctx.getMatrices().pushMatrix();
+            ctx.getMatrices().translate(-self.x(), -self.y());
+            try {
+                Ef.tooltip(ctx, pal(), tipLines(hoveredModule), mouseX, mouseY, this.width, this.height);
+            } finally {
+                ctx.getMatrices().popMatrix();
+            }
+        }
     }
 
     // ------------------------------------------------------------------ 命令栏
@@ -628,7 +648,7 @@ public class EndfieldClickGuiScreen extends GenericScreen {
                     query = "";
                     animStart = System.currentTimeMillis();
                     if (searchBox != null) {
-                        searchBox.setValue("");
+                        HostControls.setValueQuietly(searchBox, "", this::onSearchChanged);
                     }
                     List<BaseModule> modules = modulesOf(group);
                     selected = modules.isEmpty() ? null : modules.get(0);
@@ -660,16 +680,27 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         return mainW - 10 - searchWidth(mainW);
     }
 
-    /** 搜索过滤后的清单；空查询就是整组。 */
+    /** 搜索过滤后的清单；空查询就是整组，非空查询按分组、搜索词与底层列表版本缓存。 */
     private List<BaseModule> shown() {
         List<BaseModule> all = modulesOf(group);
         String q = query.trim().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) {
             return all;
         }
-        return all.stream()
+        if (shownCache != null
+                && shownBase == all
+                && Objects.equals(shownGroup, group)
+                && q.equals(shownQuery)) {
+            return shownCache;
+        }
+        List<BaseModule> filtered = all.stream()
                 .filter(m -> (moduleLabel(m) + " " + m.getName()).toLowerCase(Locale.ROOT).contains(q))
                 .toList();
+        shownBase = all;
+        shownGroup = group;
+        shownQuery = q;
+        shownCache = filtered;
+        return filtered;
     }
 
     /** 入场进度：每行错开一点点，缓动近似 snap（很快到位、稍后停稳）。 */
@@ -701,20 +732,10 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         List<BaseModule> modules = shown();
         hoveredModule = null;
 
-        // 搜索框的框体：输入框自己只画字，边框、前缀和聚焦提示在这里画
+        // 搜索框的框体：输入框自己只画字，边框、前缀和聚焦提示由 EndfieldSearchBox 画
         int boxW = searchWidth(w);
         int boxX = searchX(w);
-        boolean focused = searchBox != null && searchBox.isFocused();
-        Ef.cutFill(ctx, boxX, 2, boxW, 13, p.panel(), p.cut());
-        Ef.cutOutline(ctx, boxX, 2, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
-        if (focused) {
-            // 聚焦时下边换 2px 的当前位置线，颜色跟主题走（浅色是墨、深色是强调色）
-            Ef.fill(ctx, boxX + 1, 12, boxW - 2, 2, p.trace());
-        }
-        Ef.tracked(ctx, "//", boxX + 4, 4, p.ink2(), 1);
-        if (searchBox != null) {
-            searchBox.setTextColor(p.ink());
-        }
+        EndfieldSearchBox.paint(ctx, p, boxX, 2, boxW, EndfieldSearchBox.DEFAULT_H, p.panel(), searchBox);
 
         String caption = ALL_MODULES.equals(group) ? "ALL" : group.toUpperCase(Locale.ROOT);
         Ef.trackedWide(ctx, "// " + caption, 10, 8, p.ink2(), 1, p.wide());
@@ -762,10 +783,6 @@ public class EndfieldClickGuiScreen extends GenericScreen {
         }
 
         Ef.scrollbar(ctx, w - 3, HEAD_H, h - HEAD_H - 4, scrollPx, totalH, viewH, p.rule(), p.ink2());
-
-        if (hoveredModule != null) {
-            Ef.tooltip(ctx, p, tipLines(hoveredModule), mx, my, w, h);
-        }
     }
 
     private void paintRow(

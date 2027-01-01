@@ -1,8 +1,10 @@
 package me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.pages;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import me.matl114.gui.GenericScreen;
 import me.matl114.hacks.MainTasks;
 import me.matl114.hacks.modules.task.TextFont;
@@ -12,6 +14,7 @@ import me.matl114.versioned.api.VDrawContext;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.NewClickGui;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.Ef;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EfCanvas;
+import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldSearchBox;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.style.endfield.EndfieldWidgets;
 import me.zuogeren.slimefunhelperplus.module.newclickgui.ui.Settings;
 import me.zuogeren.slimefunhelperplus.ui.UiWidget;
@@ -60,6 +63,8 @@ public class FontPickerPage extends GenericScreen {
     /** 搜索结果缓存：同一个词每帧对全部字体重算没有意义。 */
     private String shownQuery = "";
     private List<LocalFontTextDrawer.FontFile> shownCache;
+    /** 规范化路径缓存：避免绘制期间每帧反复调用 toAbsolutePath().normalize()。 */
+    private final Map<LocalFontTextDrawer.FontFile, String> normalizedPaths = new IdentityHashMap<>();
 
     /** 悬停行，只用来出说明框。 */
     private LocalFontTextDrawer.FontFile hovered;
@@ -160,10 +165,11 @@ public class FontPickerPage extends GenericScreen {
                 .scroll(this::wheel)
                 .addTo(this);
 
+        int boxY = searchTop() + 4;
         EditBox box = HostControls.editBox(
-                contentLeft + 4 + prefixWidth(),
-                searchTop() + 7,
-                Math.max(24, searchWidth() - 8 - prefixWidth()),
+                EndfieldSearchBox.editX(contentLeft),
+                EndfieldSearchBox.editY(boxY, EndfieldSearchBox.DEFAULT_H),
+                EndfieldSearchBox.editWidth(searchWidth()),
                 48,
                 "搜索字体名");
         HostControls.setValueQuietly(box, query, text -> {
@@ -194,10 +200,6 @@ public class FontPickerPage extends GenericScreen {
 
     private int searchWidth() {
         return Math.min(240, Math.max(120, contentWidth / 2));
-    }
-
-    private static int prefixWidth() {
-        return Ef.trackedWidth("//", 1) + 4;
     }
 
     private int maxScroll() {
@@ -266,16 +268,7 @@ public class FontPickerPage extends GenericScreen {
         Ef.rule(ctx, winX, y + SEARCH_H - 1, winW, p.rule());
 
         int boxW = searchWidth();
-        boolean focused = searchBox != null && searchBox.isFocused();
-        Ef.cutFill(ctx, contentLeft, y + 4, boxW, 13, p.paper(), p.cut());
-        Ef.cutOutline(ctx, contentLeft, y + 4, boxW, 13, focused ? p.ink() : p.rule(), p.cut());
-        if (focused) {
-            Ef.fill(ctx, contentLeft + 1, y + 15, boxW - 2, 2, p.trace());
-        }
-        Ef.tracked(ctx, "//", contentLeft + 4, y + 6, p.ink2(), 1);
-        if (searchBox != null) {
-            searchBox.setTextColor(p.ink());
-        }
+        EndfieldSearchBox.paint(ctx, p, contentLeft, y + 4, boxW, EndfieldSearchBox.DEFAULT_H, p.paper(), searchBox);
 
         int avail = winX + winW - 8 - (contentLeft + boxW + 12);
         if (avail > 40) {
@@ -311,13 +304,25 @@ public class FontPickerPage extends GenericScreen {
         Ef.scrollbar(ctx, winX + winW - 4, top + 2, height - 6, scroll.intValue(), totalHeight, height, p.rule(), p.ink2());
     }
 
+    private String normalizedPath(LocalFontTextDrawer.FontFile font) {
+        String cached = normalizedPaths.get(font);
+        if (cached != null) {
+            return cached;
+        }
+        String value = font.path().toAbsolutePath().normalize().toString();
+        normalizedPaths.put(font, value);
+        return value;
+    }
+
     private void paintRow(
             VDrawContext ctx, EfCanvas.Palette p, Row row, String currentPath, int mouseX, int mouseY) {
         LocalFontTextDrawer.FontFile font = row.font;
-        String path = font.path().toAbsolutePath().normalize().toString();
+        String path = normalizedPath(font);
         boolean current = !currentPath.isEmpty() && path.equals(currentPath);
-        boolean hover = mouseY >= row.y
-                && mouseY < row.y + ROW_H
+        int top = bodyTop();
+        int bottom = bodyBottom();
+        boolean hover = mouseY >= Math.max(row.y, top)
+                && mouseY < Math.min(row.y + ROW_H, bottom)
                 && mouseX >= contentLeft - 4
                 && mouseX <= contentLeft + contentWidth + 4;
         if (hover) {
@@ -409,7 +414,7 @@ public class FontPickerPage extends GenericScreen {
     private void select(LocalFontTextDrawer.FontFile font) {
         TextFont target = MainTasks.getTextFont();
         if (target != null) {
-            target.textFontType.set(font.path().toAbsolutePath().normalize().toString());
+            target.textFontType.set(normalizedPath(font));
         }
         onClose();
     }

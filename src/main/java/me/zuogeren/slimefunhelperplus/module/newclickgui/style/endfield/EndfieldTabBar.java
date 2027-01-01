@@ -158,7 +158,8 @@ public final class EndfieldTabBar {
         }
         if (winW >= 360) {
             int themeX = x + themeX(winW, light);
-            if (mouseX >= themeX - 8 && mouseX <= themeX + Ef.textWidth("浅色") + 2 && mouseY <= y + BAR_MIN) {
+            if (mouseX >= themeX - 8 && mouseX <= themeX + Ef.textWidth("浅色") + 2
+                    && mouseY >= y && mouseY <= y + BAR_MIN) {
                 return THEME;
             }
         }
